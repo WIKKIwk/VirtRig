@@ -27,6 +27,9 @@ from virtrig.protocols import (
     MtSicsScaleAdapter,
     ProtocolAdapter,
     ProtocolResponse,
+    TypedModbusRegister,
+    decode_modbus_registers,
+    encode_modbus_registers,
 )
 from virtrig.registry import ComponentRegistry, DeviceRegistry
 from virtrig.scenarios import ScenarioAssertionError, ScenarioEngine, ScenarioExecutionReport
@@ -73,10 +76,13 @@ __all__ = [
     "SyncSimulationHarness",
     "SystemClock",
     "TransportConfig",
+    "TypedModbusRegister",
     "VirtualDevice",
     "__version__",
     "build_generic_tcp_device_config",
     "build_modbus_tcp_device_config",
     "build_mt_sics_scale_config",
+    "decode_modbus_registers",
+    "encode_modbus_registers",
     "verify_adapter_contract",
 ]

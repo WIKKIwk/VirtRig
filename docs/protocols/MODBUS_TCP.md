@@ -37,6 +37,41 @@
 
 ---
 
+## Typed Multi-Register Mapping & Byte/Word Order
+
+Industrial PLCs store multi-register values (`INT16`, `UINT16`, `INT32`, `UINT32`, `INT64`, `UINT64`, `FLOAT32`, `FLOAT64`, `STRING`) across consecutive 16-bit registers using vendor-specific byte/word orderings. VirtRig reuses PyModbus's `ModbusClientMixin.convert_to_registers` / `convert_from_registers` codecs (without reimplementing binary packing) and supports all four standard Modbus byte/word orders:
+
+| `order` | Byte/Word Layout | Common Vendor Convention |
+| :--- | :--- | :--- |
+| `ABCD` | Big-endian bytes, big-endian words (default) | Standard Modbus / Siemens |
+| `CDAB` | Big-endian bytes, little-endian words | Modicon / Schneider / many VFDs |
+| `BADC` | Little-endian bytes, big-endian words | Byte-swapped big-endian |
+| `DCBA` | Little-endian bytes, little-endian words | Little-endian byte & word |
+
+Configure typed registers via `typed_holding_registers` or `typed_input_registers`:
+
+```yaml
+protocol_options:
+  unit_ids: [1]
+  typed_holding_registers:
+    - address: 10
+      data_type: float32
+      value: 23.75
+      order: CDAB
+    - address: 20
+      data_type: int32
+      value: -42000
+      order: BADC
+      read_only: true
+    - address: 30
+      data_type: string
+      value: "PLC1"
+```
+
+When `read_only: true` is set on a typed holding register, **every** 16-bit register address spanned by that value is protected against writes (`0x02` Illegal Data Address).
+
+---
+
 ## Dynamic State & Scenario Integration
 
 All four tables (`coils`, `discrete_inputs`, `input_registers`, `holding_registers`) live in `DeviceStateStore`. Scenarios and tests can update individual registers dynamically via dot notation without overwriting sibling addresses:

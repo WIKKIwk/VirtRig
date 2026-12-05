@@ -2,7 +2,13 @@
 
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse, StreamProducer
 from virtrig.protocols.generic_tcp import GenericTcpAdapter, GenericTcpOptions, GenericTcpRule
-from virtrig.protocols.modbus_tcp import ModbusTcpAdapter, ModbusTcpOptions
+from virtrig.protocols.modbus_tcp import (
+    ModbusTcpAdapter,
+    ModbusTcpOptions,
+    TypedModbusRegister,
+    decode_modbus_registers,
+    encode_modbus_registers,
+)
 from virtrig.protocols.mt_sics import MtSicsOptions, MtSicsScaleAdapter
 
 __all__ = [
@@ -16,4 +22,7 @@ __all__ = [
     "ProtocolAdapter",
     "ProtocolResponse",
     "StreamProducer",
+    "TypedModbusRegister",
+    "decode_modbus_registers",
+    "encode_modbus_registers",
 ]

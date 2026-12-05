@@ -213,3 +213,103 @@ async def test_modbus_tcp_unified_fault_injection_and_recovery() -> None:
             assert rec_res.registers == [0]
         finally:
             client.close()
+
+
+async def test_modbus_tcp_typed_registers_and_byte_word_orders() -> None:
+    """Verifies FLOAT32/INT32/STRING and ABCD/CDAB/BADC/DCBA via pymodbus client codecs."""
+    from virtrig.config import DeviceConfig, TransportConfig
+    from virtrig.protocols.modbus_tcp import decode_modbus_registers
+
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="plc-typed",
+                protocol="modbus_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={
+                    "unit_ids": [1],
+                    "typed_input_registers": [
+                        {
+                            "address": 0,
+                            "data_type": "float32",
+                            "value": -4.25,
+                            "order": "DCBA",
+                        }
+                    ],
+                    "typed_holding_registers": [
+                        {
+                            "address": 0,
+                            "data_type": "float32",
+                            "value": 23.5,
+                            "word_order": "big",
+                            "byte_order": "big",
+                        },
+                        {
+                            "address": 2,
+                            "data_type": "float32",
+                            "value": 23.5,
+                            "word_order": "little",
+                            "byte_order": "big",
+                        },
+                        {
+                            "address": 4,
+                            "data_type": "int32",
+                            "value": -123456,
+                            "word_order": "big",
+                            "byte_order": "little",
+                            "read_only": True,
+                        },
+                        {
+                            "address": 10,
+                            "data_type": "string",
+                            "value": "OK01",
+                        },
+                    ],
+                },
+            )
+        ]
+    )
+
+    async with SimulationHarness(cfg) as harness:
+        host, port = harness.get_address("plc-typed")
+        client = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+        assert await client.connect()
+        try:
+            # ABCD float32 decoded directly by independent pymodbus client helper
+            r_abcd = await client.read_holding_registers(0, count=2, device_id=1)
+            val_abcd = client.convert_from_registers(
+                r_abcd.registers, client.DATATYPE.FLOAT32, word_order="big"
+            )
+            assert val_abcd == pytest.approx(23.5)
+
+            # CDAB word-swapped float32 decoded directly by pymodbus client helper
+            r_cdab = await client.read_holding_registers(2, count=2, device_id=1)
+            assert r_cdab.registers == list(reversed(r_abcd.registers))
+            val_cdab = client.convert_from_registers(
+                r_cdab.registers, client.DATATYPE.FLOAT32, word_order="little"
+            )
+            assert val_cdab == pytest.approx(23.5)
+
+            # BADC byte-swapped int32 + read-only protection across both registers
+            r_badc = await client.read_holding_registers(4, count=2, device_id=1)
+            assert (
+                decode_modbus_registers(
+                    r_badc.registers, "int32", word_order="big", byte_order="little"
+                )
+                == -123456
+            )
+            ro_write = await client.write_register(5, 0, device_id=1)
+            assert isinstance(ro_write, ExceptionResponse)
+            assert ro_write.exception_code == int(ExcCodes.ILLEGAL_ADDRESS)
+
+            # DCBA byte+word-swapped float32 in typed_input_registers via order preset
+            r_dcba = await client.read_input_registers(0, count=2, device_id=1)
+            assert decode_modbus_registers(
+                r_dcba.registers, "float32", word_order="little", byte_order="little"
+            ) == pytest.approx(-4.25)
+
+            # ASCII STRING
+            r_str = await client.read_holding_registers(10, count=2, device_id=1)
+            assert client.convert_from_registers(r_str.registers, client.DATATYPE.STRING) == "OK01"
+        finally:
+            client.close()

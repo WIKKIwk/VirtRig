@@ -25,9 +25,11 @@ Supported standard exception codes:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
+from pymodbus.client.mixin import ModbusClientMixin
 from pymodbus.constants import ExcCodes
 from pymodbus.framer import FramerSocket
 from pymodbus.pdu import DecodePDU, ExceptionResponse, ModbusPDU
@@ -66,6 +68,115 @@ _TABLE_PREFIXES: dict[str, str] = {
     "holding_registers": "holding_register",
 }
 
+ModbusDataTypeName = Literal[
+    "int16",
+    "uint16",
+    "int32",
+    "uint32",
+    "int64",
+    "uint64",
+    "float32",
+    "float64",
+    "string",
+]
+
+_PYMODBUS_DATATYPES: dict[str, ModbusClientMixin.DATATYPE] = {
+    "int16": ModbusClientMixin.DATATYPE.INT16,
+    "uint16": ModbusClientMixin.DATATYPE.UINT16,
+    "int32": ModbusClientMixin.DATATYPE.INT32,
+    "uint32": ModbusClientMixin.DATATYPE.UINT32,
+    "int64": ModbusClientMixin.DATATYPE.INT64,
+    "uint64": ModbusClientMixin.DATATYPE.UINT64,
+    "float32": ModbusClientMixin.DATATYPE.FLOAT32,
+    "float64": ModbusClientMixin.DATATYPE.FLOAT64,
+    "string": ModbusClientMixin.DATATYPE.STRING,
+}
+
+
+def _swap_word_bytes(registers: list[int]) -> list[int]:
+    return [((r & 0x00FF) << 8) | ((r >> 8) & 0x00FF) for r in registers]
+
+
+def encode_modbus_registers(
+    value: int | float | str,
+    data_type: ModbusDataTypeName,
+    *,
+    word_order: Literal["big", "little"] = "big",
+    byte_order: Literal["big", "little"] = "big",
+) -> list[int]:
+    """Encode a typed value into 16-bit Modbus registers reusing ``pymodbus`` codecs.
+
+    Supports all four vendor endianness conventions:
+    - ABCD: ``word_order="big", byte_order="big"``
+    - CDAB: ``word_order="little", byte_order="big"``
+    - BADC: ``word_order="big", byte_order="little"``
+    - DCBA: ``word_order="little", byte_order="little"``
+    """
+    dtype = _PYMODBUS_DATATYPES[data_type]
+    regs = ModbusClientMixin.convert_to_registers(value, dtype, word_order=word_order)
+    if byte_order == "little":
+        return _swap_word_bytes(regs)
+    return regs
+
+
+def decode_modbus_registers(
+    registers: Sequence[int],
+    data_type: ModbusDataTypeName,
+    *,
+    word_order: Literal["big", "little"] = "big",
+    byte_order: Literal["big", "little"] = "big",
+) -> int | float | str:
+    """Decode 16-bit Modbus registers into a typed value reusing ``pymodbus`` codecs."""
+    dtype = _PYMODBUS_DATATYPES[data_type]
+    reg_list = list(registers)
+    normalized = _swap_word_bytes(reg_list) if byte_order == "little" else reg_list
+    result = ModbusClientMixin.convert_from_registers(normalized, dtype, word_order=word_order)
+    assert isinstance(result, (int, float, str))
+    return result
+
+
+ModbusOrderPreset = Literal["ABCD", "CDAB", "BADC", "DCBA"]
+
+_ORDER_PRESET_MAP: dict[
+    ModbusOrderPreset, tuple[Literal["big", "little"], Literal["big", "little"]]
+] = {
+    "ABCD": ("big", "big"),
+    "CDAB": ("little", "big"),
+    "BADC": ("big", "little"),
+    "DCBA": ("little", "little"),
+}
+
+
+class TypedModbusRegister(BaseModel):
+    """Declarative multi-register typed mapping (e.g. FLOAT32 / INT32 / STRING)."""
+
+    address: int = Field(ge=0, le=65535)
+    data_type: ModbusDataTypeName
+    value: int | float | str
+    order: ModbusOrderPreset | None = None
+    word_order: Literal["big", "little"] = "big"
+    byte_order: Literal["big", "little"] = "big"
+    read_only: bool = False
+
+    @model_validator(mode="after")
+    def _apply_order_preset(self) -> TypedModbusRegister:
+        if self.order is not None:
+            self.word_order, self.byte_order = _ORDER_PRESET_MAP[self.order]
+        return self
+
+    def to_register_map(self) -> dict[int, int]:
+        regs = encode_modbus_registers(
+            self.value,
+            self.data_type,
+            word_order=self.word_order,
+            byte_order=self.byte_order,
+        )
+        if self.address + len(regs) > 65536:
+            raise ValueError(
+                f"Typed register at {self.address} ({self.data_type}) exceeds address space 65535"
+            )
+        return {self.address + idx: val for idx, val in enumerate(regs)}
+
 
 class ModbusTcpOptions(BaseModel):
     """Validated configuration options for ``ModbusTcpAdapter``."""
@@ -78,6 +189,8 @@ class ModbusTcpOptions(BaseModel):
     discrete_inputs: dict[int, bool] = Field(default_factory=dict)
     input_registers: dict[int, int] = Field(default_factory=dict)
     holding_registers: dict[int, int] = Field(default_factory=dict)
+    typed_input_registers: list[TypedModbusRegister] = Field(default_factory=list)
+    typed_holding_registers: list[TypedModbusRegister] = Field(default_factory=list)
 
     # Optional contiguous block sizes (0-based addresses initialized to False / 0).
     coil_count: int = Field(default=0, ge=0, le=65536)
@@ -112,6 +225,9 @@ class ModbusTcpOptions(BaseModel):
             for addr in btable:
                 if not (0 <= addr <= 65535):
                     raise ValueError(f"{table_name} address {addr} out of range 0..65535")
+        for typed_list in (self.typed_input_registers, self.typed_holding_registers):
+            for entry in typed_list:
+                entry.to_register_map()
         return self
 
 
@@ -130,6 +246,9 @@ class ModbusTcpAdapter(ProtocolAdapter):
         self._unit_ids = set(self._options.unit_ids)
         self._ro_coils = set(self._options.read_only_coils)
         self._ro_holding = set(self._options.read_only_holding_registers)
+        for entry in self._options.typed_holding_registers:
+            if entry.read_only:
+                self._ro_holding.update(entry.to_register_map().keys())
         self._initialized_store_ids: set[int] = set()
 
     def default_framing(self) -> FramingConfig:
@@ -156,6 +275,8 @@ class ModbusTcpAdapter(ProtocolAdapter):
             )
 
         input_registers: dict[int, int] = {i: 0 for i in range(self._options.input_register_count)}
+        for entry in self._options.typed_input_registers:
+            input_registers.update(entry.to_register_map())
         input_registers.update(self._options.input_registers)
         if isinstance(state.get("input_registers"), dict):
             input_registers.update(
@@ -165,6 +286,8 @@ class ModbusTcpAdapter(ProtocolAdapter):
         holding_registers: dict[int, int] = {
             i: 0 for i in range(self._options.holding_register_count)
         }
+        for entry in self._options.typed_holding_registers:
+            holding_registers.update(entry.to_register_map())
         holding_registers.update(self._options.holding_registers)
         if isinstance(state.get("holding_registers"), dict):
             holding_registers.update(

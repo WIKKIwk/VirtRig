@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from virtrig.config import DeviceConfig, FramingConfig, TransportConfig
-from virtrig.protocols.modbus_tcp import ModbusTcpOptions
+from virtrig.protocols.modbus_tcp import ModbusTcpOptions, TypedModbusRegister
 
 
 def build_modbus_tcp_device_config(
@@ -20,6 +20,8 @@ def build_modbus_tcp_device_config(
     discrete_inputs: dict[int, bool] | None = None,
     input_registers: dict[int, int] | None = None,
     holding_registers: dict[int, int] | None = None,
+    typed_input_registers: list[TypedModbusRegister] | None = None,
+    typed_holding_registers: list[TypedModbusRegister] | None = None,
     coil_count: int = 0,
     discrete_input_count: int = 0,
     input_register_count: int = 0,
@@ -38,6 +40,8 @@ def build_modbus_tcp_device_config(
         discrete_inputs=dict(discrete_inputs or {}),
         input_registers=dict(input_registers or {}),
         holding_registers=dict(holding_registers or {}),
+        typed_input_registers=list(typed_input_registers or []),
+        typed_holding_registers=list(typed_holding_registers or []),
         coil_count=coil_count,
         discrete_input_count=discrete_input_count,
         input_register_count=input_register_count,
