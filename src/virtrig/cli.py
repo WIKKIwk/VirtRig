@@ -17,7 +17,12 @@ from virtrig import __version__
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
 from virtrig.observability import attach_event_logger, configure_logging
-from virtrig.recording import RedactionRule, TrafficRecorder
+from virtrig.recording import (
+    DEFAULT_MAX_FILE_BYTES,
+    DEFAULT_MAX_RECORDS,
+    RedactionRule,
+    TrafficRecorder,
+)
 from virtrig.registry import ComponentRegistry
 from virtrig.templates import STARTER_PROFILES
 
@@ -84,13 +89,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--record",
         default=None,
-        help="Write a standard JSON Lines (.jsonl) traffic and event trace to this file",
+        help="Write a JSONL trace of simulated-device traffic and events to this file",
     )
     p_run.add_argument(
         "--redact",
         action="append",
         default=[],
-        help="Regex pattern to redact from recorded traffic frames (repeatable)",
+        help="Regex pattern to redact from recorded frames and event metadata (repeatable)",
+    )
+    p_run.add_argument(
+        "--record-max-records",
+        type=int,
+        default=DEFAULT_MAX_RECORDS,
+        help=f"Maximum JSONL records written for --record (default: {DEFAULT_MAX_RECORDS})",
+    )
+    p_run.add_argument(
+        "--record-max-bytes",
+        type=int,
+        default=DEFAULT_MAX_FILE_BYTES,
+        help=f"Maximum trace size in bytes for --record (default: {DEFAULT_MAX_FILE_BYTES})",
     )
 
     # virtrig scenario <config> --name <scenario>
@@ -111,13 +128,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_scenario.add_argument(
         "--record",
         default=None,
-        help="Write a standard JSON Lines (.jsonl) traffic and event trace to this file",
+        help="Write a JSONL trace of simulated-device traffic and events to this file",
     )
     p_scenario.add_argument(
         "--redact",
         action="append",
         default=[],
-        help="Regex pattern to redact from recorded traffic frames (repeatable)",
+        help="Regex pattern to redact from recorded frames and event metadata (repeatable)",
+    )
+    p_scenario.add_argument(
+        "--record-max-records",
+        type=int,
+        default=DEFAULT_MAX_RECORDS,
+        help=f"Maximum JSONL records written for --record (default: {DEFAULT_MAX_RECORDS})",
+    )
+    p_scenario.add_argument(
+        "--record-max-bytes",
+        type=int,
+        default=DEFAULT_MAX_FILE_BYTES,
+        help=f"Maximum trace size in bytes for --record (default: {DEFAULT_MAX_FILE_BYTES})",
     )
 
     return parser
@@ -182,6 +211,8 @@ async def _run_engine_async(
     exit_after_scenario: bool,
     record_path: str | None = None,
     redact_patterns: Sequence[str] = (),
+    record_max_records: int = DEFAULT_MAX_RECORDS,
+    record_max_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> int:
     configure_logging(level=log_level, json_format=json_logs)
     cfg = EngineConfig.from_file(config_path)
@@ -194,7 +225,13 @@ async def _run_engine_async(
     recorder: TrafficRecorder | None = None
     if record_path is not None:
         rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
-        recorder = TrafficRecorder(engine.events, record_path, redaction_rules=rules).start()
+        recorder = TrafficRecorder(
+            engine.events,
+            record_path,
+            redaction_rules=rules,
+            max_records=record_max_records,
+            max_file_bytes=record_max_bytes,
+        ).start()
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -231,7 +268,7 @@ async def _run_engine_async(
             recorder.close()
             print(
                 f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
-                f"(redacted={recorder.redacted_count})"
+                f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})"
             )
 
     return 0
@@ -260,6 +297,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     exit_after_scenario=False,
                     record_path=args.record,
                     redact_patterns=args.redact,
+                    record_max_records=args.record_max_records,
+                    record_max_bytes=args.record_max_bytes,
                 )
             )
         except KeyboardInterrupt:
@@ -280,6 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     exit_after_scenario=True,
                     record_path=args.record,
                     redact_patterns=args.redact,
+                    record_max_records=args.record_max_records,
+                    record_max_bytes=args.record_max_bytes,
                 )
             )
         except KeyboardInterrupt:

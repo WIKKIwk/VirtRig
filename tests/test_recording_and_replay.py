@@ -6,6 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
 from pymodbus.client import AsyncModbusTcpClient
 
 from virtrig import (
@@ -13,6 +14,7 @@ from virtrig import (
     EngineConfig,
     FramingConfig,
     RedactionRule,
+    ReplayProtocolAdapter,
     SimulationHarness,
     TrafficRecorder,
     TransportConfig,
@@ -21,8 +23,8 @@ from virtrig import (
 from virtrig.cli import main as cli_main
 
 
-async def test_jsonl_recording_and_redaction_leak_free(tmp_path: Path) -> None:
-    """Verify JSONL trace schema and leak-free text + binary redaction (both preview and hex)."""
+async def test_jsonl_recording_and_redaction_frames_and_state_events(tmp_path: Path) -> None:
+    """Verify JSONL trace schema and configured pattern/byte redaction on frames and state."""
     trace_file = tmp_path / "trace.jsonl"
     cfg = EngineConfig(
         devices=[
@@ -34,8 +36,9 @@ async def test_jsonl_recording_and_redaction_leak_free(tmp_path: Path) -> None:
                 protocol_options={
                     "rules": [
                         {
-                            "match": r"^AUTH .*$",
+                            "match": r"^AUTH (?P<token>TOKEN=[A-Z0-9_]+)$",
                             "match_type": "regex",
+                            "capture_groups_to_state": True,
                             "response": "OK SESSION=SESS_PRIVATE_77",
                         },
                         {"match": "PING", "response": "PONG"},
@@ -70,7 +73,7 @@ async def test_jsonl_recording_and_redaction_leak_free(tmp_path: Path) -> None:
             await asyncio.sleep(0.02)
 
     raw_text = trace_file.read_text(encoding="utf-8")
-    # Secrets must NEVER leak in either ASCII preview or hex bytes!
+    # Configured secrets must be redacted in frame preview, frame hex, AND state.changed data
     assert "TOP_SECRET_99" not in raw_text
     assert b"TOP_SECRET_99".hex() not in raw_text
     assert "SESS_PRIVATE_77" not in raw_text
@@ -78,13 +81,16 @@ async def test_jsonl_recording_and_redaction_leak_free(tmp_path: Path) -> None:
     assert "504f4e47" not in raw_text
 
     records = [json.loads(line) for line in raw_text.splitlines() if line.strip()]
-    assert len(records) >= 5
+    assert len(records) >= 6
     assert recorder.record_count == len(records)
-    assert recorder.redacted_count == 3
+    # 3 frame events + 1 state.changed event redacted
+    assert recorder.redacted_count >= 4
     for idx, rec in enumerate(records, start=1):
         assert rec["schema_version"] == "1.0"
         assert rec["seq"] == idx
         assert rec["relative_ms"] >= 0.0
+    state_records = [r for r in records if r["kind"] == "state.changed"]
+    assert state_records and any(r["redacted"] for r in state_records)
     frame_records = [r for r in records if r["kind"] in ("frame.received", "frame.sent")]
     assert any(r["redacted"] and "TOKEN=[REDACTED]" in r["preview"] for r in frame_records)
     assert any(r["redacted"] and "SESSION=[REDACTED]" in r["preview"] for r in frame_records)
@@ -226,3 +232,200 @@ def test_cli_record_flag_writes_valid_jsonl(tmp_path: Path) -> None:
         if line.strip():
             obj = json.loads(line)
             assert obj["schema_version"] == "1.0"
+
+
+async def test_recording_and_replay_with_tcp_fragmentation_and_concurrent_sessions(
+    tmp_path: Path,
+) -> None:
+    """Verify fragmented TCP writes and concurrent sessions record and replay cleanly."""
+    trace_file = tmp_path / "fragmented_multi_session.jsonl"
+    live_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="sensor",
+                protocol="generic_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={
+                    "rules": [
+                        {"match": "CMD_A", "response": "RESP_A"},
+                        {"match": "CMD_B", "response": "RESP_B"},
+                    ]
+                },
+            )
+        ]
+    )
+
+    async def _send_fragmented(
+        host: str,
+        port: int,
+        payload: bytes,
+    ) -> bytes:
+        reader, writer = await asyncio.open_connection(host, port)
+        try:
+            for idx in range(0, len(payload), 2):
+                writer.write(payload[idx : idx + 2])
+                await writer.drain()
+                await asyncio.sleep(0.005)
+            return await asyncio.wait_for(reader.readline(), timeout=2.0)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with SimulationHarness(live_cfg) as harness:
+        with TrafficRecorder(harness.engine.events, trace_file):
+            host, port = harness.get_address("sensor")
+            r_a, r_b = await asyncio.gather(
+                _send_fragmented(host, port, b"CMD_A\n"),
+                _send_fragmented(host, port, b"CMD_B\n"),
+            )
+            assert r_a == b"RESP_A\n"
+            assert r_b == b"RESP_B\n"
+
+    pairs = load_replay_pairs(trace_file, device_id="sensor")
+    assert sorted(pairs) == [(b"CMD_A", b"RESP_A\n"), (b"CMD_B", b"RESP_B\n")]
+
+    # Replay with matching delimiter framing under byte-fragmented TCP + concurrent clients
+    replay_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="sensor-replay",
+                protocol="replay",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={
+                    "trace_path": str(trace_file),
+                    "source_device_id": "sensor",
+                    "match_mode": "exact_hex",
+                    "cursor_scope": "per_connection",
+                },
+            )
+        ]
+    )
+    async with SimulationHarness(replay_cfg) as replay_harness:
+        r_host, r_port = replay_harness.get_address("sensor-replay")
+        rep_b, rep_a = await asyncio.gather(
+            _send_fragmented(r_host, r_port, b"CMD_B\n"),
+            _send_fragmented(r_host, r_port, b"CMD_A\n"),
+        )
+        assert rep_a == b"RESP_A\n"
+        assert rep_b == b"RESP_B\n"
+
+
+async def test_replay_per_connection_cursor_scope_and_disconnect_cleanup() -> None:
+    """Verify per_connection cursor_scope isolates sessions and cleans up cursors on disconnect."""
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="multi-sess",
+                protocol="replay",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={
+                    "match_mode": "sequential",
+                    "cursor_scope": "per_connection",
+                    "loop": False,
+                    "pairs": [
+                        {"request_hex": b"Q1".hex(), "response_hex": b"FIRST\n".hex()},
+                        {"request_hex": b"Q2".hex(), "response_hex": b"SECOND\n".hex()},
+                    ],
+                    "unmatched_response_hex": b"END\n".hex(),
+                },
+            )
+        ]
+    )
+    async with SimulationHarness(cfg) as harness:
+        host, port = harness.get_address("multi-sess")
+
+        async def _run_session() -> list[bytes]:
+            reader, writer = await asyncio.open_connection(host, port)
+            out: list[bytes] = []
+            try:
+                for req in (b"Q1\n", b"Q2\n", b"Q3\n"):
+                    writer.write(req)
+                    await writer.drain()
+                    out.append(await asyncio.wait_for(reader.readline(), timeout=2.0))
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            return out
+
+        s1, s2 = await asyncio.gather(_run_session(), _run_session())
+        assert s1 == [b"FIRST\n", b"SECOND\n", b"END\n"]
+        assert s2 == [b"FIRST\n", b"SECOND\n", b"END\n"]
+
+        # Sequential third session starts fresh too, and cursor dict is cleaned up on disconnect
+        s3 = await _run_session()
+        assert s3 == [b"FIRST\n", b"SECOND\n", b"END\n"]
+        await asyncio.sleep(0.02)
+        adapter = harness.engine.devices.get("multi-sess").protocol
+        assert isinstance(adapter, ReplayProtocolAdapter)
+        assert len(adapter._conn_seq_indices) == 0
+
+
+async def test_recorder_and_replay_resource_limits(tmp_path: Path) -> None:
+    """Verify TrafficRecorder max_records/max_file_bytes and load_replay_pairs caps."""
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="lim-dev",
+                protocol="generic_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={"rules": [{"match": "PING", "response": "PONG"}]},
+            )
+        ]
+    )
+
+    # 1. max_records cap
+    rec_limit_path = tmp_path / "max_records.jsonl"
+    # 2. max_file_bytes cap
+    byte_limit_path = tmp_path / "max_bytes.jsonl"
+
+    async with SimulationHarness(cfg) as harness:
+        with (
+            TrafficRecorder(harness.engine.events, rec_limit_path, max_records=3) as rec_count,
+            TrafficRecorder(
+                harness.engine.events, byte_limit_path, max_file_bytes=350
+            ) as rec_bytes,
+        ):
+            host, port = harness.get_address("lim-dev")
+            reader, writer = await asyncio.open_connection(host, port)
+            try:
+                for _ in range(5):
+                    writer.write(b"PING\n")
+                    await writer.drain()
+                    assert await asyncio.wait_for(reader.readline(), timeout=2.0) == b"PONG\n"
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            await asyncio.sleep(0.02)
+
+    assert rec_count.limit_reached is True
+    assert rec_count.record_count == 3
+    assert rec_count.dropped_count >= 1
+    assert len(rec_limit_path.read_text(encoding="utf-8").splitlines()) == 3
+
+    assert rec_bytes.limit_reached is True
+    assert rec_bytes.dropped_count >= 1
+    assert byte_limit_path.stat().st_size <= 350
+
+    # 3. load_replay_pairs enforces max_trace_bytes and max_pairs
+    full_trace = tmp_path / "full.jsonl"
+    async with SimulationHarness(cfg) as harness:
+        with TrafficRecorder(harness.engine.events, full_trace):
+            host, port = harness.get_address("lim-dev")
+            reader, writer = await asyncio.open_connection(host, port)
+            try:
+                for _ in range(3):
+                    writer.write(b"PING\n")
+                    await writer.drain()
+                    assert await asyncio.wait_for(reader.readline(), timeout=2.0) == b"PONG\n"
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+    with pytest.raises(ValueError, match="max_trace_bytes"):
+        load_replay_pairs(full_trace, max_trace_bytes=10)
+    with pytest.raises(ValueError, match="max_pairs"):
+        load_replay_pairs(full_trace, max_pairs=2)

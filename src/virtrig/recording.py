@@ -1,18 +1,31 @@
-"""Standard JSON Lines (.jsonl) traffic recording, redaction, and bounded replay.
+"""Standard JSON Lines (.jsonl) simulated-device traffic recording, redaction, and bounded replay.
 
 Uses only the Python standard library (``json``, ``re``, ``pathlib``) to record
-structured communication traces from VirtRig's ``EventBus``, redact sensitive
-payloads before writing to disk, and replay bounded request/response exchanges.
+structured communication traces from VirtRig's ``EventBus`` (traffic between
+clients and VirtRig **simulated** devices), apply configured pattern/byte
+redaction before writing to disk, and replay bounded request/response exchanges.
 
-Honest engineering boundaries (see ``docs/TRAFFIC_RECORDING_AND_REPLAY.md``):
-- Replay reproduces recorded request/response exchanges; it does NOT synthesize
-  general stateful device behavior, dynamic authentication nonces, or rolling
-  protocol checksums beyond optional Modbus TCP MBAP Transaction ID echoing.
+Scope & honest engineering boundaries (see ``docs/TRAFFIC_RECORDING_AND_REPLAY.md``):
+- **Simulated-device recording vs. physical-device proxy:** ``TrafficRecorder``
+  records traffic observed on VirtRig virtual devices via ``EventBus``. It is
+  NOT a transparent MITM TCP proxy for capturing traffic from physical hardware
+  devices; use dedicated capture tools (e.g., ``tshark``/``tcpdump``,
+  ``mitmproxy``, ``socat``) to capture physical-device sessions.
+- **Redaction boundaries:** ``RedactionRule`` applies configured regex patterns
+  and exact hex byte masks to recorded frame payloads (both ``hex`` and
+  ``preview``) and string values inside recorded event ``data`` payloads. It is
+  best-effort for the configured rules and cannot detect secrets split across
+  frame boundaries, encoded/compressed/encrypted payloads, or unmatched formats.
+- **Replay boundaries:** ``ReplayProtocolAdapter`` reproduces recorded
+  request/response pairs; it does NOT synthesize general stateful device
+  behavior, dynamic authentication nonces, TLS sessions, or rolling checksums
+  beyond optional Modbus TCP MBAP Transaction ID echoing.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
@@ -29,6 +42,13 @@ from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
 
 TRACE_SCHEMA_VERSION = "1.0"
+DEFAULT_MAX_RECORDS = 100_000
+DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB
+DEFAULT_MAX_FRAME_BYTES = 65_536
+DEFAULT_MAX_REPLAY_PAIRS = 100_000
+DEFAULT_MAX_PENDING_REQUESTS = 10_000
+
+_LOGGER = logging.getLogger("virtrig.recording")
 
 DEFAULT_RECORDED_EVENTS: frozenset[str] = frozenset(
     {
@@ -44,7 +64,7 @@ DEFAULT_RECORDED_EVENTS: frozenset[str] = frozenset(
 
 
 class RedactionRule(BaseModel):
-    """Redacts sensitive text (regex) or binary (hex) sequences from recorded frames."""
+    """Redacts configured text (regex) or binary (hex) sequences from recorded traces."""
 
     pattern: str | None = None
     replacement: str = "[REDACTED]"
@@ -91,14 +111,63 @@ class RedactionRule(BaseModel):
 
         return current, changed
 
+    def apply_text(self, text: str) -> tuple[str, bool]:
+        """Apply regex text redaction to a string value (used for non-frame event metadata)."""
+        if self.pattern is None:
+            return text, False
+        replaced, count = re.subn(self.pattern, self.replacement, text)
+        return replaced, count > 0
+
 
 def _ascii_preview(payload: bytes, max_bytes: int = 128) -> str:
     sample = payload[:max_bytes]
     return "".join(chr(b) if 32 <= b < 127 else "." for b in sample)
 
 
+def _redact_structured_data(
+    value: Any,
+    rules: Sequence[RedactionRule],
+) -> tuple[Any, bool]:
+    """Recursively apply text ``RedactionRule`` patterns to strings in event data."""
+    if not rules:
+        return value, False
+    if isinstance(value, str):
+        current = value
+        changed = False
+        for rule in rules:
+            current, did_change = rule.apply_text(current)
+            if did_change:
+                changed = True
+        return current, changed
+    if isinstance(value, dict):
+        out_dict: dict[Any, Any] = {}
+        changed = False
+        for k, v in value.items():
+            rk, ck = _redact_structured_data(k, rules) if isinstance(k, str) else (k, False)
+            rv, cv = _redact_structured_data(v, rules)
+            out_dict[rk] = rv
+            if ck or cv:
+                changed = True
+        return out_dict, changed
+    if isinstance(value, list):
+        out_list: list[Any] = []
+        changed = False
+        for item in value:
+            ri, ci = _redact_structured_data(item, rules)
+            out_list.append(ri)
+            if ci:
+                changed = True
+        return out_list, changed
+    return value, False
+
+
 class TrafficRecorder:
-    """Subscribes to an ``EventBus`` and writes standard JSON Lines (``.jsonl``) traces."""
+    """Subscribes to ``EventBus`` and writes bounded JSON Lines (``.jsonl``) traces.
+
+    Records simulated-device traffic emitted by VirtRig virtual devices (not a
+    physical-device MITM TCP proxy). Enforces ``max_records``, ``max_file_bytes``,
+    and ``max_frame_bytes`` to prevent unbounded disk growth under load.
+    """
 
     def __init__(
         self,
@@ -108,7 +177,17 @@ class TrafficRecorder:
         device_ids: Sequence[str] | None = None,
         events: Sequence[str] | None = None,
         redaction_rules: Sequence[RedactionRule] = (),
+        max_records: int | None = DEFAULT_MAX_RECORDS,
+        max_file_bytes: int | None = DEFAULT_MAX_FILE_BYTES,
+        max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     ) -> None:
+        if max_records is not None and max_records < 1:
+            raise ValueError("max_records must be >= 1 or None")
+        if max_file_bytes is not None and max_file_bytes < 1:
+            raise ValueError("max_file_bytes must be >= 1 or None")
+        if max_frame_bytes < 1:
+            raise ValueError("max_frame_bytes must be >= 1")
+
         self._event_bus = event_bus
         self._output_path = Path(output_path)
         self._device_filter: set[str] | None = set(device_ids) if device_ids is not None else None
@@ -116,11 +195,18 @@ class TrafficRecorder:
             frozenset(events) if events is not None else DEFAULT_RECORDED_EVENTS
         )
         self._redaction_rules = list(redaction_rules)
+        self._max_records = max_records
+        self._max_file_bytes = max_file_bytes
+        self._max_frame_bytes = max_frame_bytes
+
         self._file: IO[str] | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self._first_ts: float | None = None
         self._seq = 0
+        self._bytes_written = 0
         self._redacted_count = 0
+        self._dropped_count = 0
+        self._limit_reached = False
 
     @property
     def output_path(self) -> Path:
@@ -131,8 +217,20 @@ class TrafficRecorder:
         return self._seq
 
     @property
+    def bytes_written(self) -> int:
+        return self._bytes_written
+
+    @property
     def redacted_count(self) -> int:
         return self._redacted_count
+
+    @property
+    def dropped_count(self) -> int:
+        return self._dropped_count
+
+    @property
+    def limit_reached(self) -> bool:
+        return self._limit_reached
 
     def start(self) -> TrafficRecorder:
         if self._unsubscribe is not None:
@@ -170,34 +268,50 @@ class TrafficRecorder:
         if self._device_filter is not None and event.device_id not in self._device_filter:
             return
 
+        if self._limit_reached or (
+            self._max_records is not None and self._seq >= self._max_records
+        ):
+            if not self._limit_reached:
+                self._limit_reached = True
+                _LOGGER.warning(
+                    "TrafficRecorder reached max_records (%s) for %s; dropping further events",
+                    self._max_records,
+                    self._output_path,
+                )
+            self._dropped_count += 1
+            return
+
         if self._first_ts is None:
             self._first_ts = event.timestamp
         relative_ms = round((event.timestamp - self._first_ts) * 1000.0, 3)
-        self._seq += 1
+        next_seq = self._seq + 1
 
         record: dict[str, Any] = {
             "schema_version": TRACE_SCHEMA_VERSION,
-            "seq": self._seq,
+            "seq": next_seq,
             "relative_ms": relative_ms,
             "kind": event.kind,
             "device_id": event.device_id,
             "connection_id": event.connection_id,
         }
 
+        redacted = False
         if event.kind in ("frame.received", "frame.sent"):
             raw_hex = event.data.get("payload_hex") or event.data.get("hex") or ""
             raw_bytes = bytes.fromhex(raw_hex) if isinstance(raw_hex, str) and raw_hex else b""
-            redacted = False
+            frame_truncated = len(raw_bytes) > self._max_frame_bytes
+            if frame_truncated:
+                raw_bytes = raw_bytes[: self._max_frame_bytes]
             for rule in self._redaction_rules:
                 raw_bytes, did_change = rule.apply(raw_bytes)
                 if did_change:
                     redacted = True
-            if redacted:
-                self._redacted_count += 1
             record["bytes"] = len(raw_bytes)
             record["hex"] = raw_bytes.hex()
             record["preview"] = _ascii_preview(raw_bytes)
             record["redacted"] = redacted
+            if frame_truncated:
+                record["frame_truncated"] = True
             if "request_number" in event.data:
                 record["request_number"] = event.data["request_number"]
             extra_meta = {
@@ -207,21 +321,64 @@ class TrafficRecorder:
                 not in {"bytes", "hex", "payload_hex", "preview", "truncated", "request_number"}
             }
             if extra_meta:
-                record["metadata"] = extra_meta
+                redacted_meta, meta_changed = _redact_structured_data(
+                    extra_meta, self._redaction_rules
+                )
+                if meta_changed:
+                    redacted = True
+                    record["redacted"] = True
+                record["metadata"] = redacted_meta
         else:
-            record["data"] = event.data
+            redacted_data, data_changed = _redact_structured_data(event.data, self._redaction_rules)
+            if data_changed:
+                redacted = True
+            record["redacted"] = redacted
+            record["data"] = redacted_data
 
-        self._file.write(json.dumps(record, default=str) + "\n")
+        line = json.dumps(record, default=str) + "\n"
+        line_bytes = len(line.encode("utf-8"))
+        if (
+            self._max_file_bytes is not None
+            and self._bytes_written + line_bytes > self._max_file_bytes
+        ):
+            self._limit_reached = True
+            self._dropped_count += 1
+            _LOGGER.warning(
+                "TrafficRecorder reached max_file_bytes (%s) for %s; dropping further events",
+                self._max_file_bytes,
+                self._output_path,
+            )
+            return
+
+        self._seq = next_seq
+        if redacted:
+            self._redacted_count += 1
+        self._file.write(line)
         self._file.flush()
+        self._bytes_written += line_bytes
 
 
 def load_replay_pairs(
     trace_path: str | Path,
     *,
     device_id: str | None = None,
+    max_trace_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_pairs: int = DEFAULT_MAX_REPLAY_PAIRS,
+    max_pending_requests: int = DEFAULT_MAX_PENDING_REQUESTS,
 ) -> list[tuple[bytes, bytes]]:
-    """Extract ordered ``(request_bytes, response_bytes)`` pairs from a JSONL trace file."""
+    """Extract ordered ``(request_bytes, response_bytes)`` pairs from a JSONL trace file.
+
+    Enforces ``max_trace_bytes``, ``max_pairs``, and ``max_pending_requests`` to
+    bound memory consumption when loading untrusted or large trace files.
+    """
     path = Path(trace_path)
+    file_size = path.stat().st_size
+    if file_size > max_trace_bytes:
+        raise ValueError(
+            f"Trace file {path} size ({file_size} bytes) exceeds max_trace_bytes "
+            f"({max_trace_bytes} bytes)"
+        )
+
     pending_by_key: dict[tuple[str | None, str | None, int | None], bytes] = {}
     pending_by_conn: dict[tuple[str | None, str | None], deque[bytes]] = defaultdict(deque)
     pairs: list[tuple[bytes, bytes]] = []
@@ -247,6 +404,12 @@ def load_replay_pairs(
             payload = bytes.fromhex(hex_data) if isinstance(hex_data, str) and hex_data else b""
 
             if kind == "frame.received":
+                pending_total = len(pending_by_key) + sum(len(q) for q in pending_by_conn.values())
+                if pending_total >= max_pending_requests:
+                    raise ValueError(
+                        f"Trace {path} exceeds max_pending_requests ({max_pending_requests}) "
+                        f"unmatched frames at line {line_no}"
+                    )
                 if req_num is not None:
                     pending_by_key[(ev_dev, conn_id, int(req_num))] = payload
                 else:
@@ -261,6 +424,10 @@ def load_replay_pairs(
                 if req_bytes is None and pending_by_conn[(ev_dev, conn_id)]:
                     req_bytes = pending_by_conn[(ev_dev, conn_id)].popleft()
                 if req_bytes is not None:
+                    if len(pairs) >= max_pairs:
+                        raise ValueError(
+                            f"Trace {path} exceeds max_pairs ({max_pairs}) at line {line_no}"
+                        )
                     pairs.append((req_bytes, payload))
 
     return pairs
@@ -286,9 +453,12 @@ class ReplayOptions(BaseModel):
     source_device_id: str | None = None
     pairs: list[ReplayPairConfig] = Field(default_factory=list)
     match_mode: Literal["exact_hex", "sequential"] = "exact_hex"
+    cursor_scope: Literal["global", "per_connection"] = "global"
     loop: bool = True
     modbus_mbap_echo_tid: bool = False
     unmatched_response_hex: str | None = None
+    max_trace_bytes: int = Field(default=DEFAULT_MAX_FILE_BYTES, ge=1)
+    max_pairs: int = Field(default=DEFAULT_MAX_REPLAY_PAIRS, ge=1)
 
     @model_validator(mode="after")
     def _validate_source(self) -> ReplayOptions:
@@ -304,6 +474,9 @@ class ReplayProtocolAdapter(ProtocolAdapter):
 
     Responses emitted from recorded traces are already wire-encoded, so
     ``ReplayProtocolAdapter`` returns ``ProtocolResponse(payload=..., encode_frame=False)``.
+    Configure matching ``framing`` on the replay ``DeviceConfig`` (e.g.,
+    ``delimiter``, ``length_prefix``, ``modbus_mbap``, or ``modbus_rtu``) so
+    fragmented TCP streams are reassembled identically to the recorded session.
     """
 
     protocol_name = "replay"
@@ -320,15 +493,21 @@ class ReplayProtocolAdapter(ProtocolAdapter):
                 load_replay_pairs(
                     self._options.trace_path,
                     device_id=self._options.source_device_id,
+                    max_trace_bytes=self._options.max_trace_bytes,
+                    max_pairs=self._options.max_pairs,
                 )
             )
         for inline in self._options.pairs:
+            if len(pairs) >= self._options.max_pairs:
+                raise ValueError(f"Replay pairs exceed max_pairs ({self._options.max_pairs})")
             pairs.append((bytes.fromhex(inline.request_hex), bytes.fromhex(inline.response_hex)))
 
         self._pairs: list[tuple[bytes, bytes]] = pairs
-        self._seq_index = 0
+        self._global_seq_index = 0
+        self._conn_seq_indices: dict[str, int] = {}
         self._exact_queues: dict[bytes, list[bytes]] = defaultdict(list)
-        self._exact_cursors: dict[bytes, int] = defaultdict(int)
+        self._global_exact_cursors: dict[bytes, int] = defaultdict(int)
+        self._conn_exact_cursors: dict[str, dict[bytes, int]] = {}
         for req, resp in self._pairs:
             key = self._normalize_key(req)
             self._exact_queues[key].append(resp)
@@ -347,6 +526,15 @@ class ReplayProtocolAdapter(ProtocolAdapter):
         if self._options.modbus_mbap_echo_tid:
             return FramingConfig(mode="modbus_mbap", max_frame_bytes=260)
         return FramingConfig(mode="raw")
+
+    async def on_disconnect(
+        self,
+        state: DeviceStateStore,
+        context: ConnectionContext,
+    ) -> None:
+        """Clean up per-connection replay cursors on disconnect to bound memory."""
+        self._conn_seq_indices.pop(context.connection_id, None)
+        self._conn_exact_cursors.pop(context.connection_id, None)
 
     def _normalize_key(self, frame: bytes) -> bytes:
         if self._options.modbus_mbap_echo_tid and len(frame) >= 8 and frame[2:4] == b"\x00\x00":
@@ -375,12 +563,21 @@ class ReplayProtocolAdapter(ProtocolAdapter):
             return ProtocolResponse(payload=self._unmatched, encode_frame=False)
 
         if self._options.match_mode == "sequential":
-            if self._seq_index >= len(self._pairs):
+            if self._options.cursor_scope == "per_connection":
+                seq_idx = self._conn_seq_indices.get(context.connection_id, 0)
+            else:
+                seq_idx = self._global_seq_index
+
+            if seq_idx >= len(self._pairs):
                 if not self._options.loop:
                     return ProtocolResponse(payload=self._unmatched, encode_frame=False)
-                self._seq_index = 0
-            _, resp = self._pairs[self._seq_index]
-            self._seq_index += 1
+                seq_idx = 0
+            _, resp = self._pairs[seq_idx]
+            next_idx = seq_idx + 1
+            if self._options.cursor_scope == "per_connection":
+                self._conn_seq_indices[context.connection_id] = next_idx
+            else:
+                self._global_seq_index = next_idx
             return ProtocolResponse(
                 payload=self._adapt_response(frame, resp),
                 encode_frame=False,
@@ -391,13 +588,18 @@ class ReplayProtocolAdapter(ProtocolAdapter):
         if not candidates:
             return ProtocolResponse(payload=self._unmatched, encode_frame=False)
 
-        idx = self._exact_cursors[key]
+        if self._options.cursor_scope == "per_connection":
+            cursors = self._conn_exact_cursors.setdefault(context.connection_id, defaultdict(int))
+        else:
+            cursors = self._global_exact_cursors
+
+        idx = cursors[key]
         if idx >= len(candidates):
             if not self._options.loop:
                 return ProtocolResponse(payload=self._unmatched, encode_frame=False)
             idx = len(candidates) - 1
         else:
-            self._exact_cursors[key] = idx + 1
+            cursors[key] = idx + 1
 
         resp = candidates[idx]
         return ProtocolResponse(

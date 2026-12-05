@@ -148,6 +148,32 @@ async def test_modbus_rtu_over_tcp_with_independent_pymodbus_client() -> None:
             _, decoded = cli_framer.handleFrame(raw_reply, exp_devid=1, exp_tid=0)
             assert isinstance(decoded, ReadHoldingRegistersResponse)
             assert decoded.registers == [555]
+
+            # Fragmented 1-byte-at-a-time RTU frame over TCP must reassemble cleanly
+            for b in good_req:
+                writer.write(bytes([b]))
+                await writer.drain()
+                await asyncio.sleep(0.002)
+            frag_reply = await asyncio.wait_for(reader.readexactly(7), timeout=1.0)
+            assert FramerRTU.check_CRC(frag_reply[:-2], (frag_reply[-2] << 8) | frag_reply[-1])
+
+            # Coalesced back-to-back RTU frames in one TCP write must yield 2 separate replies
+            writer.write(good_req + good_req)
+            await writer.drain()
+            rep_a = await asyncio.wait_for(reader.readexactly(7), timeout=1.0)
+            rep_b = await asyncio.wait_for(reader.readexactly(7), timeout=1.0)
+            assert rep_a == raw_reply and rep_b == raw_reply
+
+            # Unsupported FC (0x41) with valid CRC must return valid-CRC Illegal Function (0x01)
+            unk_body = bytes([1, 0x41, 0x00, 0x00])
+            unk_crc = FramerRTU.compute_CRC(unk_body).to_bytes(2, "big")
+            writer.write(unk_body + unk_crc)
+            await writer.drain()
+            exc_reply = await asyncio.wait_for(reader.readexactly(5), timeout=1.0)
+            assert exc_reply[0] == 1
+            assert exc_reply[1] == (0x41 | 0x80)
+            assert exc_reply[2] == int(ExcCodes.ILLEGAL_FUNCTION)
+            assert FramerRTU.check_CRC(exc_reply[:-2], (exc_reply[-2] << 8) | exc_reply[-1])
         finally:
             writer.close()
             await writer.wait_closed()
@@ -242,6 +268,22 @@ async def test_posix_pty_transport_mt_sics_and_modbus_rtu_and_cleanup(tmp_path: 
             assert harness.get_state("plc-pty")["holding_registers"][0] == 5678
         finally:
             os.close(plc_fd)
+
+        # 3. Verify sequential second client opening the same PTY persists cleanly
+        plc_fd2 = os.open(str(plc_link), os.O_RDWR | os.O_NOCTTY)
+        try:
+            cli_framer2 = FramerRTU(DecodePDU(is_server=False))
+            read_wire2 = cli_framer2.buildFrame(
+                ReadHoldingRegistersRequest(address=0, count=1, dev_id=1)
+            )
+            os.write(plc_fd2, read_wire2)
+            raw_read2 = await asyncio.to_thread(_read_fd_until, plc_fd2, min_bytes=7)
+            assert len(raw_read2) == 7
+            _, resp2 = cli_framer2.handleFrame(raw_read2, exp_devid=1, exp_tid=0)
+            assert isinstance(resp2, ReadHoldingRegistersResponse)
+            assert resp2.registers == [5678]
+        finally:
+            os.close(plc_fd2)
 
     # After context exit, symlinks must be cleanly removed and FDs not leaked
     assert not scale_link.exists()

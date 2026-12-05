@@ -17,7 +17,7 @@
 | 3 | Fix all 3 PyPI external-user defects (`pytest-asyncio` `Mode.STRICT`, `virtrig init`, `virtrig --version`, self-contained README) | **Completed & Tested** | `src/virtrig/testing/pytest_plugin.py`, `src/virtrig/templates.py`, `src/virtrig/cli.py`, `README.md` |
 | 4 | Typed Modbus registers & `ABCD`/`CDAB`/`BADC`/`DCBA` byte/word orders (reusing `pymodbus` codecs) | **Completed & Tested** | `src/virtrig/protocols/modbus_tcp.py`, `docs/protocols/MODBUS_TCP.md`, `tests/test_modbus_tcp.py` |
 | 5 | Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) + zero-dependency POSIX PTY transport (`pty`) | **Completed & Tested** | `src/virtrig/protocols/modbus_rtu.py`, `src/virtrig/transport/pty.py`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md`, `tests/test_modbus_rtu_and_pty.py` |
-| 6 | Standard JSONL traffic recording (`--record`), leak-free regex/hex redaction (`--redact`), and bounded replay (`replay`) | **Completed & Tested** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
+| 6 | Bounded JSONL simulated-device traffic recording (`--record`), configurable regex/hex redaction (`--redact`), and bounded replay (`replay`) | **Completed & Tested** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
 
 ---
 
@@ -25,7 +25,7 @@
 
 - **Lint & Format:** `ruff check .` (`0` issues), `ruff format --check .` (`100` files clean).
 - **Static Typing:** `mypy src tests examples scripts` (`0` issues across `63` source files).
-- **Test Suite (Python 3.12.13, macOS arm64):** **65 / 65 passed** in `2.60s` (including real `AsyncModbusTcpClient` TCP & RTU interoperability, real kernel POSIX PTYs with zero FD leaks, `pytest -o asyncio_mode=strict` subprocess check, and leak-free JSONL recording + dynamic-TID Modbus TCP replay).
+- **Test Suite (Python 3.12.13, macOS arm64):** **68 / 68 passed** (including real `AsyncModbusTcpClient` TCP & RTU interoperability, fragmented/coalesced RTU TCP frames, real kernel POSIX PTYs with sequential multi-client sessions and zero FD leaks, `pytest -o asyncio_mode=strict` subprocess check, and bounded JSONL simulated-device recording, frame + state redaction, fragmented multi-session replay, and resource limits).
 - **Test Suite (Python 3.11.15, isolated venv, macOS arm64):** **65 / 65 passed** in `2.62s`.
 - **Runtime Dependencies:** **Zero new runtime dependencies added** (remains 6 transitive packages: `pydantic`, `pydantic-core`, `annotated-types`, `typing-extensions`, `PyYAML`, `pymodbus`).
 - **License & Security Audit:** `scripts/audit_licenses.py` **PASSED** (all 6 permissive Apache-2.0-compatible); `scripts/audit_security.py` **PASSED** (`0` private paths/credentials, `0` known OSV vulnerabilities).

@@ -67,8 +67,8 @@ VirtRig is a **headless-first**, modular hardware integration testing platform w
   - Optional `build_protocol_fault(...)` hook produces authentic protocol-layer fault responses (Modbus ExceptionResponses, MT-SICS `ET`/`EL`).
   - Built-in adapters: `GenericTcpAdapter`, `ModbusTcpAdapter` (with typed multi-register `ABCD`/`CDAB`/`BADC`/`DCBA` mapping via `pymodbus` codecs), `ModbusRtuAdapter` (sharing register/state logic with `ModbusTcpAdapter` over `pymodbus` `FramerRTU`), `MtSicsScaleAdapter`, and `ReplayProtocolAdapter`.
 - **`TrafficRecorder` & `ReplayProtocolAdapter` (`virtrig.recording`):**
-  - Zero-dependency JSON Lines (`.jsonl`) recorder subscribed to `EventBus` with leak-free regex and binary hex `RedactionRule` filtering.
-  - Bounded replay adapter supporting `exact_hex` and `sequential` modes plus optional Modbus TCP MBAP Transaction ID echoing.
+  - Zero-dependency, resource-bounded JSON Lines (`.jsonl`) recorder subscribed to `EventBus` for simulated-device traffic (not a physical-device TCP proxy), with configurable regex and binary hex `RedactionRule` filtering across recorded frame payloads and event metadata.
+  - Bounded replay adapter supporting `exact_hex` and `sequential` modes, `global` or `per_connection` cursor scopes (cleaned up on disconnect), and optional Modbus TCP MBAP Transaction ID echoing.
 - **`FaultInjectionEngine` (`virtrig.faults`):**
   - Classifies every rule into `transport`, `protocol`, or `device` layer and records `layer` on every event.
   - Preserves historical trigger counts across rule removal/clearing so post-recovery assertions remain accurate.

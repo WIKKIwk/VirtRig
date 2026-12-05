@@ -1,17 +1,27 @@
 # Traffic Recording, Redaction, and Bounded Replay
 
-## Overview
+## Scope: Simulated-Device Recording vs. Physical-Device TCP Proxy
 
-VirtRig provides zero-dependency traffic recording and bounded replay built directly on `EventBus` and Python's standard `json` module:
+> **Important architectural distinction:**
+> - **What VirtRig records:** `TrafficRecorder` (and CLI `--record`) subscribes to VirtRig's internal `EventBus` and records **simulated-device traffic** (exchanges between a client application and a VirtRig virtual device, plus virtual-device faults and state changes).
+> - **What VirtRig is NOT:** VirtRig does **not** act as a transparent MITM TCP proxy sitting between a client and a real physical hardware device (`client <-> proxy <-> physical hardware`). To capture live physical-device traffic, use established network capture/proxy tools (such as `tcpdump`, `Wireshark`/`tshark`, `mitmproxy`, or `socat -x`), sanitize the capture, and convert relevant exchanges to VirtRig's JSONL schema or implement a stateful `ProtocolAdapter`.
 
-1. **Standard JSON Lines (`.jsonl`) Recording (`TrafficRecorder`, CLI `--record`)**
+---
+
+## Capabilities
+
+1. **Bounded Standard JSON Lines (`.jsonl`) Recording (`TrafficRecorder`, CLI `--record`)**
    - Records timestamped `connection.opened`, `connection.closed`, `frame.received`, `frame.sent`, `frame.dropped`, `fault.triggered`, and `state.changed` events.
-   - Each line is a self-contained JSON object (`schema_version: "1.0"`) with relative millisecond offsets (`relative_ms`), full frame hex (`hex`), safe ASCII preview (`preview`), and metadata — directly inspectable with `jq`, Python, or CI log collectors.
-2. **Leak-Free Redaction (`RedactionRule`, CLI `--redact`)**
+   - Each line is a self-contained JSON object (`schema_version: "1.0"`) with relative millisecond offsets (`relative_ms`), full frame hex (`hex`), ASCII preview (`preview`), and metadata — directly inspectable with `jq`, Python, or CI log pipelines.
+   - **Resource limits:** Enforces `max_records` (default `100,000`), `max_file_bytes` (default `50 MiB`), and `max_frame_bytes` (default `65,536` bytes) to prevent unbounded disk growth under load. When a limit is reached, further events are dropped cleanly without disrupting the simulation.
+2. **Configured Pattern & Byte Redaction (`RedactionRule`, CLI `--redact`)**
    - Supports regex redaction (`pattern`) and exact binary hex-sequence redaction (`hex_pattern`).
-   - Redacts the underlying raw bytes **before** encoding both `hex` and `preview`, preventing accidental credential or serial-number leakage in hex fields.
+   - Applies configured rules to recorded frame bytes **before** writing both `hex` and `preview`, and recursively applies text regex rules to string fields inside non-frame event `data` payloads (such as `state.changed`).
+   - **Honest redaction limitations:** Redaction is **best-effort for the configured rules** and does **not** guarantee leak-free sanitization in all scenarios. It cannot detect secrets split across frame boundaries, compressed/base64/encrypted/obfuscated forms that do not match the configured pattern, or formats omitted from `--redact` / `RedactionRule`. Always inspect traces before sharing them externally.
 3. **Bounded Replay Adapter (`protocol: replay`)**
-   - Replays recorded `(request, response)` exchanges from a `.jsonl` trace file (or inline hex pairs) in `exact_hex` or `sequential` mode.
+   - Loads recorded `(request, response)` exchanges from a `.jsonl` trace file (enforcing `max_trace_bytes`, `max_pairs`, and `max_pending_requests` caps) or inline hex pairs.
+   - Supports `match_mode: "exact_hex" | "sequential"` and `cursor_scope: "global" | "per_connection"` (per-connection cursors are cleaned up on `on_disconnect()` to bound memory across repeated sessions).
+   - **TCP fragmentation:** Configure the same `framing` mode on the replay device as the recorded device (e.g., `delimiter`, `length_prefix`, `modbus_mbap`, or `modbus_rtu`) so `FrameCodec` reassembles fragmented TCP segments before lookup. (`modbus_mbap` is auto-selected when `modbus_mbap_echo_tid: true`.)
    - Optional `modbus_mbap_echo_tid: true` ignores the 2-byte Modbus TCP Transaction ID during lookup and echoes the live client's Transaction ID into the replayed MBAP response header.
 
 ---
@@ -19,8 +29,12 @@ VirtRig provides zero-dependency traffic recording and bounded replay built dire
 ## CLI Usage
 
 ```bash
-# Record a live simulation run with regex redaction
-virtrig run device.yaml --record session.jsonl --redact "TOKEN=[A-Za-z0-9]+"
+# Record a live simulated-device run with regex redaction and explicit bounds
+virtrig run device.yaml \
+  --record session.jsonl \
+  --redact "TOKEN=[A-Za-z0-9_]+" \
+  --record-max-records 50000 \
+  --record-max-bytes 10485760
 
 # Record a scenario execution
 virtrig scenario factory.yaml --name outage_test --record outage.jsonl
@@ -42,6 +56,7 @@ devices:
       trace_path: session.jsonl
       source_device_id: plc-1
       match_mode: exact_hex
+      cursor_scope: per_connection
       modbus_mbap_echo_tid: true
       loop: true
 ```
@@ -50,7 +65,7 @@ devices:
 
 ## Explicit Replay Boundaries (What Replay Does NOT Solve)
 
-Per `docs/research/UNSOLVED_PROBLEMS.md`, raw capture replay is **not** a substitute for stateful protocol adapters:
+Per `docs/research/UNSOLVED_PROBLEMS.md`, capture replay is **not** a substitute for stateful protocol adapters:
 
 - **Dynamic cryptographic nonces, challenge-response auth, and TLS sessions** cannot be replayed from static captures.
 - **Rolling counters, sequence numbers, and recomputed protocol CRCs** (e.g., proprietary frames with embedded sequence counters + checksums) will not match arbitrary client mutations unless handled by a real protocol adapter.
