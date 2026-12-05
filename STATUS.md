@@ -1,35 +1,38 @@
 # Project Status (`STATUS.md`)
 
-> **Source of truth** for VirtRig (`virtrig`) implementation progress, independent audits, verification results, and pending remote actions.
+> **Source of truth** for VirtRig (`virtrig`) implementation progress, independent audits, CI verification results, and release readiness.
 >
 > **Last updated:** 2026-12-05
 
 ---
 
-## 1. Current Milestone: Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration (Completed Locally on `main`)
+## 1. Current Milestone: `v0.4.0-rc.1` Prepared & Verified on `main` (Pending Release Approval)
 
-> **Remote Status:** All Milestone 4 changes are verified and committed **locally on `main`** (not pushed to GitHub and not published to PyPI pending explicit maintainer approval). Published PyPI pre-release remains `virtrig==0.3.0rc1`.
+> **Publication Gate:** `v0.4.0-rc.1` (`0.4.0rc1`) is prepared and verified on `origin/main`, with **no Git tag, no GitHub release, and no PyPI publication** created pending explicit maintainer approval. Current live PyPI release remains `virtrig==0.3.0rc1`.
 
 | # | Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
 | 1 | Independent isolated PyPI `0.3.0rc1` acceptance testing (wheel + sdist) | **Completed** | `docs/audits/PYPI_ACCEPTANCE_REPORT.md` |
-| 2 | Solution archaeology, dependency audit (PyPI + OSV), evidence matrix, unsolved-problem boundaries & decisions | **Completed** | `docs/research/DEVELOPER_PAIN_POINTS_V2.md`, `PROVEN_SOLUTIONS.md`, `DEPENDENCY_EVALUATION.md`, `SOLUTION_EVIDENCE_MATRIX.md`, `UNSOLVED_PROBLEMS.md`, `docs/decisions/MILESTONE_4_DECISIONS.md` |
-| 3 | Fix all 3 PyPI external-user defects (`pytest-asyncio` `Mode.STRICT`, `virtrig init`, `virtrig --version`, self-contained README) | **Completed & Tested** | `src/virtrig/testing/pytest_plugin.py`, `src/virtrig/templates.py`, `src/virtrig/cli.py`, `README.md` |
-| 4 | Typed Modbus registers & `ABCD`/`CDAB`/`BADC`/`DCBA` byte/word orders (reusing `pymodbus` codecs) | **Completed & Tested** | `src/virtrig/protocols/modbus_tcp.py`, `docs/protocols/MODBUS_TCP.md`, `tests/test_modbus_tcp.py` |
-| 5 | Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) + zero-dependency POSIX PTY transport (`pty`) | **Completed & Tested** | `src/virtrig/protocols/modbus_rtu.py`, `src/virtrig/transport/pty.py`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md`, `tests/test_modbus_rtu_and_pty.py` |
-| 6 | Bounded JSONL simulated-device traffic recording (`--record`), configurable regex/hex redaction (`--redact`), and bounded replay (`replay`) | **Completed & Tested** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
+| 2 | Solution archaeology, dependency audit (PyPI + OSV), evidence matrix, unsolved-problem boundaries & decisions | **Completed** | `docs/research/`, `docs/decisions/MILESTONE_4_DECISIONS.md` |
+| 3 | Fix PyPI external-user defects (`pytest-asyncio` `Mode.STRICT`, `virtrig init`, `virtrig --version`, self-contained README) | **Completed & CI Verified** | `src/virtrig/testing/pytest_plugin.py`, `src/virtrig/templates.py`, `src/virtrig/cli.py`, `README.md` |
+| 4 | Typed Modbus registers & `ABCD`/`CDAB`/`BADC`/`DCBA` byte/word orders (reusing `pymodbus` codecs) | **Completed & CI Verified** | `src/virtrig/protocols/modbus_tcp.py`, `docs/protocols/MODBUS_TCP.md`, `tests/test_modbus_tcp.py` |
+| 5 | Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) + zero-dependency POSIX PTY transport (`pty`, including shutdown race fix) | **Completed & CI Verified** | `src/virtrig/protocols/modbus_rtu.py`, `src/virtrig/transport/pty.py`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md`, `tests/test_modbus_rtu_and_pty.py` |
+| 6 | Bounded JSONL simulated-device traffic recording (`--record`), configurable regex/hex redaction (`--redact`), and bounded replay (`replay`) | **Completed & CI Verified** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
+| 7 | Clean-venv wheel & sdist verification + `v0.4.0-rc.1` release notes | **Prepared** | `docs/releases/v0.4.0-rc.1.md`, `CHANGELOG.md`, `pyproject.toml` |
 
 ---
 
-## 2. Verified Local Quality & Compatibility Results (Milestone 4)
+## 2. Verified Cross-Platform CI & Local Quality Results
 
-- **Lint & Format:** `ruff check .` (`0` issues), `ruff format --check .` (`100` files clean).
-- **Static Typing:** `mypy src tests examples scripts` (`0` issues across `63` source files).
-- **Test Suite (Python 3.12.13, macOS arm64):** **68 / 68 passed** (including real `AsyncModbusTcpClient` TCP & RTU interoperability, fragmented/coalesced RTU TCP frames, real kernel POSIX PTYs with sequential multi-client sessions and zero FD leaks, `pytest -o asyncio_mode=strict` subprocess check, and bounded JSONL simulated-device recording, frame + state redaction, fragmented multi-session replay, and resource limits).
-- **Test Suite (Python 3.11.15, isolated venv, macOS arm64):** **65 / 65 passed** in `2.62s`.
-- **Runtime Dependencies:** **Zero new runtime dependencies added** (remains 6 transitive packages: `pydantic`, `pydantic-core`, `annotated-types`, `typing-extensions`, `PyYAML`, `pymodbus`).
-- **License & Security Audit:** `scripts/audit_licenses.py` **PASSED** (all 6 permissive Apache-2.0-compatible); `scripts/audit_security.py` **PASSED** (`0` private paths/credentials, `0` known OSV vulnerabilities).
-- **Last Remote CI Baseline (`v0.3.0-rc.1`, GitHub Actions Run `47501664674`):** 13/13 jobs passing across Ubuntu/macOS/Windows × Python 3.11/3.12/3.13 + Docker smoke test; GitHub License API verified `Apache-2.0`.
+- **GitHub Actions CI Matrix (verified on `7efa752`, Run `47509192620` — 13/13 jobs passed):**
+  - `Lint & Typecheck` (`ruff check`, `ruff format --check`, `mypy`): **success**
+  - `Dependency & License Audit` (`audit_licenses.py`, `audit_security.py` OSV scan): **success**
+  - `Build & Clean Install Check` (`uv build` + isolated wheel install + CLI checks): **success**
+  - `Docker Build & Container Smoke Test`: **success**
+  - `Test (ubuntu-latest / Python 3.11, 3.12, 3.13)`: **success** (including Linux kernel POSIX PTY tests)
+  - `Test (macos-latest / Python 3.11, 3.12, 3.13)`: **success** (including macOS kernel POSIX PTY tests)
+  - `Test (windows-latest / Python 3.11, 3.12, 3.13)`: **success** (Windows imports clean, PTY tests cleanly skipped, explicit Windows `RuntimeError` verified, RTU-over-TCP + typed Modbus + JSONL recording/replay + `Mode.STRICT` subprocess all passing)
+- **Local Verification (`0.4.0rc1`):** `69 / 69` tests passed (Python 3.12 & 3.11), `ruff` clean (`0` issues), `mypy` clean (`63` source files), `0` new runtime dependencies (6 transitive permissive packages, `0` OSV vulnerabilities, `0` private paths/credentials).
 
 ---
 
@@ -37,12 +40,16 @@
 
 - **Windows Virtual COM (`COMx`):** Explicitly unsupported (`UNSOLVED` without WHQL-signed kernel drivers). `PosixPtyTransport` raises a clear `RuntimeError` on `win32` directing users to `tcp` (Modbus RTU-over-TCP) or Linux/WSL containers.
 - **Electrical RS-232/RS-485 Physics:** POSIX PTYs do not emulate baud-rate bit timing, parity framing errors, hardware control lines, bus collisions, or Modbus RTU `t3.5` silence intervals.
-- **Bounded Replay:** `protocol: replay` reproduces recorded request/response exchanges (with optional Modbus TCP MBAP Transaction ID echoing); it does not replace stateful protocol adapters for dynamic auth nonces, TLS sessions, rolling CRCs, or arbitrary write-then-read state machines.
+- **Simulated-Device Recording vs. Physical-Device TCP Proxy:** `TrafficRecorder` records traffic observed on VirtRig virtual devices via `EventBus`; it is not a transparent MITM TCP proxy for physical hardware.
+- **Redaction Boundaries:** Configured `RedactionRule` patterns apply to recorded frame payloads (`hex` and `preview`) and string fields inside event `data` payloads; they are best-effort for configured patterns and cannot guarantee leak-free sanitization for split-frame, compressed/encoded/encrypted, or unconfigured secrets.
+- **Bounded Replay & Protocol Subsets:** Modbus adapters support verified FCs `0x01`–`0x06`, `0x0F`, `0x10`; `protocol: replay` does not replace stateful protocol adapters for dynamic auth nonces, TLS sessions, or arbitrary write-then-read state machines.
 
 ---
 
-## 4. Pending Remote Actions (Awaiting Maintainer Approval)
+## 4. Pending Manual Actions (Awaiting Maintainer Approval)
 
-1. Review local Milestone 4 commits on `main` (`git log 2ce7a8e..HEAD`).
-2. Approve `git push origin main` to trigger the full cross-platform GitHub Actions CI matrix (Ubuntu/macOS/Windows × Python 3.11/3.12/3.13 + Docker).
-3. After CI passes, decide version bump (`v0.4.0` or `v0.3.0`) and approve tagging/PyPI publication.
+1. Confirm final `v0.4.0-rc.1` CI matrix run on `origin/main` is 13/13 green.
+2. Upon explicit maintainer approval:
+   - Create and push tag `v0.4.0-rc.1`.
+   - Create GitHub Pre-Release `v0.4.0-rc.1` using `docs/releases/v0.4.0-rc.1.md` and attach verified wheel, sdist, and `SHA256SUMS.txt`.
+   - Trigger PyPI Trusted Publishing workflow for `virtrig==0.4.0rc1`.
