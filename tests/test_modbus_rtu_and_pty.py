@@ -304,3 +304,36 @@ def test_posix_pty_transport_raises_clear_error_on_windows(
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(RuntimeError, match="Windows"):
         PosixPtyTransport(device_id="win-test", framer=RawFramer())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY transport is Linux/macOS only")
+async def test_posix_pty_stop_while_pending_input_does_not_raise_feed_data_after_eof(
+    tmp_path: Path,
+) -> None:
+    """Regression: stopping a PTY with unread bytes must not call feed_data after feed_eof."""
+    link = tmp_path / "race_pty"
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    try:
+        cfg = EngineConfig(
+            devices=[
+                DeviceConfig(
+                    id="race-scale",
+                    protocol="mt_sics",
+                    transport=TransportConfig(type="pty", options={"symlink": str(link)}),
+                )
+            ]
+        )
+        async with SimulationHarness(cfg):
+            fd = os.open(str(link), os.O_RDWR | os.O_NOCTTY)
+            try:
+                # Write bytes right before exiting context without yielding to the loop
+                os.write(fd, b"S\r\n")
+            finally:
+                os.close(fd)
+        await asyncio.sleep(0.02)
+        assert not loop_errors, f"Unexpected event loop exceptions: {loop_errors}"
+    finally:
+        loop.set_exception_handler(prev_handler)

@@ -240,7 +240,11 @@ class PosixPtyTransport(Transport):
                 break
             except OSError as exc:
                 if exc.errno in (errno.EIO, errno.EBADF):
-                    if self._reader is not None:
+                    if (
+                        self._active_conn is not None
+                        and not self._active_conn.is_closing
+                        and self._reader is not None
+                    ):
                         self._reader.feed_eof()
                     if self._loop is not None:
                         with contextlib.suppress(Exception):
@@ -248,11 +252,22 @@ class PosixPtyTransport(Transport):
                 break
             if not chunk:
                 break
-            if self._available and self._reader is not None:
+            if (
+                self._available
+                and self._active_conn is not None
+                and not self._active_conn.is_closing
+                and self._reader is not None
+            ):
                 self._reader.feed_data(chunk)
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
+            # Remove reader BEFORE feeding EOF/closing so queued callbacks cannot
+            # call StreamReader.feed_data() after feed_eof().
+            if self._master_fd is not None and self._loop is not None:
+                with contextlib.suppress(Exception):
+                    self._loop.remove_reader(self._master_fd)
+
             task = self._session_task
             self._session_task = None
             if task is not None and not task.done():
@@ -267,9 +282,6 @@ class PosixPtyTransport(Transport):
                     await task
 
             if self._master_fd is not None:
-                if self._loop is not None:
-                    with contextlib.suppress(Exception):
-                        self._loop.remove_reader(self._master_fd)
                 with contextlib.suppress(OSError):
                     os.close(self._master_fd)
                 self._master_fd = None
