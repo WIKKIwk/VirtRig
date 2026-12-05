@@ -1,0 +1,9 @@
+VirtRig
+Copyright 2026 VirtRig Contributors
+
+This product includes software developed by the VirtRig open-source project.
+
+Third-party runtime dependencies:
+- pydantic (MIT License)
+- PyYAML (MIT License)
+- pymodbus (BSD-3-Clause License)

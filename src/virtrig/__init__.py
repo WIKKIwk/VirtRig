@@ -1,0 +1,76 @@
+"""VirtRig — Open-Source Hardware Integration Testing Platform."""
+
+from virtrig.clock import Clock, ManualClock, SystemClock
+from virtrig.config import (
+    DeviceConfig,
+    EngineConfig,
+    FaultRuleConfig,
+    FramingConfig,
+    RequestTriggerConfig,
+    ScenarioAssertionConfig,
+    ScenarioConfig,
+    ScenarioStepConfig,
+    TransportConfig,
+)
+from virtrig.devices import (
+    VirtualDevice,
+    build_generic_tcp_device_config,
+    build_modbus_tcp_device_config,
+    build_mt_sics_scale_config,
+)
+from virtrig.engine import SimulationEngine
+from virtrig.events import Event, EventBus
+from virtrig.faults import FaultInjectionEngine, FaultModel, FaultPlan
+from virtrig.protocols import (
+    GenericTcpAdapter,
+    ModbusTcpAdapter,
+    MtSicsScaleAdapter,
+    ProtocolAdapter,
+    ProtocolResponse,
+)
+from virtrig.registry import ComponentRegistry, DeviceRegistry
+from virtrig.scenarios import ScenarioAssertionError, ScenarioEngine, ScenarioExecutionReport
+from virtrig.state import DeviceStateStore
+from virtrig.testing import AdapterContractCase, SimulationHarness, verify_adapter_contract
+
+__version__ = "0.2.0"
+
+__all__ = [
+    "AdapterContractCase",
+    "Clock",
+    "ComponentRegistry",
+    "DeviceConfig",
+    "DeviceRegistry",
+    "DeviceStateStore",
+    "EngineConfig",
+    "Event",
+    "EventBus",
+    "FaultInjectionEngine",
+    "FaultModel",
+    "FaultPlan",
+    "FaultRuleConfig",
+    "FramingConfig",
+    "GenericTcpAdapter",
+    "ManualClock",
+    "ModbusTcpAdapter",
+    "MtSicsScaleAdapter",
+    "ProtocolAdapter",
+    "ProtocolResponse",
+    "RequestTriggerConfig",
+    "ScenarioAssertionConfig",
+    "ScenarioAssertionError",
+    "ScenarioConfig",
+    "ScenarioEngine",
+    "ScenarioExecutionReport",
+    "ScenarioStepConfig",
+    "SimulationEngine",
+    "SimulationHarness",
+    "SystemClock",
+    "TransportConfig",
+    "VirtualDevice",
+    "__version__",
+    "build_generic_tcp_device_config",
+    "build_modbus_tcp_device_config",
+    "build_mt_sics_scale_config",
+    "verify_adapter_contract",
+]

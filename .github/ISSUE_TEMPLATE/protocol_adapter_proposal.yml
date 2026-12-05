@@ -1,0 +1,33 @@
+name: Protocol Adapter Proposal
+description: Propose a new virtual device protocol adapter backed by verifiable specifications
+title: "[Protocol]: "
+labels: ["protocol-adapter"]
+body:
+  - type: input
+    id: protocol_name
+    attributes:
+      label: Protocol / Device Class
+      placeholder: "e.g., Modbus TCP, MT-SICS Scale, SCPI Multimeter"
+    validations:
+      required: true
+  - type: textarea
+    id: spec_sources
+    attributes:
+      label: Primary Specification Sources
+      description: Link to official protocol specifications, RFCs, or clean-room references.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Proposed Supported Subset & Out-of-Scope Features
+      description: Explicitly list commands/function codes to implement and what will remain unsupported.
+    validations:
+      required: true
+  - type: textarea
+    id: client_verification
+    attributes:
+      label: Independent Client Verification Plan
+      description: Which independent client library or tool will be used to verify real-network interoperability?
+    validations:
+      required: true

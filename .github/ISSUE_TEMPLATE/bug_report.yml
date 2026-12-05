@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a defect in VirtRig simulation, framing, fault injection, CLI, or SDK
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      description: Include YAML/JSON profile, RNG seed, client snippet, and commands to reproduce.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS (macOS/Linux/Windows), Python version, VirtRig version"
+    validations:
+      required: true

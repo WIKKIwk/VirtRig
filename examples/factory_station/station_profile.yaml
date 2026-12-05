@@ -1,0 +1,58 @@
+seed: 2026
+devices:
+  - id: conveyor-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      coils:
+        0: false   # conveyor_motor
+        1: false   # reject_diverter
+      holding_registers:
+        0: 0       # last_net_weight_dg (tenths of a gram)
+        1: 0       # accepted_package_count
+        2: 0       # rejected_package_count
+        10: 1      # firmware_status (read-only: 1=OK)
+      read_only_holding_registers: [10]
+
+  - id: checkweigher
+    protocol: mt_sics
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      model: IND570-Checkweigher
+      serial_number: CW-2026-0042
+      unit: g
+      precision: 1
+      max_capacity: 2000.0
+      min_capacity: -20.0
+      initial_gross_weight: 50.0   # empty tray weight
+      initial_stable: true
+
+  - id: label-printer
+    protocol: generic_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    framing:
+      mode: delimiter
+      delimiter: "\r\n"
+    initial_state:
+      printed_count: 0
+      paper_ok: true
+    protocol_options:
+      rules:
+        - match: "STATUS?"
+          response: "READY PAPER={paper_ok} COUNT={printed_count}"
+        - match: "^PRINT (?P<last_label>.+)$"
+          match_type: regex
+          response: "OK LABEL={last_label}"
+          increment_state:
+            printed_count: 1
+      default_response: "ERR BAD_CMD"

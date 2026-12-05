@@ -1,0 +1,57 @@
+seed: 42
+devices:
+  - id: temp-controller
+    protocol: generic_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9100
+    framing:
+      mode: delimiter
+      delimiter: "\r\n"
+    initial_state:
+      temperature: 23.4
+      status: OK
+      read_count: 0
+    protocol_options:
+      rules:
+        - match: "PING"
+          response: "PONG"
+        - match: "READ?"
+          response: "TEMP={temperature} STATUS={status} COUNT={read_count}"
+          increment_state:
+            read_count: 1
+        - match: "^SET TEMP (?P<temperature>[0-9]+\\.?[0-9]*)$"
+          match_type: regex
+          response: "ACK TEMP={temperature}"
+        - match: "QUIT"
+          response: "BYE"
+          close_connection: true
+      default_response: "ERR UNKNOWN"
+
+scenarios:
+  - name: outage_and_recovery
+    description: Simulates latency, a temporary outage, state fault, and full recovery.
+    seed: 100
+    steps:
+      - action: inject_fault
+        fault:
+          id: slow-response
+          device_id: temp-controller
+          kind: delay
+          delay_ms: 80
+      - action: wait
+        duration_ms: 50
+      - action: set_unavailable
+        device_id: temp-controller
+      - action: wait
+        duration_ms: 100
+      - action: set_state
+        device_id: temp-controller
+        state_updates:
+          temperature: 26.8
+          status: RECOVERED
+      - action: clear_faults
+        device_id: temp-controller
+      - action: set_available
+        device_id: temp-controller

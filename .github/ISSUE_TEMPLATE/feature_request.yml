@@ -1,0 +1,24 @@
+name: Feature Request
+description: Propose a new capability, fault model, transport, or developer-experience improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What real hardware integration testing problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the CLI, YAML/JSON schema, or Python SDK ergonomics you envision.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Existing tools or workarounds you tried and why they fell short.

@@ -1,0 +1,116 @@
+seed: 2026
+devices:
+  - id: conveyor-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      coils:
+        0: false   # conveyor_running
+        1: false   # reject_diverter
+      holding_registers:
+        0: 0       # last_recorded_weight_dg (decigrams)
+        1: 1       # station_state (1=READY, 2=FAULT)
+      read_only_holding_registers: [1]
+
+  - id: checkweigher
+    protocol: mt_sics
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      model: IND570-SIM
+      serial_number: VR-CW-001
+      unit: g
+      precision: 1
+      max_capacity: 5000.0
+      initial_gross_weight: 0.0
+      initial_stable: true
+
+  - id: label-printer
+    protocol: generic_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    framing:
+      mode: delimiter
+      delimiter: "\r\n"
+    initial_state:
+      printed_count: 0
+      paper_ok: true
+    protocol_options:
+      rules:
+        - match: "STATUS?"
+          response: "PRINTER OK PAPER={paper_ok} COUNT={printed_count}"
+        - match: "^PRINT (?P<last_label>.+)$"
+          match_type: regex
+          response: "PRINTED {last_label}"
+          increment_state:
+            printed_count: 1
+      default_response: "ERR CMD"
+
+scenarios:
+  - name: reactive_weighing_and_fault_recovery
+    description: >
+      Demonstrates declarative initial_states, request-triggered state updates,
+      fault injection/clearing, expected protocol interactions, and YAML assertions.
+    seed: 99
+    initial_states:
+      checkweigher:
+        gross_weight: 450.5
+        tare_weight: 0.0
+        stable: true
+    triggers:
+      - id: scale-read-triggers-plc-ready
+        device_id: checkweigher
+        match_payload: "^S$"
+        max_triggers: 1
+        emit_event: "station.weight_sampled"
+        actions:
+          - action: set_state
+            device_id: conveyor-plc
+            state_updates:
+              holding_register.1: 1
+    steps:
+      - action: wait_for_event
+        event_kind: "station.weight_sampled"
+        device_id: checkweigher
+        timeout_ms: 3000
+      - action: inject_fault
+        fault:
+          id: printer-hiccup
+          device_id: label-printer
+          kind: disconnect
+          disconnect_phase: before_response
+          max_triggers: 1
+      - action: wait_for_event
+        event_kind: "fault.triggered"
+        device_id: label-printer
+        timeout_ms: 3000
+      - action: wait_for_event
+        event_kind: "frame.sent"
+        device_id: label-printer
+        match_preview: "PRINTED "
+        timeout_ms: 3000
+      - action: assert_fault_triggered
+        fault_id: printer-hiccup
+        min_count: 1
+    assertions:
+      - kind: state
+        device_id: label-printer
+        expected_state:
+          printed_count: 1
+      - kind: protocol_interaction
+        device_id: checkweigher
+        match_preview: "^S$"
+        min_count: 1
+      - kind: event_count
+        event_kind: "station.weight_sampled"
+        device_id: checkweigher
+        min_count: 1
+        max_count: 1
