@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import pytest
 
@@ -14,17 +14,24 @@ from virtrig.registry import ComponentRegistry
 from virtrig.testing.harness import SimulationHarness
 from virtrig.testing.sync_harness import SyncSimulationHarness
 
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _async_fixture(fn: _F) -> _F:
+    """Register async fixtures via pytest_asyncio.fixture when installed (Mode.STRICT safe)."""
+    try:
+        import pytest_asyncio
+
+        return pytest_asyncio.fixture(fn)  # type: ignore[return-value]
+    except ImportError:  # pragma: no cover - environments without pytest-asyncio
+        return pytest.fixture(fn)  # type: ignore[return-value]
+
 
 @pytest.fixture
 def virtrig_sync() -> Iterator[Callable[..., SyncSimulationHarness]]:
     """Synchronous fixture factory starting VirtRig devices with automatic cleanup.
 
-    Example::
-
-        def test_device(virtrig_sync):
-            sim = virtrig_sync("examples/profiles/generic_tcp.yaml")
-            host, port = sim.get_address("temp-sensor")
-            ...
+    Works in plain ``pytest`` without requiring ``pytest-asyncio``.
     """
     started: list[SyncSimulationHarness] = []
 
@@ -49,16 +56,11 @@ def virtrig_sync() -> Iterator[Callable[..., SyncSimulationHarness]]:
             harness.stop()
 
 
-@pytest.fixture
+@_async_fixture
 async def virtrig_harness() -> AsyncIterator[Callable[..., Any]]:
     """Async fixture factory starting VirtRig devices with automatic teardown.
 
-    Example::
-
-        async def test_device(virtrig_harness):
-            sim = await virtrig_harness("examples/profiles/modbus_tcp.yaml")
-            host, port = sim.get_address("plc-1")
-            ...
+    Compatible with both ``pytest-asyncio`` ``Mode.STRICT`` and ``Mode.AUTO``.
     """
     started: list[SimulationHarness] = []
 
@@ -84,7 +86,7 @@ async def virtrig_harness() -> AsyncIterator[Callable[..., Any]]:
             await harness.stop()
 
 
-@pytest.fixture
+@_async_fixture
 async def virtrig_modbus_plc() -> AsyncIterator[tuple[SimulationHarness, str, int]]:
     """Ready-to-use virtual Modbus TCP PLC on an ephemeral port with automatic cleanup."""
     cfg = EngineConfig(
@@ -104,7 +106,7 @@ async def virtrig_modbus_plc() -> AsyncIterator[tuple[SimulationHarness, str, in
         yield harness, host, port
 
 
-@pytest.fixture
+@_async_fixture
 async def virtrig_mt_sics_scale() -> AsyncIterator[tuple[SimulationHarness, str, int]]:
     """Ready-to-use virtual MT-SICS weighing scale on an ephemeral port with automatic cleanup."""
     cfg = EngineConfig(

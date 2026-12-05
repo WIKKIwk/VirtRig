@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -80,3 +82,40 @@ async def test_pytest_ready_to_use_mt_sics_scale_fixture(
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+def test_pytest_async_fixtures_work_under_strict_mode_subprocess(tmp_path: Path) -> None:
+    """PyPI 0.3.0rc1 acceptance regression: async fixtures must work under Mode.STRICT."""
+    test_file = tmp_path / "test_strict_consumer.py"
+    test_file.write_text(
+        """\
+import pytest
+
+@pytest.mark.asyncio
+async def test_strict_modbus_and_scale(virtrig_modbus_plc, virtrig_mt_sics_scale):
+    _, m_host, m_port = virtrig_modbus_plc
+    _, s_host, s_port = virtrig_mt_sics_scale
+    assert m_host == "127.0.0.1" and m_port > 0
+    assert s_host == "127.0.0.1" and s_port > 0
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+            "-o",
+            "asyncio_mode=strict",
+            "-o",
+            "asyncio_default_fixture_loop_scope=function",
+            str(test_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+    assert proc.returncode == 0, f"STRICT mode failed:\n{proc.stdout}\n{proc.stderr}"
+    assert "test_strict_modbus_and_scale PASSED" in proc.stdout

@@ -9,13 +9,16 @@ import json
 import signal
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from pydantic import ValidationError
 
+from virtrig import __version__
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
 from virtrig.observability import attach_event_logger, configure_logging
 from virtrig.registry import ComponentRegistry
+from virtrig.templates import STARTER_PROFILES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +26,35 @@ def build_parser() -> argparse.ArgumentParser:
         prog="virtrig",
         description="VirtRig — Open-Source Hardware Integration Testing Platform",
     )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # virtrig init <protocol>
+    p_init = subparsers.add_parser(
+        "init",
+        help="Write a starter YAML device profile to the current directory",
+    )
+    p_init.add_argument(
+        "protocol",
+        choices=sorted(STARTER_PROFILES),
+        help="Device protocol template to scaffold",
+    )
+    p_init.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="Output YAML file path (defaults to <protocol>.yaml)",
+    )
+    p_init.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite output file if it already exists",
+    )
 
     # virtrig validate <config>
     p_validate = subparsers.add_parser("validate", help="Validate a YAML or JSON simulation file")
@@ -67,6 +98,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_scenario.add_argument("--json-logs", action="store_true", help="Emit structured JSON logs")
 
     return parser
+
+
+def _cmd_init(protocol: str, output: str | None, *, force: bool) -> int:
+    target = Path(output) if output is not None else Path(f"{protocol}.yaml")
+    if target.exists() and not force:
+        print(
+            f"Refusing to overwrite existing file {target} (use --force to overwrite)",
+            file=sys.stderr,
+        )
+        return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(STARTER_PROFILES[protocol], encoding="utf-8")
+    print(f"Created starter {protocol} profile at {target}")
+    print(f"Next steps:\n  virtrig validate {target}\n  virtrig run {target}")
+    return 0
 
 
 def _cmd_validate(config_path: str) -> int:
@@ -154,6 +200,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "init":
+        return _cmd_init(args.protocol, args.output, force=args.force)
     if args.command == "validate":
         return _cmd_validate(args.config)
     if args.command == "plugins":

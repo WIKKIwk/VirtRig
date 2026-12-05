@@ -73,6 +73,32 @@ def test_cli_subprocess_entrypoint() -> None:
     assert "generic_tcp" in data["protocols"]
 
 
+def test_cli_version_and_init_templates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """PyPI 0.3.0rc1 acceptance regression: --version and standalone 'virtrig init' work."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "virtrig.cli", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert proc.returncode == 0
+    assert "virtrig " in proc.stdout
+
+    for proto in ("generic_tcp", "modbus_tcp", "mt_sics"):
+        out_file = tmp_path / f"{proto}.yaml"
+        assert cli_main(["init", proto, "-o", str(out_file)]) == 0
+        assert out_file.exists()
+        cfg = EngineConfig.from_file(out_file)
+        assert cfg.devices[0].protocol == proto
+
+    # Refuses to overwrite without --force; succeeds with --force
+    existing = tmp_path / "generic_tcp.yaml"
+    assert cli_main(["init", "generic_tcp", "-o", str(existing)]) == 1
+    assert "Refusing to overwrite" in capsys.readouterr().err
+    assert cli_main(["init", "generic_tcp", "-o", str(existing), "--force"]) == 0
+
+
 async def test_resource_cleanup_with_active_clients_and_port_release() -> None:
     """Stopping engine closes active client connections, releases port, and leaks zero tasks."""
     cfg = EngineConfig(
