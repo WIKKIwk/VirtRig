@@ -7,6 +7,11 @@ import heapq
 import time
 from typing import Protocol
 
+# On Windows with Python <= 3.12, asyncio's event loop clock relies on
+# time.monotonic() (GetTickCount64, ~15.625 ms resolution), causing
+# asyncio.sleep(d) with d <= resolution to return immediately without waiting.
+_LOOP_CLOCK_RESOLUTION = time.get_clock_info("monotonic").resolution
+
 
 class Clock(Protocol):
     """Abstract time source for reproducible delays and timestamps."""
@@ -21,16 +26,33 @@ class Clock(Protocol):
 
 
 class SystemClock:
-    """Real-time monotonic clock backed by ``time.monotonic`` and ``asyncio.sleep``."""
+    """Real-time high-resolution monotonic clock backed by ``time.perf_counter``."""
+
+    def __init__(self, *, loop_clock_resolution: float | None = None) -> None:
+        self._loop_clock_resolution = (
+            _LOOP_CLOCK_RESOLUTION
+            if loop_clock_resolution is None
+            else float(loop_clock_resolution)
+        )
 
     def now(self) -> float:
-        return time.monotonic()
+        return time.perf_counter()
 
     async def sleep(self, seconds: float) -> None:
         if seconds <= 0:
             await asyncio.sleep(0)
             return
-        await asyncio.sleep(seconds)
+
+        deadline = time.perf_counter() + seconds
+        remaining = seconds
+        while remaining > 0:
+            # Guard against coarse OS timer resolution (e.g., Windows Python 3.11/3.12)
+            # where asyncio.sleep(d) with d <= loop._clock_resolution returns in 0 ms.
+            sleep_for = remaining
+            if self._loop_clock_resolution > 0.005 and remaining <= self._loop_clock_resolution:
+                sleep_for = self._loop_clock_resolution + 0.001
+            await asyncio.sleep(sleep_for)
+            remaining = deadline - time.perf_counter()
 
 
 class ManualClock:

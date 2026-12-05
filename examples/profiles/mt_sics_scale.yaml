@@ -1,0 +1,22 @@
+# MT-SICS industrial bench weighing scale profile
+# Run locally: virtrig run examples/profiles/mt_sics_scale.yaml
+seed: 42
+devices:
+  - id: bench-scale
+    protocol: mt_sics
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9200
+    protocol_options:
+      model: IND570-SIM
+      serial_number: VR-SCALE-0001
+      unit: g
+      precision: 2
+      max_capacity: 3000.0
+      min_capacity: -50.0
+      zero_range_min: -200.0
+      zero_range_max: 200.0
+      sir_interval_ms: 100.0
+      initial_gross_weight: 125.50
+      initial_stable: true

@@ -4,33 +4,38 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - Milestone 2 (Industrial Protocol Integration)
+## [0.3.0-rc.1] - 2026-12-05 (Public Release Candidate)
 
 ### Added
-- Finalized **Apache-2.0** open-source licensing (`LICENSE`, `NOTICE`, `pyproject.toml`, accepted ADR-0001).
-- **Modbus TCP Adapter (`modbus_tcp`)** powered by `pymodbus` PDU codecs and `ModbusMbapFramer`:
-  - Coils, discrete inputs, input registers, holding registers, read-only address enforcement, configurable unit IDs, dynamic state updates via `DeviceStateStore`, function codes `0x01`–`0x06`, `0x0F`, `0x10`, and standard exceptions (`0x01`–`0x04`, `0x06`, `0x0B`).
-  - Independent `pymodbus` async and sync client conformance tests over real TCP sockets.
-- **MT-SICS Virtual Weighing Scale (`mt_sics`)**:
-  - Verified METTLER TOLEDO Level 0 & core Level 1 commands (`I0`–`I4`, `S`, `SI`, `SIR` continuous streaming, `Z`, `ZI`, `T`, `TI`, `TA`, `TAC`, `@`, `ES`/`ET`/`EL`), 10-char right-aligned precision formatting, gross/net/tare/zero state, stability, and overload/underload limits.
-- **Unified Transport vs. Protocol Fault Injection**:
-  - True OS-level `connection_refused` fault (closes listening socket -> genuine `ConnectionRefusedError`, rebinds same port on recovery), distinct from post-accept `unavailable`.
-  - Protocol-layer `protocol_error` fault hook (`ProtocolAdapter.build_protocol_fault`) generating authentic Modbus ExceptionResponses and MT-SICS `ET`/`EL` errors.
-  - Explicit `fault_layer` (`transport`, `protocol`, `device`) classification on fault rules and events.
-- **Extended Declarative YAML Scenarios**:
-  - Per-scenario `initial_states`, request-triggered hooks (`triggers`), `wait_for_event`, `set_connection_refused` / `clear_connection_refused`, and built-in assertions (`assert_state`, `assert_event_count`, `assert_fault_triggered`, `protocol_interaction`), plus cross-reference Pydantic validation.
-- **Reusable Adapter Contract Test Suite** (`virtrig.testing.verify_adapter_contract`) verified across Generic TCP, Modbus TCP, MT-SICS, and third-party custom plugins.
-- **Independent Multi-Device Reference Integration** (`examples/factory_station/`) combining Modbus TCP PLC, MT-SICS scale, and Generic TCP label printer with zero VirtRig imports in the controller.
-- Reproducible performance & memory benchmark suite (`scripts/benchmark.py`, `docs/BENCHMARKS.md`) and protocol specification docs (`docs/protocols/`).
+- Built-in `pytest11` plugin (`virtrig.testing.pytest_plugin`) auto-registering `virtrig_sync`, `virtrig_harness`, `virtrig_modbus_plc`, and `virtrig_mt_sics_scale` fixtures with automatic startup and teardown.
+- `SyncSimulationHarness` (`virtrig.testing.sync_harness`) enabling plain synchronous scripts and `pytest` suites to manage virtual devices without `pytest-asyncio`.
+- Standalone ready-to-run YAML device profiles (`examples/profiles/generic_tcp.yaml`, `modbus_tcp.yaml`, `mt_sics_scale.yaml`) and minimal Python SDK quickstart (`examples/quickstart/minimal_sdk.py`).
+- Non-root `Dockerfile` and `.dockerignore` for containerized execution.
+- Community onboarding guides: `docs/TUTORIAL_FIRST_ADAPTER.md`, `docs/CONTRIBUTING_PROFILES.md`, `docs/CONTRIBUTION_OPPORTUNITIES.md`, `docs/RELEASING.md`, `docs/GITHUB_METADATA.md`, `docs/releases/v0.3.0-rc.1.md`, and `.github/ISSUE_TEMPLATE/device_profile_submission.yml`.
+- PyPI Trusted Publishing OIDC workflow (`.github/workflows/release.yml`), CI wheel build/clean-install verification job, and automated security/secret/OSV audit script (`scripts/audit_security.py`).
+- Complete PyPI package metadata (`[project.urls]`, classifiers, `pytest11` entry point, sdist include list).
 
-### Fixed (Milestone 1 Audit Regressions)
-- `EventBus.close()` now cancels and drains pending async subscriber tasks and isolates subscriber errors; invoked cleanly during `SimulationEngine.stop()`.
-- `AsyncioTcpTransport.stop()` now cancels active connection tasks before awaiting socket closure, preventing shutdown stalls during active `timeout`/`delay` faults.
-- Added per-connection `asyncio.Lock` write serialization in `TcpClientConnection` and leak-free per-connection stream task cleanup in `VirtualDevice`.
-- Preserved fault trigger count history across `remove_rule` / `clear_rules` so post-recovery assertions remain accurate.
-- Resolved `DeviceConfig.framing` automatically from `ProtocolAdapter.default_framing()` when omitted.
+### Fixed
+- **Windows Python 3.11/3.12 CI failure:** Replaced `time.monotonic()` with high-resolution `time.perf_counter()` in `SystemClock` and guarded `SystemClock.sleep()` against coarse OS timer resolution (`15.625 ms` `GetTickCount64` tick causing `asyncio.sleep(0.015)` to return in `0 ms`), with regression test coverage.
+- **GitHub license detection (`Other` -> `Apache-2.0`):** Replaced `LICENSE` with the exact canonical Apache-2.0 text from `https://www.apache.org/licenses/LICENSE-2.0.txt`.
 
-## [0.1.0] - Milestone 1
+### Changed
+- Redesigned `README.md` with clear problem statement, tagline (`Real protocols. Virtual devices.`), honest pre-PyPI installation instructions, verified compatibility matrix, and quick-start examples.
+
+## [0.2.0] - 2026-12-05 (Milestone 2 — Industrial Protocol Integration)
 
 ### Added
-- Evidence-based research documentation (`docs/research/`), headless `asyncio` core engine, `GenericTcpAdapter`, deterministic fault injection, basic `ScenarioEngine`, Plugin SDK, CLI, and real-network integration tests.
+- Finalized **Apache-2.0** licensing (`LICENSE`, `NOTICE`, `pyproject.toml`, accepted ADR-0001).
+- **Modbus TCP Adapter (`modbus_tcp`)** powered by `pymodbus` PDU codecs and `ModbusMbapFramer` (Coils, Discrete Inputs, Input/Holding Registers, FC `0x01`–`0x06`, `0x0F`, `0x10`, standard exceptions `0x01`–`0x04`, `0x06`, `0x0B`).
+- **MT-SICS Virtual Weighing Scale (`mt_sics`)** implementing verified METTLER TOLEDO Level 0 & core Level 1 commands (`I0`–`I4`, `S`, `SI`, continuous `SIR`, `Z`, `ZI`, `T`, `TI`, `TA`, `TAC`, `@`, `ES`/`ET`/`EL`).
+- Unified transport vs. protocol fault injection including true OS-level `connection_refused` (`ConnectionRefusedError`) vs. post-accept `unavailable`, plus `protocol_error` hooks.
+- Extended declarative YAML scenarios with `initial_states`, request-triggered hooks (`triggers`), `wait_for_event`, and built-in assertions.
+- Reusable adapter contract test suite (`verify_adapter_contract`), multi-device independent reference application (`examples/factory_station/`), benchmarks (`docs/BENCHMARKS.md`), and protocol docs (`docs/protocols/`).
+
+### Fixed
+- `EventBus.close()` async subscriber cleanup and error isolation; prompt cancellation of active connection tasks during `AsyncioTcpTransport.stop()`; per-connection `asyncio.Lock` write serialization; fault trigger count preservation across rule removal; automatic `default_framing()` resolution.
+
+## [0.1.0] - 2026-12-05 (Milestone 1 — Core Platform)
+
+### Added
+- Evidence-based research (`docs/research/`), headless `asyncio` simulation engine, `GenericTcpAdapter`, deterministic fault injection, basic `ScenarioEngine`, Plugin SDK, CLI, and real-network integration tests.

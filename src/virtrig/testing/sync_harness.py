@@ -1,0 +1,137 @@
+"""Synchronous wrapper around SimulationHarness for plain sync scripts and pytest tests."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Coroutine
+from pathlib import Path
+from types import TracebackType
+from typing import Any, TypeVar
+
+from virtrig.config import EngineConfig, FaultRuleConfig, ScenarioConfig
+from virtrig.events import Event
+from virtrig.registry import ComponentRegistry
+from virtrig.scenarios import ScenarioExecutionReport
+from virtrig.testing.harness import SimulationHarness
+
+_T = TypeVar("_T")
+
+
+class SyncSimulationHarness:
+    """Runs a ``SimulationHarness`` on a dedicated background asyncio thread.
+
+    Enables synchronous Python applications and plain ``pytest`` test suites
+    (without ``pytest-asyncio``) to start virtual devices, inject faults, and
+    guarantee clean socket/thread teardown via a ``with`` block.
+    """
+
+    def __init__(
+        self,
+        config: EngineConfig | str | Path,
+        *,
+        registry: ComponentRegistry | None = None,
+        ephemeral_ports: bool = True,
+    ) -> None:
+        self._harness = SimulationHarness(
+            config,
+            registry=registry,
+            ephemeral_ports=ephemeral_ports,
+        )
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._started = False
+
+    def _run_coro(self, coro: Coroutine[Any, Any, _T], *, timeout: float = 10.0) -> _T:
+        if self._loop is None:
+            raise RuntimeError("SyncSimulationHarness has not been started")
+        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        return future.result(timeout=timeout)
+
+    def start(self) -> SyncSimulationHarness:
+        if self._started:
+            return self
+        ready = threading.Event()
+
+        def _loop_runner() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self._loop = loop
+            ready.set()
+            loop.run_forever()
+            loop.close()
+
+        self._thread = threading.Thread(
+            target=_loop_runner,
+            name="virtrig-sync-harness",
+            daemon=True,
+        )
+        self._thread.start()
+        ready.wait(timeout=5.0)
+        try:
+            self._run_coro(self._harness.start())
+        except Exception:
+            self.stop()
+            raise
+        self._started = True
+        return self
+
+    def stop(self) -> None:
+        if self._loop is not None:
+            if self._started:
+                try:
+                    self._run_coro(self._harness.stop())
+                finally:
+                    self._started = False
+            self._loop.call_soon_threadsafe(self._loop.stop)
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+            self._thread = None
+        self._loop = None
+
+    def get_address(self, device_id: str) -> tuple[str, int]:
+        return self._harness.get_address(device_id)
+
+    def get_state(self, device_id: str) -> dict[str, Any]:
+        return self._harness.get_state(device_id)
+
+    def set_state(self, device_id: str, values: dict[str, Any]) -> None:
+        async def _apply() -> None:
+            self._harness.set_state(device_id, values)
+
+        self._run_coro(_apply())
+
+    def inject_fault(self, rule: FaultRuleConfig) -> None:
+        self._run_coro(self._harness.inject_fault(rule))
+
+    def remove_fault(self, fault_id: str) -> bool:
+        return self._run_coro(self._harness.remove_fault(fault_id))
+
+    def clear_faults(self, *, device_id: str | None = None) -> int:
+        return self._run_coro(self._harness.clear_faults(device_id=device_id))
+
+    def set_available(self, device_id: str, available: bool) -> None:
+        self._run_coro(self._harness.set_available(device_id, available))
+
+    def set_refusing_connections(self, device_id: str, refusing: bool) -> None:
+        self._run_coro(self._harness.set_refusing_connections(device_id, refusing))
+
+    def run_scenario(self, scenario: str | ScenarioConfig) -> ScenarioExecutionReport:
+        return self._run_coro(self._harness.run_scenario(scenario))
+
+    def events(self, *, kind: str | None = None, device_id: str | None = None) -> list[Event]:
+        return self._harness.events(kind=kind, device_id=device_id)
+
+    def assert_fault_triggered(self, fault_id: str, *, min_times: int = 1) -> None:
+        self._harness.assert_fault_triggered(fault_id, min_times=min_times)
+
+    def __enter__(self) -> SyncSimulationHarness:
+        return self.start()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.stop()

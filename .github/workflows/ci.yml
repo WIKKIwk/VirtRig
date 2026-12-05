@@ -52,5 +52,62 @@ jobs:
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --dev --python 3.12
-      - name: Audit runtime dependency licenses
-        run: uv run python scripts/audit_licenses.py
+      - name: Audit runtime dependency licenses and security
+        run: |
+          uv run python scripts/audit_licenses.py
+          uv run python scripts/audit_security.py
+
+  package-build:
+    name: Build & Clean Install Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Build wheel and sdist
+        run: uv build --python 3.12
+      - name: Verify clean wheel install and CLI
+        run: |
+          uv venv /tmp/virtrig-ci-clean --python 3.12
+          uv pip install --python /tmp/virtrig-ci-clean/bin/python dist/*.whl
+          /tmp/virtrig-ci-clean/bin/virtrig plugins --json
+          /tmp/virtrig-ci-clean/bin/virtrig validate examples/profiles/generic_tcp.yaml
+          /tmp/virtrig-ci-clean/bin/virtrig validate examples/profiles/modbus_tcp.yaml
+          /tmp/virtrig-ci-clean/bin/virtrig validate examples/profiles/mt_sics_scale.yaml
+
+  docker-smoke-test:
+    name: Docker Build & Container Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t virtrig:ci-smoke .
+      - name: Verify CLI commands inside container
+        run: |
+          docker run --rm virtrig:ci-smoke plugins --json
+          docker run --rm virtrig:ci-smoke validate examples/profiles/generic_tcp.yaml
+          docker run --rm virtrig:ci-smoke validate examples/profiles/modbus_tcp.yaml
+          docker run --rm virtrig:ci-smoke validate examples/profiles/mt_sics_scale.yaml
+          docker run --rm virtrig:ci-smoke scenario examples/failure_recovery/profile.yaml --name outage_and_recovery
+      - name: Verify real TCP communication against running container
+        run: |
+          docker run -d --rm --name virtrig-smoke --network host virtrig:ci-smoke run examples/profiles/generic_tcp.yaml
+          python3 -c "
+          import socket, time
+          deadline = time.monotonic() + 10.0
+          while True:
+              try:
+                  with socket.create_connection(('127.0.0.1', 9100), timeout=1.0) as s:
+                      s.sendall(b'PING\r\n')
+                      assert s.recv(64) == b'PONG\r\n'
+                      s.sendall(b'READ?\r\n')
+                      assert s.recv(128) == b'TEMP=22.5 STATUS=OK READS=1\r\n'
+                      print('DOCKER_TCP_SMOKE_OK')
+                      break
+              except OSError:
+                  if time.monotonic() > deadline:
+                      raise
+                  time.sleep(0.2)
+          "
+          docker stop virtrig-smoke

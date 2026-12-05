@@ -1,0 +1,29 @@
+# Generic TCP temperature controller profile
+# Run locally: virtrig run examples/profiles/generic_tcp.yaml
+seed: 42
+devices:
+  - id: temp-sensor
+    protocol: generic_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9100
+    framing:
+      mode: delimiter
+      delimiter: "\r\n"
+    initial_state:
+      temperature: 22.5
+      status: OK
+      reads: 0
+    protocol_options:
+      rules:
+        - match: "PING"
+          response: "PONG"
+        - match: "READ?"
+          response: "TEMP={temperature} STATUS={status} READS={reads}"
+          increment_state:
+            reads: 1
+        - match: "^SET TEMP (?P<temperature>[0-9]+\\.?[0-9]*)$"
+          match_type: regex
+          response: "ACK TEMP={temperature}"
+      default_response: "ERR UNKNOWN_CMD"

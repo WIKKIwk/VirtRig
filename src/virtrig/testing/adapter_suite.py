@@ -64,9 +64,9 @@ async def verify_adapter_contract(case: AdapterContractCase) -> None:
                 max_triggers=1,
             )
         )
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         delayed = await case.exchange(host, port)
-        elapsed = time.monotonic() - t0
+        elapsed = time.perf_counter() - t0
         case.validate_response(delayed)
         assert elapsed >= 0.045, f"Expected delay fault >= 45ms, observed {elapsed * 1000:.1f}ms"
         harness.assert_fault_triggered("contract-delay", min_times=1)

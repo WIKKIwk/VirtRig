@@ -1,0 +1,36 @@
+name: Device Profile Submission
+description: Propose or submit a declarative YAML device profile (no core engine changes needed)
+title: "[Profile]: "
+labels: ["device-profile"]
+body:
+  - type: input
+    id: device_class
+    attributes:
+      label: Device Class / Model
+      placeholder: "e.g., ASCII Barcode Scanner, Modbus Energy Meter, Bench Scale"
+    validations:
+      required: true
+  - type: dropdown
+    id: base_adapter
+    attributes:
+      label: Built-in Adapter Used
+      options:
+        - generic_tcp
+        - modbus_tcp
+        - mt_sics
+    validations:
+      required: true
+  - type: textarea
+    id: reference_docs
+    attributes:
+      label: Public Protocol / Register Map Reference
+      description: Link to public documentation (never upload proprietary firmware or private credentials).
+    validations:
+      required: true
+  - type: textarea
+    id: profile_yaml
+    attributes:
+      label: Proposed YAML Profile
+      render: yaml
+    validations:
+      required: true

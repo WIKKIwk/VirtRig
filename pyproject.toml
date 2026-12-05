@@ -4,29 +4,40 @@ build-backend = "hatchling.build"
 
 [project]
 name = "virtrig"
-version = "0.2.0"
-description = "Open-source headless hardware integration testing and virtual device simulation platform"
+version = "0.3.0rc1"
+description = "Open-source hardware simulation and integration testing platform. Test real protocols without physical devices."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
+authors = [
+    { name = "VirtRig Contributors" },
+]
 keywords = [
-    "hardware",
-    "simulation",
-    "testing",
-    "fault-injection",
-    "tcp",
-    "protocols",
+    "hardware-simulation",
+    "hardware-testing",
     "integration-testing",
+    "virtual-devices",
+    "modbus",
+    "mt-sics",
+    "fault-injection",
+    "asyncio",
+    "industrial-automation",
+    "simulator",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Framework :: Pytest",
     "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Testing",
+    "Topic :: System :: Hardware",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -34,6 +45,13 @@ dependencies = [
     "PyYAML>=6.0,<7",
     "pymodbus>=3.7,<4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/WIKKIwk/VirtRig"
+Repository = "https://github.com/WIKKIwk/VirtRig"
+Documentation = "https://github.com/WIKKIwk/VirtRig/tree/main/docs"
+Issues = "https://github.com/WIKKIwk/VirtRig/issues"
+Changelog = "https://github.com/WIKKIwk/VirtRig/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
@@ -47,8 +65,25 @@ dev = [
 [project.scripts]
 virtrig = "virtrig.cli:main"
 
+[project.entry-points."pytest11"]
+virtrig = "virtrig.testing.pytest_plugin"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/virtrig"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/examples",
+    "/docs",
+    "/scripts",
+    "/LICENSE",
+    "/NOTICE",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from virtrig.clock import SystemClock
 from virtrig.config import DeviceConfig, EngineConfig, FaultRuleConfig
 from virtrig.devices import (
     build_generic_tcp_device_config,
@@ -75,9 +76,9 @@ async def test_regression_stop_cancels_sleeping_timeout_fault_promptly() -> None
     await writer.drain()
     await engine.events.wait_for(lambda ev: ev.kind == "fault.triggered", timeout=2.0)
 
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     await engine.stop()
-    elapsed = time.monotonic() - t0
+    elapsed = time.perf_counter() - t0
     assert elapsed < 0.5, f"stop() took too long ({elapsed:.2f}s) while timeout fault was sleeping"
 
     writer.close()
@@ -217,3 +218,12 @@ async def test_regression_fault_trigger_count_preserved_after_removal() -> None:
         )
         assert await harness.remove_fault("temp-refuse") is True
         harness.assert_fault_triggered("temp-refuse", min_times=1)
+
+
+async def test_regression_system_clock_guards_against_coarse_os_timer_resolution() -> None:
+    """CI regression (Windows Python 3.11/3.12): SystemClock.sleep must not wake in 0ms."""
+    coarse_clock = SystemClock(loop_clock_resolution=0.015625)
+    t0 = coarse_clock.now()
+    await coarse_clock.sleep(0.015)
+    elapsed = coarse_clock.now() - t0
+    assert elapsed >= 0.014, f"SystemClock.sleep(0.015) returned too early: {elapsed * 1000:.2f}ms"

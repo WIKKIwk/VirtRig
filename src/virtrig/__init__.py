@@ -31,9 +31,14 @@ from virtrig.protocols import (
 from virtrig.registry import ComponentRegistry, DeviceRegistry
 from virtrig.scenarios import ScenarioAssertionError, ScenarioEngine, ScenarioExecutionReport
 from virtrig.state import DeviceStateStore
-from virtrig.testing import AdapterContractCase, SimulationHarness, verify_adapter_contract
+from virtrig.testing import (
+    AdapterContractCase,
+    SimulationHarness,
+    SyncSimulationHarness,
+    verify_adapter_contract,
+)
 
-__version__ = "0.2.0"
+__version__ = "0.3.0rc1"
 
 __all__ = [
     "AdapterContractCase",
@@ -65,6 +70,7 @@ __all__ = [
     "ScenarioStepConfig",
     "SimulationEngine",
     "SimulationHarness",
+    "SyncSimulationHarness",
     "SystemClock",
     "TransportConfig",
     "VirtualDevice",

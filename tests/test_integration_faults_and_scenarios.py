@@ -53,11 +53,11 @@ async def test_fault_delay_and_timeout_and_drop_response() -> None:
                     max_triggers=1,
                 )
             )
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             writer.write(b"PING\r\n")
             await writer.drain()
             assert await reader.readline() == b"PONG\r\n"
-            assert (time.monotonic() - t0) >= 0.08
+            assert (time.perf_counter() - t0) >= 0.08
             harness.assert_fault_triggered("delay-1", min_times=1)
 
             # 2) Timeout fault (client times out before device finishes hanging)
@@ -180,15 +180,15 @@ async def test_fault_malformed_partial_and_state_change() -> None:
                     device_id="dev-1",
                     kind="partial_response",
                     partial_chunk_size=2,
-                    partial_delay_ms=15,
+                    partial_delay_ms=25,
                     max_triggers=1,
                 )
             )
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             writer.write(b"PING\r\n")
             await writer.drain()
             assert await reader.readline() == b"PONG\r\n"
-            assert (time.monotonic() - t0) >= 0.025
+            assert (time.perf_counter() - t0) >= 0.04
 
             # 3) State-change fault mutates device state before protocol reply
             await harness.inject_fault(

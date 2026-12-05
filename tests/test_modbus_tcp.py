@@ -187,10 +187,10 @@ async def test_modbus_tcp_unified_fault_injection_and_recovery() -> None:
                     max_triggers=1,
                 )
             )
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             delayed_res = await client.read_holding_registers(0, count=1, device_id=1)
             assert not delayed_res.isError()
-            assert (time.monotonic() - t0) >= 0.08
+            assert (time.perf_counter() - t0) >= 0.08
 
             # 3) True OS-level connection refusal & recovery on the same port
             await harness.inject_fault(
