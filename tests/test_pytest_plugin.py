@@ -86,6 +86,11 @@ async def test_pytest_ready_to_use_mt_sics_scale_fixture(
 
 def test_pytest_async_fixtures_work_under_strict_mode_subprocess(tmp_path: Path) -> None:
     """PyPI 0.3.0rc1 acceptance regression: async fixtures must work under Mode.STRICT."""
+    ini_file = tmp_path / "pytest.ini"
+    ini_file.write_text(
+        "[pytest]\nasyncio_mode = strict\nasyncio_default_fixture_loop_scope = function\n",
+        encoding="utf-8",
+    )
     test_file = tmp_path / "test_strict_consumer.py"
     test_file.write_text(
         """\
@@ -106,12 +111,13 @@ async def test_strict_modbus_and_scale(virtrig_modbus_plc, virtrig_mt_sics_scale
             "-m",
             "pytest",
             "-v",
-            "-o",
-            "asyncio_mode=strict",
-            "-o",
-            "asyncio_default_fixture_loop_scope=function",
+            "-c",
+            str(ini_file),
+            "--rootdir",
+            str(tmp_path),
             str(test_file),
         ],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
