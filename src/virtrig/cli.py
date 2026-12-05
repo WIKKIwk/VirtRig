@@ -17,6 +17,7 @@ from virtrig import __version__
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
 from virtrig.observability import attach_event_logger, configure_logging
+from virtrig.recording import RedactionRule, TrafficRecorder
 from virtrig.registry import ComponentRegistry
 from virtrig.templates import STARTER_PROFILES
 
@@ -80,6 +81,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional runtime limit in seconds (useful for scripts and CI smoke runs)",
     )
+    p_run.add_argument(
+        "--record",
+        default=None,
+        help="Write a standard JSON Lines (.jsonl) traffic and event trace to this file",
+    )
+    p_run.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        help="Regex pattern to redact from recorded traffic frames (repeatable)",
+    )
 
     # virtrig scenario <config> --name <scenario>
     p_scenario = subparsers.add_parser(
@@ -96,6 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_scenario.add_argument("--log-level", default="INFO", help="Log level (DEBUG, INFO, WARNING)")
     p_scenario.add_argument("--json-logs", action="store_true", help="Emit structured JSON logs")
+    p_scenario.add_argument(
+        "--record",
+        default=None,
+        help="Write a standard JSON Lines (.jsonl) traffic and event trace to this file",
+    )
+    p_scenario.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        help="Regex pattern to redact from recorded traffic frames (repeatable)",
+    )
 
     return parser
 
@@ -157,6 +180,8 @@ async def _run_engine_async(
     json_logs: bool,
     duration: float | None,
     exit_after_scenario: bool,
+    record_path: str | None = None,
+    redact_patterns: Sequence[str] = (),
 ) -> int:
     configure_logging(level=log_level, json_format=json_logs)
     cfg = EngineConfig.from_file(config_path)
@@ -166,6 +191,11 @@ async def _run_engine_async(
     engine = SimulationEngine(cfg)
     attach_event_logger(engine.events)
 
+    recorder: TrafficRecorder | None = None
+    if record_path is not None:
+        rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
+        recorder = TrafficRecorder(engine.events, record_path, redaction_rules=rules).start()
+
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig_name in ("SIGINT", "SIGTERM"):
@@ -174,24 +204,35 @@ async def _run_engine_async(
             with contextlib.suppress(NotImplementedError, RuntimeError):
                 loop.add_signal_handler(sig, stop_event.set)
 
-    async with engine:
-        for dev in engine.devices.all():
-            print(f"READY {dev.device_id} -> {dev.address} (protocol={dev.protocol.protocol_name})")
+    try:
+        async with engine:
+            for dev in engine.devices.all():
+                print(
+                    f"READY {dev.device_id} -> {dev.address} "
+                    f"(protocol={dev.protocol.protocol_name})"
+                )
 
-        if scenario_name is not None:
-            report = await engine.run_scenario(scenario_name)
+            if scenario_name is not None:
+                report = await engine.run_scenario(scenario_name)
+                print(
+                    f"SCENARIO COMPLETED name={report.scenario_name} "
+                    f"steps={report.steps_executed} elapsed={report.elapsed_seconds:.3f}s"
+                )
+                if exit_after_scenario:
+                    return 0
+
+            if duration is not None:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(stop_event.wait(), timeout=duration)
+            else:
+                await stop_event.wait()
+    finally:
+        if recorder is not None:
+            recorder.close()
             print(
-                f"SCENARIO COMPLETED name={report.scenario_name} "
-                f"steps={report.steps_executed} elapsed={report.elapsed_seconds:.3f}s"
+                f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
+                f"(redacted={recorder.redacted_count})"
             )
-            if exit_after_scenario:
-                return 0
-
-        if duration is not None:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(stop_event.wait(), timeout=duration)
-        else:
-            await stop_event.wait()
 
     return 0
 
@@ -217,6 +258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     json_logs=args.json_logs,
                     duration=args.duration,
                     exit_after_scenario=False,
+                    record_path=args.record,
+                    redact_patterns=args.redact,
                 )
             )
         except KeyboardInterrupt:
@@ -235,6 +278,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     json_logs=args.json_logs,
                     duration=None,
                     exit_after_scenario=True,
+                    record_path=args.record,
+                    redact_patterns=args.redact,
                 )
             )
         except KeyboardInterrupt:

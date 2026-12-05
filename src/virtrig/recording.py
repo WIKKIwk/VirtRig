@@ -1,0 +1,406 @@
+"""Standard JSON Lines (.jsonl) traffic recording, redaction, and bounded replay.
+
+Uses only the Python standard library (``json``, ``re``, ``pathlib``) to record
+structured communication traces from VirtRig's ``EventBus``, redact sensitive
+payloads before writing to disk, and replay bounded request/response exchanges.
+
+Honest engineering boundaries (see ``docs/TRAFFIC_RECORDING_AND_REPLAY.md``):
+- Replay reproduces recorded request/response exchanges; it does NOT synthesize
+  general stateful device behavior, dynamic authentication nonces, or rolling
+  protocol checksums beyond optional Modbus TCP MBAP Transaction ID echoing.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict, deque
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from types import TracebackType
+from typing import IO, Any, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from virtrig.config import FramingConfig
+from virtrig.events import Event, EventBus
+from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
+from virtrig.state import DeviceStateStore
+from virtrig.transport.base import ConnectionContext
+
+TRACE_SCHEMA_VERSION = "1.0"
+
+DEFAULT_RECORDED_EVENTS: frozenset[str] = frozenset(
+    {
+        "connection.opened",
+        "connection.closed",
+        "frame.received",
+        "frame.sent",
+        "frame.dropped",
+        "fault.triggered",
+        "state.changed",
+    }
+)
+
+
+class RedactionRule(BaseModel):
+    """Redacts sensitive text (regex) or binary (hex) sequences from recorded frames."""
+
+    pattern: str | None = None
+    replacement: str = "[REDACTED]"
+    hex_pattern: str | None = None
+    replacement_hex: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_rule(self) -> RedactionRule:
+        if self.pattern is None and self.hex_pattern is None:
+            raise ValueError("RedactionRule requires at least one of 'pattern' or 'hex_pattern'")
+        if self.pattern is not None:
+            re.compile(self.pattern)
+        if self.hex_pattern is not None:
+            target = bytes.fromhex(self.hex_pattern)
+            if not target:
+                raise ValueError("hex_pattern must decode to at least 1 byte")
+        if self.replacement_hex is not None:
+            bytes.fromhex(self.replacement_hex)
+        return self
+
+    def apply(self, raw: bytes) -> tuple[bytes, bool]:
+        """Apply this rule to ``raw`` bytes, returning ``(redacted_bytes, changed)``."""
+        changed = False
+        current = raw
+
+        if self.hex_pattern is not None:
+            target = bytes.fromhex(self.hex_pattern)
+            repl = (
+                bytes.fromhex(self.replacement_hex)
+                if self.replacement_hex is not None
+                else b"\x00" * len(target)
+            )
+            if target in current:
+                current = current.replace(target, repl)
+                changed = True
+
+        if self.pattern is not None:
+            pat_bytes = self.pattern.encode("utf-8")
+            repl_bytes = self.replacement.encode("utf-8")
+            replaced, count = re.subn(pat_bytes, repl_bytes, current)
+            if count > 0:
+                current = replaced
+                changed = True
+
+        return current, changed
+
+
+def _ascii_preview(payload: bytes, max_bytes: int = 128) -> str:
+    sample = payload[:max_bytes]
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in sample)
+
+
+class TrafficRecorder:
+    """Subscribes to an ``EventBus`` and writes standard JSON Lines (``.jsonl``) traces."""
+
+    def __init__(
+        self,
+        event_bus: EventBus,
+        output_path: str | Path,
+        *,
+        device_ids: Sequence[str] | None = None,
+        events: Sequence[str] | None = None,
+        redaction_rules: Sequence[RedactionRule] = (),
+    ) -> None:
+        self._event_bus = event_bus
+        self._output_path = Path(output_path)
+        self._device_filter: set[str] | None = set(device_ids) if device_ids is not None else None
+        self._event_filter: frozenset[str] = (
+            frozenset(events) if events is not None else DEFAULT_RECORDED_EVENTS
+        )
+        self._redaction_rules = list(redaction_rules)
+        self._file: IO[str] | None = None
+        self._unsubscribe: Callable[[], None] | None = None
+        self._first_ts: float | None = None
+        self._seq = 0
+        self._redacted_count = 0
+
+    @property
+    def output_path(self) -> Path:
+        return self._output_path
+
+    @property
+    def record_count(self) -> int:
+        return self._seq
+
+    @property
+    def redacted_count(self) -> int:
+        return self._redacted_count
+
+    def start(self) -> TrafficRecorder:
+        if self._unsubscribe is not None:
+            return self
+        self._output_path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = self._output_path.open("w", encoding="utf-8")
+        self._unsubscribe = self._event_bus.subscribe(self._on_event)
+        return self
+
+    def close(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
+        if self._file is not None:
+            self._file.flush()
+            self._file.close()
+            self._file = None
+
+    def __enter__(self) -> TrafficRecorder:
+        return self.start()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def _on_event(self, event: Event) -> None:
+        if self._file is None:
+            return
+        if event.kind not in self._event_filter:
+            return
+        if self._device_filter is not None and event.device_id not in self._device_filter:
+            return
+
+        if self._first_ts is None:
+            self._first_ts = event.timestamp
+        relative_ms = round((event.timestamp - self._first_ts) * 1000.0, 3)
+        self._seq += 1
+
+        record: dict[str, Any] = {
+            "schema_version": TRACE_SCHEMA_VERSION,
+            "seq": self._seq,
+            "relative_ms": relative_ms,
+            "kind": event.kind,
+            "device_id": event.device_id,
+            "connection_id": event.connection_id,
+        }
+
+        if event.kind in ("frame.received", "frame.sent"):
+            raw_hex = event.data.get("payload_hex") or event.data.get("hex") or ""
+            raw_bytes = bytes.fromhex(raw_hex) if isinstance(raw_hex, str) and raw_hex else b""
+            redacted = False
+            for rule in self._redaction_rules:
+                raw_bytes, did_change = rule.apply(raw_bytes)
+                if did_change:
+                    redacted = True
+            if redacted:
+                self._redacted_count += 1
+            record["bytes"] = len(raw_bytes)
+            record["hex"] = raw_bytes.hex()
+            record["preview"] = _ascii_preview(raw_bytes)
+            record["redacted"] = redacted
+            if "request_number" in event.data:
+                record["request_number"] = event.data["request_number"]
+            extra_meta = {
+                k: v
+                for k, v in event.data.items()
+                if k
+                not in {"bytes", "hex", "payload_hex", "preview", "truncated", "request_number"}
+            }
+            if extra_meta:
+                record["metadata"] = extra_meta
+        else:
+            record["data"] = event.data
+
+        self._file.write(json.dumps(record, default=str) + "\n")
+        self._file.flush()
+
+
+def load_replay_pairs(
+    trace_path: str | Path,
+    *,
+    device_id: str | None = None,
+) -> list[tuple[bytes, bytes]]:
+    """Extract ordered ``(request_bytes, response_bytes)`` pairs from a JSONL trace file."""
+    path = Path(trace_path)
+    pending_by_key: dict[tuple[str | None, str | None, int | None], bytes] = {}
+    pending_by_conn: dict[tuple[str | None, str | None], deque[bytes]] = defaultdict(deque)
+    pairs: list[tuple[bytes, bytes]] = []
+
+    with path.open("r", encoding="utf-8") as fh:
+        for line_no, raw_line in enumerate(fh, start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON in trace {path} line {line_no}: {exc}") from exc
+
+            ev_dev = entry.get("device_id")
+            if device_id is not None and ev_dev != device_id:
+                continue
+
+            kind = entry.get("kind")
+            conn_id = entry.get("connection_id")
+            req_num = entry.get("request_number")
+            hex_data = entry.get("hex", "")
+            payload = bytes.fromhex(hex_data) if isinstance(hex_data, str) and hex_data else b""
+
+            if kind == "frame.received":
+                if req_num is not None:
+                    pending_by_key[(ev_dev, conn_id, int(req_num))] = payload
+                else:
+                    pending_by_conn[(ev_dev, conn_id)].append(payload)
+            elif kind == "frame.sent":
+                meta = entry.get("metadata") or {}
+                if meta.get("greeting") or meta.get("stream"):
+                    continue
+                req_bytes: bytes | None = None
+                if req_num is not None:
+                    req_bytes = pending_by_key.pop((ev_dev, conn_id, int(req_num)), None)
+                if req_bytes is None and pending_by_conn[(ev_dev, conn_id)]:
+                    req_bytes = pending_by_conn[(ev_dev, conn_id)].popleft()
+                if req_bytes is not None:
+                    pairs.append((req_bytes, payload))
+
+    return pairs
+
+
+class ReplayPairConfig(BaseModel):
+    """Inline hex request/response pair for deterministic replay without an external trace file."""
+
+    request_hex: str
+    response_hex: str
+
+    @model_validator(mode="after")
+    def _validate_hex(self) -> ReplayPairConfig:
+        bytes.fromhex(self.request_hex)
+        bytes.fromhex(self.response_hex)
+        return self
+
+
+class ReplayOptions(BaseModel):
+    """Validated configuration options for ``ReplayProtocolAdapter``."""
+
+    trace_path: str | None = None
+    source_device_id: str | None = None
+    pairs: list[ReplayPairConfig] = Field(default_factory=list)
+    match_mode: Literal["exact_hex", "sequential"] = "exact_hex"
+    loop: bool = True
+    modbus_mbap_echo_tid: bool = False
+    unmatched_response_hex: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> ReplayOptions:
+        if self.trace_path is None and not self.pairs:
+            raise ValueError("ReplayOptions requires either 'trace_path' or non-empty 'pairs'")
+        if self.unmatched_response_hex is not None:
+            bytes.fromhex(self.unmatched_response_hex)
+        return self
+
+
+class ReplayProtocolAdapter(ProtocolAdapter):
+    """Bounded protocol replay adapter executing recorded JSONL request/response exchanges.
+
+    Responses emitted from recorded traces are already wire-encoded, so
+    ``ReplayProtocolAdapter`` returns ``ProtocolResponse(payload=..., encode_frame=False)``.
+    """
+
+    protocol_name = "replay"
+
+    def __init__(self, options: ReplayOptions | dict[str, Any]) -> None:
+        if isinstance(options, ReplayOptions):
+            self._options = options
+        else:
+            self._options = ReplayOptions.model_validate(options)
+
+        pairs: list[tuple[bytes, bytes]] = []
+        if self._options.trace_path is not None:
+            pairs.extend(
+                load_replay_pairs(
+                    self._options.trace_path,
+                    device_id=self._options.source_device_id,
+                )
+            )
+        for inline in self._options.pairs:
+            pairs.append((bytes.fromhex(inline.request_hex), bytes.fromhex(inline.response_hex)))
+
+        self._pairs: list[tuple[bytes, bytes]] = pairs
+        self._seq_index = 0
+        self._exact_queues: dict[bytes, list[bytes]] = defaultdict(list)
+        self._exact_cursors: dict[bytes, int] = defaultdict(int)
+        for req, resp in self._pairs:
+            key = self._normalize_key(req)
+            self._exact_queues[key].append(resp)
+
+        self._unmatched: bytes | None = (
+            bytes.fromhex(self._options.unmatched_response_hex)
+            if self._options.unmatched_response_hex is not None
+            else None
+        )
+
+    @property
+    def pair_count(self) -> int:
+        return len(self._pairs)
+
+    def default_framing(self) -> FramingConfig:
+        if self._options.modbus_mbap_echo_tid:
+            return FramingConfig(mode="modbus_mbap", max_frame_bytes=260)
+        return FramingConfig(mode="raw")
+
+    def _normalize_key(self, frame: bytes) -> bytes:
+        if self._options.modbus_mbap_echo_tid and len(frame) >= 8 and frame[2:4] == b"\x00\x00":
+            return b"\x00\x00" + frame[2:]
+        return frame
+
+    def _adapt_response(self, request_frame: bytes, response_frame: bytes) -> bytes:
+        if (
+            self._options.modbus_mbap_echo_tid
+            and len(request_frame) >= 8
+            and len(response_frame) >= 8
+            and request_frame[2:4] == b"\x00\x00"
+            and response_frame[2:4] == b"\x00\x00"
+        ):
+            # Echo live client Transaction ID into bytes 0..1 of replayed MBAP response.
+            return request_frame[0:2] + response_frame[2:]
+        return response_frame
+
+    async def handle_frame(
+        self,
+        frame: bytes,
+        state: DeviceStateStore,
+        context: ConnectionContext,
+    ) -> ProtocolResponse:
+        if not self._pairs:
+            return ProtocolResponse(payload=self._unmatched, encode_frame=False)
+
+        if self._options.match_mode == "sequential":
+            if self._seq_index >= len(self._pairs):
+                if not self._options.loop:
+                    return ProtocolResponse(payload=self._unmatched, encode_frame=False)
+                self._seq_index = 0
+            _, resp = self._pairs[self._seq_index]
+            self._seq_index += 1
+            return ProtocolResponse(
+                payload=self._adapt_response(frame, resp),
+                encode_frame=False,
+            )
+
+        key = self._normalize_key(frame)
+        candidates = self._exact_queues.get(key)
+        if not candidates:
+            return ProtocolResponse(payload=self._unmatched, encode_frame=False)
+
+        idx = self._exact_cursors[key]
+        if idx >= len(candidates):
+            if not self._options.loop:
+                return ProtocolResponse(payload=self._unmatched, encode_frame=False)
+            idx = len(candidates) - 1
+        else:
+            self._exact_cursors[key] = idx + 1
+
+        resp = candidates[idx]
+        return ProtocolResponse(
+            payload=self._adapt_response(frame, resp),
+            encode_frame=False,
+        )

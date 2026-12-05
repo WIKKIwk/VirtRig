@@ -16,6 +16,7 @@ from virtrig.protocols.generic_tcp import GenericTcpAdapter
 from virtrig.protocols.modbus_rtu import ModbusRtuAdapter
 from virtrig.protocols.modbus_tcp import ModbusTcpAdapter
 from virtrig.protocols.mt_sics import MtSicsScaleAdapter
+from virtrig.recording import ReplayProtocolAdapter
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import Transport
 from virtrig.transport.framing import FrameCodec, build_frame_codec
@@ -52,6 +53,7 @@ class ComponentRegistry:
         registry.register_protocol("modbus_tcp", lambda opts: ModbusTcpAdapter(opts))
         registry.register_protocol("modbus_rtu", lambda opts: ModbusRtuAdapter(opts))
         registry.register_protocol("mt_sics", lambda opts: MtSicsScaleAdapter(opts))
+        registry.register_protocol("replay", lambda opts: ReplayProtocolAdapter(opts))
         for mode in (
             "delimiter",
             "length_prefix",

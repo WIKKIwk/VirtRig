@@ -15,12 +15,15 @@ def format_wire_preview(payload: bytes, max_bytes: int = 64) -> dict[str, Any]:
     truncated = len(payload) > max_bytes
     sample = payload[:max_bytes]
     ascii_preview = "".join(chr(b) if 32 <= b < 127 else "." for b in sample)
-    return {
+    result: dict[str, Any] = {
         "bytes": len(payload),
         "hex": sample.hex(),
         "preview": ascii_preview,
         "truncated": truncated,
     }
+    if truncated:
+        result["payload_hex"] = payload.hex()
+    return result
 
 
 class _JsonLogFormatter(logging.Formatter):

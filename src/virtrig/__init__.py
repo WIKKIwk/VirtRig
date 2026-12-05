@@ -32,6 +32,13 @@ from virtrig.protocols import (
     decode_modbus_registers,
     encode_modbus_registers,
 )
+from virtrig.recording import (
+    RedactionRule,
+    ReplayOptions,
+    ReplayProtocolAdapter,
+    TrafficRecorder,
+    load_replay_pairs,
+)
 from virtrig.registry import ComponentRegistry, DeviceRegistry
 from virtrig.scenarios import ScenarioAssertionError, ScenarioEngine, ScenarioExecutionReport
 from virtrig.state import DeviceStateStore
@@ -66,6 +73,9 @@ __all__ = [
     "MtSicsScaleAdapter",
     "ProtocolAdapter",
     "ProtocolResponse",
+    "RedactionRule",
+    "ReplayOptions",
+    "ReplayProtocolAdapter",
     "RequestTriggerConfig",
     "ScenarioAssertionConfig",
     "ScenarioAssertionError",
@@ -77,6 +87,7 @@ __all__ = [
     "SimulationHarness",
     "SyncSimulationHarness",
     "SystemClock",
+    "TrafficRecorder",
     "TransportConfig",
     "TypedModbusRegister",
     "VirtualDevice",
@@ -86,5 +97,6 @@ __all__ = [
     "build_mt_sics_scale_config",
     "decode_modbus_registers",
     "encode_modbus_registers",
+    "load_replay_pairs",
     "verify_adapter_contract",
 ]
