@@ -57,3 +57,4 @@ VirtRig uses **PyPI OIDC Trusted Publishing** via [`.github/workflows/release.ym
    git push origin v0.3.0-rc.1
    ```
 4. Create the GitHub Release using [`docs/releases/v0.3.0-rc.1.md`](releases/v0.3.0-rc.1.md) (mark as pre-release for `-rc.*` tags).
+5. **PyPI Publication (explicit approval gate):** In GitHub Actions -> **Release & Publish (PyPI Trusted Publishing)** -> **Run workflow** -> select the release tag and set `publish_to_pypi: true`. Tag pushes alone run `verify-and-build` without publishing to PyPI automatically.

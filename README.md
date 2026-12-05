@@ -45,7 +45,7 @@ docker build -t virtrig:local .
 docker run --rm -p 9100:9100 virtrig:local run examples/profiles/generic_tcp.yaml
 ```
 
-*(Note: Docker execution requires a local Docker daemon; the `Dockerfile` uses non-root `python:3.12-slim`.)*
+*(Verified in GitHub Actions `Docker Build & Container Smoke Test` using non-root `python:3.12-slim`.)*
 
 ---
 
@@ -161,9 +161,8 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 | :--- | :---: | :---: | :---: | :--- |
 | **Ubuntu Linux** | Passing | Passing | Passing | GitHub Actions CI |
 | **macOS** | Passing | Passing | Passing | GitHub Actions CI + Local (`3.11`, `3.12`) |
-| **Windows** | Root-cause fixed (pending CI re-run)* | Root-cause fixed (pending CI re-run)* | Passing | GitHub Actions CI |
-
-*\*In CI run `47490064868`, Windows Python 3.11 & 3.12 failed 1 timing assertion due to Windows' `15.625 ms` `time.monotonic()` tick granularity causing `asyncio.sleep(0.015)` to return in `0 ms`. Fixed at the root in `SystemClock` (`src/virtrig/clock.py`) with regression coverage in `tests/test_audit_regressions.py`.*
+| **Windows** | Passing | Passing | Passing | GitHub Actions CI |
+| **Docker (`python:3.12-slim`)** | — | Passing | — | GitHub Actions CI (`docker-smoke-test`) |
 
 ---
 
