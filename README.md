@@ -27,8 +27,8 @@ VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/p
 
 ```bash
 pip install --pre virtrig
-# or pin the current pre-release:
-pip install "virtrig==0.3.0rc1"
+# or pin the latest release candidate:
+pip install "virtrig==0.4.0rc1"
 ```
 
 ### From GitHub (latest `main`)

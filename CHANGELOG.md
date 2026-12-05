@@ -4,7 +4,7 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0-rc.1] - 2026-12-05 (Release Candidate — Prepared)
+## [0.4.0-rc.1] - 2026-12-05 (Public Release Candidate)
 
 ### Added
 - **CLI Ergonomics:** Added `virtrig --version` (`-V`) and `virtrig init <generic_tcp|modbus_tcp|mt_sics>` starter profile scaffolding so PyPI users can run their first virtual device without cloning the repository.
