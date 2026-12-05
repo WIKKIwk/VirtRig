@@ -31,7 +31,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 from pymodbus.client.mixin import ModbusClientMixin
 from pymodbus.constants import ExcCodes
-from pymodbus.framer import FramerSocket
+from pymodbus.framer import FramerBase, FramerSocket
 from pymodbus.pdu import DecodePDU, ExceptionResponse, ModbusPDU
 from pymodbus.pdu.bit_message import (
     ReadCoilsRequest,
@@ -242,7 +242,7 @@ class ModbusTcpAdapter(ProtocolAdapter):
         else:
             self._options = ModbusTcpOptions.model_validate(options or {})
 
-        self._framer = FramerSocket(DecodePDU(is_server=True))
+        self._framer: FramerBase = self._create_framer()
         self._unit_ids = set(self._options.unit_ids)
         self._ro_coils = set(self._options.read_only_coils)
         self._ro_holding = set(self._options.read_only_holding_registers)
@@ -250,6 +250,21 @@ class ModbusTcpAdapter(ProtocolAdapter):
             if entry.read_only:
                 self._ro_holding.update(entry.to_register_map().keys())
         self._initialized_store_ids: set[int] = set()
+
+    def _create_framer(self) -> FramerBase:
+        return FramerSocket(DecodePDU(is_server=True))
+
+    def _unpack_request_frame(self, frame: bytes) -> tuple[int, int, bytes] | None:
+        """Extract ``(tid, unit_id, pdu_bytes)`` from an MBAP TCP ADU, or ``None`` to ignore."""
+        if len(frame) < 8:
+            return None
+        tid = int.from_bytes(frame[0:2], "big")
+        protocol_id = int.from_bytes(frame[2:4], "big")
+        if protocol_id != 0:
+            return None
+        unit_id = frame[6]
+        pdu_bytes = frame[7:]
+        return tid, unit_id, pdu_bytes
 
     def default_framing(self) -> FramingConfig:
         return FramingConfig(mode="modbus_mbap", max_frame_bytes=260)
@@ -340,11 +355,11 @@ class ModbusTcpAdapter(ProtocolAdapter):
         state: DeviceStateStore,
         context: ConnectionContext,
     ) -> ProtocolResponse | None:
-        if len(frame) < 8:
+        unpacked = self._unpack_request_frame(frame)
+        if unpacked is None or not unpacked[2]:
             return None
-        tid = int.from_bytes(frame[0:2], "big")
-        unit_id = frame[6]
-        fc = frame[7]
+        tid, unit_id, pdu_bytes = unpacked
+        fc = pdu_bytes[0]
         exc_code = (
             rule.protocol_error_code
             if rule.protocol_error_code is not None
@@ -365,17 +380,12 @@ class ModbusTcpAdapter(ProtocolAdapter):
         context: ConnectionContext,
     ) -> ProtocolResponse:
         self._ensure_state_initialized(state)
-        if len(frame) < 8:
+        unpacked = self._unpack_request_frame(frame)
+        if unpacked is None or not unpacked[2]:
             return ProtocolResponse(payload=None)
 
-        tid = int.from_bytes(frame[0:2], "big")
-        protocol_id = int.from_bytes(frame[2:4], "big")
-        unit_id = frame[6]
-        fc = frame[7]
-
-        # MODBUS TCP/IP Guide V1.0b: Protocol Identifier must be 0x0000.
-        if protocol_id != 0:
-            return ProtocolResponse(payload=None)
+        tid, unit_id, pdu_bytes = unpacked
+        fc = pdu_bytes[0]
 
         if self._options.strict_unit_id and unit_id not in self._unit_ids:
             if self._options.unknown_unit_behavior == "ignore":
@@ -388,30 +398,30 @@ class ModbusTcpAdapter(ProtocolAdapter):
             return self._exception_response(fc, ExcCodes.ILLEGAL_FUNCTION, unit_id=unit_id, tid=tid)
 
         # Validate raw request PDU bounds before/alongside pymodbus decoding.
-        if fc == 0x05 and len(frame) == 12:
-            raw_coil_val = int.from_bytes(frame[10:12], "big")
+        if fc == 0x05 and len(pdu_bytes) == 5:
+            raw_coil_val = int.from_bytes(pdu_bytes[3:5], "big")
             if raw_coil_val not in (0x0000, 0xFF00):
                 return self._exception_response(
                     fc, ExcCodes.ILLEGAL_VALUE, unit_id=unit_id, tid=tid
                 )
 
-        if fc == 0x0F and len(frame) >= 13:
-            qty = int.from_bytes(frame[10:12], "big")
-            byte_count = frame[12]
+        if fc == 0x0F and len(pdu_bytes) >= 6:
+            qty = int.from_bytes(pdu_bytes[3:5], "big")
+            byte_count = pdu_bytes[5]
             expected_bytes = (qty + 7) // 8
             if (
                 not (1 <= qty <= 1968)
                 or byte_count != expected_bytes
-                or len(frame) != 13 + byte_count
+                or len(pdu_bytes) != 6 + byte_count
             ):
                 return self._exception_response(
                     fc, ExcCodes.ILLEGAL_VALUE, unit_id=unit_id, tid=tid
                 )
 
-        if fc == 0x10 and len(frame) >= 13:
-            qty = int.from_bytes(frame[10:12], "big")
-            byte_count = frame[12]
-            if not (1 <= qty <= 123) or byte_count != qty * 2 or len(frame) != 13 + byte_count:
+        if fc == 0x10 and len(pdu_bytes) >= 6:
+            qty = int.from_bytes(pdu_bytes[3:5], "big")
+            byte_count = pdu_bytes[5]
+            if not (1 <= qty <= 123) or byte_count != qty * 2 or len(pdu_bytes) != 6 + byte_count:
                 return self._exception_response(
                     fc, ExcCodes.ILLEGAL_VALUE, unit_id=unit_id, tid=tid
                 )

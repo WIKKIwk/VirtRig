@@ -6,6 +6,9 @@ import asyncio
 from abc import ABC, abstractmethod
 from typing import Literal
 
+from pymodbus.framer import FramerRTU
+from pymodbus.pdu import DecodePDU
+
 from virtrig.config import FramingConfig
 
 
@@ -199,6 +202,115 @@ class ModbusMbapFramer(FrameCodec):
         return payload
 
 
+class ModbusRtuFramer(FrameCodec):
+    """Frames Modbus RTU ADUs using ``pymodbus`` length rules and CRC-16 validation.
+
+    Wire layout (MODBUS over Serial Line V1.02):
+        - Byte 0: Unit/Device Address (1 byte)
+        - Byte 1: Function Code (1 byte)
+        - Bytes 2..N-3: PDU data
+        - Bytes N-2..N-1: CRC-16 (Modbus polynomial 0xA001, verified via ``FramerRTU.check_CRC``)
+
+    Note: Because RTU-over-TCP and POSIX PTY byte streams do not preserve RS-485
+    t3.5 inter-frame silence intervals, framing determines ADU length from the
+    Modbus request structure (and PyModbus's ``DecodePDU.calculateRtuFrameSize``).
+    """
+
+    _FIXED_8_BYTE_REQUEST_FCS: frozenset[int] = frozenset({0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
+    _BYTE_COUNT_REQUEST_FCS: frozenset[int] = frozenset({0x0F, 0x10})
+
+    def __init__(self, *, max_frame_bytes: int = 256) -> None:
+        # Per MODBUS over Serial Line V1.02: max RTU ADU is 256 bytes.
+        super().__init__(max_frame_bytes=max(max_frame_bytes, 256))
+        self._decoder = DecodePDU(is_server=True)
+
+    async def read_frame(self, reader: asyncio.StreamReader) -> bytes | None:
+        try:
+            header = await reader.readexactly(2)
+        except asyncio.IncompleteReadError as exc:
+            if not exc.partial:
+                return None
+            raise FramingError(
+                f"Unexpected EOF reading Modbus RTU header (got {len(exc.partial)} of 2 bytes)"
+            ) from exc
+
+        fc = header[1]
+        if fc in self._FIXED_8_BYTE_REQUEST_FCS:
+            try:
+                rest = await reader.readexactly(6)
+            except asyncio.IncompleteReadError as exc:
+                raise FramingError(
+                    f"Unexpected EOF reading Modbus RTU frame (expected 6 more bytes, "
+                    f"got {len(exc.partial)})"
+                ) from exc
+            return header + rest
+
+        if fc in self._BYTE_COUNT_REQUEST_FCS:
+            try:
+                mid = await reader.readexactly(5)
+            except asyncio.IncompleteReadError as exc:
+                raise FramingError(
+                    f"Unexpected EOF reading Modbus RTU write header (got {len(exc.partial)} of 5)"
+                ) from exc
+            byte_count = mid[4]
+            total_length = 2 + 5 + byte_count + 2
+            if total_length > self.max_frame_bytes:
+                raise FrameTooLargeError(
+                    f"Modbus RTU ADU length {total_length} exceeds max {self.max_frame_bytes}"
+                )
+            try:
+                tail = await reader.readexactly(byte_count + 2)
+            except asyncio.IncompleteReadError as exc:
+                raise FramingError(
+                    f"Unexpected EOF reading Modbus RTU write payload "
+                    f"(expected {byte_count + 2} bytes, got {len(exc.partial)})"
+                ) from exc
+            return header + mid + tail
+
+        # Other/unknown function codes: read minimum 4-byte RTU ADU and consult pymodbus
+        # or hunt until CRC-16 validates (up to max_frame_bytes or brief idle gap).
+        try:
+            min_rest = await reader.readexactly(2)
+        except asyncio.IncompleteReadError as exc:
+            raise FramingError(
+                f"Unexpected EOF reading Modbus RTU frame (got {2 + len(exc.partial)} bytes)"
+            ) from exc
+        buf = bytearray(header + min_rest)
+
+        try:
+            expected_size = self._decoder.calculateRtuFrameSize(bytes(buf))
+        except IndexError:
+            expected_size = 0
+
+        if expected_size > len(buf):
+            if expected_size > self.max_frame_bytes:
+                raise FrameTooLargeError(
+                    f"Modbus RTU ADU length {expected_size} exceeds max {self.max_frame_bytes}"
+                )
+            try:
+                buf.extend(await reader.readexactly(expected_size - len(buf)))
+            except asyncio.IncompleteReadError as exc:
+                raise FramingError(
+                    f"Unexpected EOF reading Modbus RTU frame (expected {expected_size} bytes)"
+                ) from exc
+            return bytes(buf)
+
+        # Unknown FC: read byte-by-byte until CRC-16 matches (or brief idle timeout).
+        while len(buf) < self.max_frame_bytes:
+            crc_val = (buf[-2] << 8) | buf[-1]
+            if FramerRTU.check_CRC(bytes(buf[:-2]), crc_val):
+                return bytes(buf)
+            try:
+                nxt = await asyncio.wait_for(reader.readexactly(1), timeout=0.02)
+            except (TimeoutError, asyncio.IncompleteReadError):
+                break
+            buf.extend(nxt)
+        return bytes(buf)
+
+    def encode_frame(self, payload: bytes) -> bytes:
+        return payload
+
+
 class RawFramer(FrameCodec):
     """Pass-through framing returning available socket chunks directly."""
 
@@ -234,6 +346,8 @@ def build_frame_codec(config: FramingConfig) -> FrameCodec:
         )
     if config.mode == "modbus_mbap":
         return ModbusMbapFramer(max_frame_bytes=config.max_frame_bytes)
+    if config.mode == "modbus_rtu":
+        return ModbusRtuFramer(max_frame_bytes=config.max_frame_bytes)
     if config.mode == "raw":
         return RawFramer(max_frame_bytes=config.max_frame_bytes)
     raise ValueError(f"Unsupported framing mode: {config.mode!r}")

@@ -23,6 +23,7 @@ from virtrig.events import Event, EventBus
 from virtrig.faults import FaultInjectionEngine, FaultModel, FaultPlan
 from virtrig.protocols import (
     GenericTcpAdapter,
+    ModbusRtuAdapter,
     ModbusTcpAdapter,
     MtSicsScaleAdapter,
     ProtocolAdapter,
@@ -60,6 +61,7 @@ __all__ = [
     "FramingConfig",
     "GenericTcpAdapter",
     "ManualClock",
+    "ModbusRtuAdapter",
     "ModbusTcpAdapter",
     "MtSicsScaleAdapter",
     "ProtocolAdapter",

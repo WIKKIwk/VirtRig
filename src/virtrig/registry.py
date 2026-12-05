@@ -13,11 +13,13 @@ from virtrig.events import EventBus
 from virtrig.faults import FaultInjectionEngine, FaultModel
 from virtrig.protocols.base import ProtocolAdapter
 from virtrig.protocols.generic_tcp import GenericTcpAdapter
+from virtrig.protocols.modbus_rtu import ModbusRtuAdapter
 from virtrig.protocols.modbus_tcp import ModbusTcpAdapter
 from virtrig.protocols.mt_sics import MtSicsScaleAdapter
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import Transport
 from virtrig.transport.framing import FrameCodec, build_frame_codec
+from virtrig.transport.pty import PosixPtyTransport
 from virtrig.transport.tcp import AsyncioTcpTransport
 
 ProtocolFactory = Callable[[dict[str, Any]], ProtocolAdapter]
@@ -48,8 +50,16 @@ class ComponentRegistry:
         registry = cls()
         registry.register_protocol("generic_tcp", lambda opts: GenericTcpAdapter(opts))
         registry.register_protocol("modbus_tcp", lambda opts: ModbusTcpAdapter(opts))
+        registry.register_protocol("modbus_rtu", lambda opts: ModbusRtuAdapter(opts))
         registry.register_protocol("mt_sics", lambda opts: MtSicsScaleAdapter(opts))
-        for mode in ("delimiter", "length_prefix", "fixed_length", "modbus_mbap", "raw"):
+        for mode in (
+            "delimiter",
+            "length_prefix",
+            "fixed_length",
+            "modbus_mbap",
+            "modbus_rtu",
+            "raw",
+        ):
             registry.register_framer(mode, build_frame_codec)
         registry.register_transport(
             "tcp",
@@ -58,6 +68,16 @@ class ComponentRegistry:
                 host=cfg.host,
                 port=cfg.port,
                 framer=framer,
+                event_bus=bus,
+                available=available,
+            ),
+        )
+        registry.register_transport(
+            "pty",
+            lambda device_id, cfg, framer, bus, available: PosixPtyTransport(
+                device_id=device_id,
+                framer=framer,
+                symlink=cfg.options.get("symlink"),
                 event_bus=bus,
                 available=available,
             ),

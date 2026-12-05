@@ -1,7 +1,8 @@
-"""Protocol adapter interfaces and built-in Generic TCP, Modbus TCP, and MT-SICS adapters."""
+"""Protocol adapter interfaces and built-in Generic TCP, Modbus TCP/RTU, and MT-SICS adapters."""
 
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse, StreamProducer
 from virtrig.protocols.generic_tcp import GenericTcpAdapter, GenericTcpOptions, GenericTcpRule
+from virtrig.protocols.modbus_rtu import ModbusRtuAdapter
 from virtrig.protocols.modbus_tcp import (
     ModbusTcpAdapter,
     ModbusTcpOptions,
@@ -15,6 +16,7 @@ __all__ = [
     "GenericTcpAdapter",
     "GenericTcpOptions",
     "GenericTcpRule",
+    "ModbusRtuAdapter",
     "ModbusTcpAdapter",
     "ModbusTcpOptions",
     "MtSicsOptions",

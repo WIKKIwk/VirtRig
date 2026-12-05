@@ -10,7 +10,14 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
-FramingMode = Literal["delimiter", "length_prefix", "fixed_length", "modbus_mbap", "raw"]
+FramingMode = Literal[
+    "delimiter",
+    "length_prefix",
+    "fixed_length",
+    "modbus_mbap",
+    "modbus_rtu",
+    "raw",
+]
 FaultLayer = Literal["transport", "protocol", "device"]
 FaultKind = Literal[
     "delay",
