@@ -22,18 +22,27 @@
 
 ---
 
-## 3. Milestone 3 — Control API, Serial/PTY Transport & Distribution Readiness (Next Recommended)
+## 3. Milestone 3 — Public Release Readiness (Completed — `v0.3.0-rc.1`)
 
-- [ ] Lightweight local HTTP/JSON Control & Event Stream API (optional extra `virtrig[api]`) so Go/C#/Java/Node.js test runners can inject faults and assert events dynamically.
-- [ ] Virtual Serial / PTY transport plugin (Linux/macOS PTY pairs + documented Windows guidance) unlocking Modbus RTU and serial MT-SICS testing.
-- [ ] Built-in `pytest` plugin entry point (`pytest11`) providing ergonomic `virtrig_harness` fixtures out of the box.
-- [ ] Traffic trace export (JSONL / hex session replay) for debugging CI failures offline.
-- [ ] Cross-platform CI verification on hosted GitHub Actions (Linux, macOS, Windows × Python 3.11–3.13) and PyPI publication readiness (after maintainer approval).
+- [x] Built-in `pytest11` plugin (`virtrig_sync`, `virtrig_harness`, `virtrig_modbus_plc`, `virtrig_mt_sics_scale`) + `SyncSimulationHarness`.
+- [x] Cross-platform CI matrix verified (Ubuntu/macOS/Windows × Python 3.11–3.13 + Docker smoke test).
+- [x] Canonical Apache-2.0 license detection on GitHub, OSV security audit, wheel/sdist build verification, GitHub pre-release `v0.3.0-rc.1`, and PyPI publication (`virtrig==0.3.0rc1`).
 
 ---
 
-## 4. Milestone 4 — Visual Workbench UI & Ecosystem Growth
+## 4. Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration (Completed Locally on `main`)
 
-- [ ] TypeScript + React desktop/web workbench (`ui/`) consuming the headless Control API.
-- [ ] Interactive device state editor, live hex/ASCII traffic inspector, and fault timeline controls.
-- [ ] Community adapter catalog (SCPI instruments, barcode scanners, additional industrial protocols).
+- [x] Independent isolated PyPI `0.3.0rc1` acceptance testing (`docs/audits/PYPI_ACCEPTANCE_REPORT.md`) and remediation of all 3 discovered external-user defects (`pytest-asyncio` `Mode.STRICT` fixture compatibility, `virtrig init`, `virtrig --version`).
+- [x] Evidence-based solution archaeology, live PyPI/OSV dependency audit, and explicit unsolved-problem boundaries (`docs/research/`, `docs/decisions/MILESTONE_4_DECISIONS.md`).
+- [x] Typed multi-register Modbus mapping (`ABCD`/`CDAB`/`BADC`/`DCBA`) reusing `pymodbus` codecs with zero new dependencies.
+- [x] Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) over TCP (all platforms) and zero-dependency stdlib POSIX PTY transport (`pty`, Linux/macOS only).
+- [x] Standard JSON Lines (`.jsonl`) traffic recording (`--record`), leak-free regex/hex redaction (`--redact`), and bounded replay adapter (`protocol: replay`, including Modbus TCP Transaction ID echoing).
+
+---
+
+## 5. Milestone 5 — Polyglot Control API & Ecosystem Expansion (Next Recommended)
+
+- [ ] Lightweight optional local HTTP/JSON Control & Event Stream API (`virtrig[api]`, reusing stdlib or maintained ASGI) so Go/C#/Java/Node.js test runners can inject faults and assert events dynamically.
+- [ ] Release `v0.4.0` (after CI matrix verification on Linux/macOS/Windows and explicit maintainer approval).
+- [ ] Additional evidence-driven protocol adapters reusing proven open-source parsers (e.g., SCPI instruments, OPC UA via `asyncua` as an optional extra, MQTT/industrial gateway profiles).
+- [ ] Optional visual workbench UI consuming the headless Control API.

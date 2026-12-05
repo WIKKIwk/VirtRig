@@ -55,23 +55,26 @@ VirtRig is a **headless-first**, modular hardware integration testing platform w
 
 ---
 
-## 3. Core Components & Milestone 2 Refinements
+## 3. Core Components & Refinements (Milestones 2–4)
 
 - **`SimulationEngine` (`virtrig.engine`):** Coordinates registry, lifecycle, faults, scenarios, events, and clock. Drains/cancels all `EventBus` tasks cleanly on `stop()`.
-- **`Transport` & `AsyncioTcpTransport` (`virtrig.transport`):**
-  - Per-connection `asyncio.Lock` write serialization prevents interleaved bytes during concurrent request/stream delivery.
-  - Cancels active connection tasks prior to socket closure on `stop()` so active `timeout`/`delay` sleeps exit immediately.
-  - Explicitly distinguishes **`unavailable`** (listener stays open, aborts accepted connections -> `ConnectionResetError`/EOF + `connection.rejected` event) from **`connection_refused`** (OS listening socket is closed -> genuine `ConnectionRefusedError`, rebinding the exact same `(host, port)` on recovery).
-- **`FrameCodec` (`virtrig.transport.framing`):** `delimiter`, `length_prefix`, `fixed_length`, `modbus_mbap`, and `raw`. Selected automatically from `ProtocolAdapter.default_framing()` when `DeviceConfig.framing` is omitted.
+- **`Transport` (`virtrig.transport`):**
+  - **`AsyncioTcpTransport` (`tcp`):** Per-connection `asyncio.Lock` write serialization prevents interleaved bytes during concurrent request/stream delivery; cancels active connection tasks prior to socket closure on `stop()`; explicitly distinguishes **`unavailable`** (post-accept abort -> `ConnectionResetError`/EOF) from **`connection_refused`** (OS listening socket closed -> genuine `ConnectionRefusedError`, rebinding the exact same `(host, port)` on recovery).
+  - **`PosixPtyTransport` (`pty`, Linux/macOS only):** Pure Python stdlib (`pty.openpty()`, `tty.setraw()`, `os.ttyname()`, `asyncio`) transport exposing real OS pseudo-terminals with optional deterministic symlinks and zero-leak FD teardown; fails explicitly on Windows due to WHQL kernel driver constraints.
+- **`FrameCodec` (`virtrig.transport.framing`):** `delimiter`, `length_prefix`, `fixed_length`, `modbus_mbap`, `modbus_rtu` (delegating CRC-16 and RTU length checks to `pymodbus.framer.FramerRTU`), and `raw`. Selected automatically from `ProtocolAdapter.default_framing()` when `DeviceConfig.framing` is omitted.
 - **`ProtocolAdapter` (`virtrig.protocols`):**
   - Supports single-frame replies (`payload`), multi-frame replies (`payloads`, e.g. MT-SICS `I0`), and managed periodic streams (`start_stream` / `stop_stream`, e.g. MT-SICS `SIR`) whose background tasks are automatically cancelled on client disconnect or shutdown.
   - Optional `build_protocol_fault(...)` hook produces authentic protocol-layer fault responses (Modbus ExceptionResponses, MT-SICS `ET`/`EL`).
-  - Built-in adapters: `GenericTcpAdapter`, `ModbusTcpAdapter` (backed by `pymodbus` PDU codecs), `MtSicsScaleAdapter`.
+  - Built-in adapters: `GenericTcpAdapter`, `ModbusTcpAdapter` (with typed multi-register `ABCD`/`CDAB`/`BADC`/`DCBA` mapping via `pymodbus` codecs), `ModbusRtuAdapter` (sharing register/state logic with `ModbusTcpAdapter` over `pymodbus` `FramerRTU`), `MtSicsScaleAdapter`, and `ReplayProtocolAdapter`.
+- **`TrafficRecorder` & `ReplayProtocolAdapter` (`virtrig.recording`):**
+  - Zero-dependency JSON Lines (`.jsonl`) recorder subscribed to `EventBus` with leak-free regex and binary hex `RedactionRule` filtering.
+  - Bounded replay adapter supporting `exact_hex` and `sequential` modes plus optional Modbus TCP MBAP Transaction ID echoing.
 - **`FaultInjectionEngine` (`virtrig.faults`):**
   - Classifies every rule into `transport`, `protocol`, or `device` layer and records `layer` on every event.
   - Preserves historical trigger counts across rule removal/clearing so post-recovery assertions remain accurate.
 - **`ScenarioEngine` (`virtrig.scenarios`):**
   - Executes YAML/JSON declarative scenarios with per-scenario `initial_states`, timed steps, request-triggered hooks (`triggers`), `wait_for_event`, and built-in assertions (`state`, `event_count`, `fault_triggered`, `protocol_interaction`).
 - **`Testing SDK` (`virtrig.testing`):**
-  - `SimulationHarness` for deterministic integration tests.
+  - `SimulationHarness` (async) and `SyncSimulationHarness` (sync) for deterministic integration tests.
+  - Auto-discovered `pytest11` plugin (`virtrig_sync`, `virtrig_harness`, `virtrig_modbus_plc`, `virtrig_mt_sics_scale`) compatible with plain `pytest` and `pytest-asyncio` (`Mode.STRICT` and `Mode.AUTO`).
   - `verify_adapter_contract(...)` reusable contract suite validating any built-in or third-party adapter over real local TCP connections.

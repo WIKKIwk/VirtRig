@@ -4,6 +4,19 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] (Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration)
+
+### Added
+- **CLI Ergonomics:** Added `virtrig --version` (`-V`) and `virtrig init <generic_tcp|modbus_tcp|mt_sics>` starter profile scaffolding so PyPI users can run their first virtual device without cloning the repository.
+- **Typed Modbus Registers & Endianness (`ABCD`/`CDAB`/`BADC`/`DCBA`):** Added `TypedModbusRegister`, `typed_holding_registers`, `typed_input_registers`, `encode_modbus_registers`, and `decode_modbus_registers` reusing `pymodbus.client.mixin.ModbusClientMixin` codecs with full-span read-only write protection.
+- **Modbus RTU Adapter (`modbus_rtu`) & Framer (`ModbusRtuFramer`):** Added Modbus RTU support delegating CRC-16 computation/verification and PDU framing to `pymodbus.framer.FramerRTU` while inheriting all register, typed-register, unit-ID, and exception logic from `ModbusTcpAdapter`. Works cross-platform over TCP (RTU-over-TCP) and over POSIX PTYs.
+- **POSIX PTY Transport (`pty` / `PosixPtyTransport`):** Added zero-dependency Python stdlib (`pty.openpty()`, `tty.setraw()`, `asyncio`) pseudo-terminal transport with optional deterministic symlinks and zero-leak FD cleanup (Linux/macOS only; raises a clear error on Windows explaining WHQL driver constraints).
+- **JSONL Traffic Recording, Redaction & Bounded Replay (`virtrig.recording`):** Added `TrafficRecorder`, `RedactionRule` (leak-free regex and binary hex masking across both `hex` and `preview`), `ReplayProtocolAdapter` (`protocol: replay`, supporting `exact_hex`, `sequential`, and optional Modbus TCP `modbus_mbap_echo_tid`), and CLI `--record` / `--redact` flags.
+- **Evidence & Audit Documentation:** Added `docs/audits/PYPI_ACCEPTANCE_REPORT.md`, `docs/research/DEVELOPER_PAIN_POINTS_V2.md`, `docs/research/PROVEN_SOLUTIONS.md`, `docs/research/DEPENDENCY_EVALUATION.md`, `docs/research/SOLUTION_EVIDENCE_MATRIX.md`, `docs/research/UNSOLVED_PROBLEMS.md`, `docs/decisions/MILESTONE_4_DECISIONS.md`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md`, and `docs/TRAFFIC_RECORDING_AND_REPLAY.md`.
+
+### Fixed
+- **`pytest-asyncio` `Mode.STRICT` external-user compatibility:** Wrapped async fixtures in `virtrig.testing.pytest_plugin` with `pytest_asyncio.fixture` when `pytest-asyncio` is installed (while preserving plain sync `pytest` compatibility for `virtrig_sync`), fixing the defect discovered during isolated PyPI `0.3.0rc1` acceptance testing.
+
 ## [0.3.0-rc.1] - 2026-12-05 (Public Release Candidate)
 
 ### Added

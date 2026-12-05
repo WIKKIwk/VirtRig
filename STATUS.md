@@ -1,55 +1,48 @@
 # Project Status (`STATUS.md`)
 
-> **Source of truth** for VirtRig (`virtrig`) implementation progress, CI verification results, release candidate status, and remaining manual actions.
+> **Source of truth** for VirtRig (`virtrig`) implementation progress, independent audits, verification results, and pending remote actions.
 >
 > **Last updated:** 2026-12-05
 
 ---
 
-## 1. Current Milestone: `v0.3.0-rc.1` Public Release Candidate — Launched on GitHub
+## 1. Current Milestone: Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration (Completed Locally on `main`)
+
+> **Remote Status:** All Milestone 4 changes are verified and committed **locally on `main`** (not pushed to GitHub and not published to PyPI pending explicit maintainer approval). Published PyPI pre-release remains `virtrig==0.3.0rc1`.
 
 | # | Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
-| 1 | GitHub Actions CI matrix (Ubuntu/macOS/Windows × Python 3.11/3.12/3.13) | **13/13 Passing** | CI Run `47501664674` |
-| 2 | Docker build & live TCP container smoke test | **Passing** | CI Job `Docker Build & Container Smoke Test` |
-| 3 | GitHub License detection | **Verified `Apache-2.0`** | `spdx_id: Apache-2.0` via GitHub API |
-| 4 | GitHub repository description & 12 topics | **Applied** | `https://github.com/WIKKIwk/VirtRig` |
-| 5 | Wheel & sdist build, checksums, and clean venv install | **Verified** | `virtrig-0.3.0rc1-py3-none-any.whl`, `virtrig-0.3.0rc1.tar.gz`, `SHA256SUMS.txt` |
-| 6 | PyPI package name (`virtrig`) availability recheck | **Available (HTTP 404)** | Not published yet (awaiting explicit approval) |
-| 7 | Git tag `v0.3.0-rc.1` & GitHub Pre-Release | **Published** | `https://github.com/WIKKIwk/VirtRig/releases/tag/v0.3.0-rc.1` |
-| 8 | PyPI Trusted Publishing OIDC workflow | **Prepared (Manual Gate)** | `.github/workflows/release.yml`, `docs/RELEASING.md` |
+| 1 | Independent isolated PyPI `0.3.0rc1` acceptance testing (wheel + sdist) | **Completed** | `docs/audits/PYPI_ACCEPTANCE_REPORT.md` |
+| 2 | Solution archaeology, dependency audit (PyPI + OSV), evidence matrix, unsolved-problem boundaries & decisions | **Completed** | `docs/research/DEVELOPER_PAIN_POINTS_V2.md`, `PROVEN_SOLUTIONS.md`, `DEPENDENCY_EVALUATION.md`, `SOLUTION_EVIDENCE_MATRIX.md`, `UNSOLVED_PROBLEMS.md`, `docs/decisions/MILESTONE_4_DECISIONS.md` |
+| 3 | Fix all 3 PyPI external-user defects (`pytest-asyncio` `Mode.STRICT`, `virtrig init`, `virtrig --version`, self-contained README) | **Completed & Tested** | `src/virtrig/testing/pytest_plugin.py`, `src/virtrig/templates.py`, `src/virtrig/cli.py`, `README.md` |
+| 4 | Typed Modbus registers & `ABCD`/`CDAB`/`BADC`/`DCBA` byte/word orders (reusing `pymodbus` codecs) | **Completed & Tested** | `src/virtrig/protocols/modbus_tcp.py`, `docs/protocols/MODBUS_TCP.md`, `tests/test_modbus_tcp.py` |
+| 5 | Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) + zero-dependency POSIX PTY transport (`pty`) | **Completed & Tested** | `src/virtrig/protocols/modbus_rtu.py`, `src/virtrig/transport/pty.py`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md`, `tests/test_modbus_rtu_and_pty.py` |
+| 6 | Standard JSONL traffic recording (`--record`), leak-free regex/hex redaction (`--redact`), and bounded replay (`replay`) | **Completed & Tested** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
 
 ---
 
-## 2. Verified CI Matrix Results (GitHub Actions Run `47501664674`)
+## 2. Verified Local Quality & Compatibility Results (Milestone 4)
 
-All **13/13** jobs completed with `conclusion=success`:
-- `Lint & Typecheck` (`ruff check`, `ruff format --check`, `mypy`): **success**
-- `Dependency & License Audit` (`audit_licenses.py`, `audit_security.py` OSV scan): **success**
-- `Build & Clean Install Check` (`uv build` + clean venv wheel install + CLI checks): **success**
-- `Docker Build & Container Smoke Test` (`docker build` + CLI + real TCP `PING`/`READ?` against running container): **success**
-- `Test (ubuntu-latest / Python 3.11, 3.12, 3.13)`: **success** (55/55)
-- `Test (macos-latest / Python 3.11, 3.12, 3.13)`: **success** (55/55)
-- `Test (windows-latest / Python 3.11, 3.12, 3.13)`: **success** (55/55 — confirmed fix for Windows Python 3.11/3.12 coarse `time.monotonic()` root cause)
-
----
-
-## 3. Security, License & Packaging Verification
-
-- **GitHub License API:** `Apache License 2.0` (`spdx_id: Apache-2.0`), exact byte-for-byte match with `https://www.apache.org/licenses/LICENSE-2.0.txt`.
-- **Runtime Dependency License Audit:** All 6 dependencies (`pydantic`, `pydantic-core`, `annotated-types`, `typing-extensions`, `PyYAML`, `pymodbus`) use Apache-2.0-compatible permissive licenses (MIT / BSD / PSF-2.0).
-- **Security Audit:** `0` private paths/credentials in tracked files; `0` known vulnerabilities across all 6 runtime dependencies via OSV (`api.osv.dev`).
-- **Distribution Verification:** Both `virtrig-0.3.0rc1-py3-none-any.whl` and `virtrig-0.3.0rc1.tar.gz` verified in isolated virtualenvs (including plain `pytest 9.2.0` without `pytest-asyncio`).
+- **Lint & Format:** `ruff check .` (`0` issues), `ruff format --check .` (`100` files clean).
+- **Static Typing:** `mypy src tests examples scripts` (`0` issues across `63` source files).
+- **Test Suite (Python 3.12.13, macOS arm64):** **65 / 65 passed** in `2.60s` (including real `AsyncModbusTcpClient` TCP & RTU interoperability, real kernel POSIX PTYs with zero FD leaks, `pytest -o asyncio_mode=strict` subprocess check, and leak-free JSONL recording + dynamic-TID Modbus TCP replay).
+- **Test Suite (Python 3.11.15, isolated venv, macOS arm64):** **65 / 65 passed** in `2.62s`.
+- **Runtime Dependencies:** **Zero new runtime dependencies added** (remains 6 transitive packages: `pydantic`, `pydantic-core`, `annotated-types`, `typing-extensions`, `PyYAML`, `pymodbus`).
+- **License & Security Audit:** `scripts/audit_licenses.py` **PASSED** (all 6 permissive Apache-2.0-compatible); `scripts/audit_security.py` **PASSED** (`0` private paths/credentials, `0` known OSV vulnerabilities).
+- **Last Remote CI Baseline (`v0.3.0-rc.1`, GitHub Actions Run `47501664674`):** 13/13 jobs passing across Ubuntu/macOS/Windows × Python 3.11/3.12/3.13 + Docker smoke test; GitHub License API verified `Apache-2.0`.
 
 ---
 
-## 4. Remaining Limitations & Manual Actions for PyPI
+## 3. Explicit Platform & Protocol Boundaries
 
-### Remaining Limitations
-- TCP transport only in `v0.3.0-rc.1` (Serial/PTY, UDP, TLS, OPC UA, Modbus RTU/ASCII, MT-SICS Level 2/3 planned/out of scope).
+- **Windows Virtual COM (`COMx`):** Explicitly unsupported (`UNSOLVED` without WHQL-signed kernel drivers). `PosixPtyTransport` raises a clear `RuntimeError` on `win32` directing users to `tcp` (Modbus RTU-over-TCP) or Linux/WSL containers.
+- **Electrical RS-232/RS-485 Physics:** POSIX PTYs do not emulate baud-rate bit timing, parity framing errors, hardware control lines, bus collisions, or Modbus RTU `t3.5` silence intervals.
+- **Bounded Replay:** `protocol: replay` reproduces recorded request/response exchanges (with optional Modbus TCP MBAP Transaction ID echoing); it does not replace stateful protocol adapters for dynamic auth nonces, TLS sessions, rolling CRCs, or arbitrary write-then-read state machines.
 
-### Manual Actions Before Final PyPI Publication (Pending Maintainer Approval)
-1. Configure a pending Trusted Publisher on `https://pypi.org/manage/account/publishing/`:
-   - Project name: `virtrig` | Owner: `WIKKIwk` | Repo: `VirtRig` | Workflow: `release.yml` | Environment: `pypi`.
-2. Create GitHub Environment `pypi` in `https://github.com/WIKKIwk/VirtRig/settings/environments`.
-3. Once approved, run GitHub Actions workflow **Release & Publish (PyPI Trusted Publishing)** on tag `v0.3.0-rc.1` with `publish_to_pypi: true`.
+---
+
+## 4. Pending Remote Actions (Awaiting Maintainer Approval)
+
+1. Review local Milestone 4 commits on `main` (`git log 2ce7a8e..HEAD`).
+2. Approve `git push origin main` to trigger the full cross-platform GitHub Actions CI matrix (Ubuntu/macOS/Windows × Python 3.11/3.12/3.13 + Docker).
+3. After CI passes, decide version bump (`v0.4.0` or `v0.3.0`) and approve tagging/PyPI publication.
