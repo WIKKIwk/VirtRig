@@ -21,7 +21,7 @@ Queries against live Stack Overflow questions and GitHub Discussions across Pyth
 ### Opportunity 1 — Reproducing Modbus TCP Drops & Auto-Reconnect Behavior
 - **Original Source URL:** <https://github.com/pymodbus-dev/pymodbus/discussions/3024> (*"ModbusTcpClient always connected and recconect when droped."*)
 - **Developer Problem:** Developers using `pymodbus` need to verify that long-running clients cleanly detect dropped TCP links and reconnect without hanging or losing state.
-- **Relevant VirtRig Capability:** Real local `modbus_tcp` endpoint + deterministic `disconnect` fault injection + OS-level `set_refusing_connections(True/False)` on the exact same port (`examples/regression_scenarios/01_modbus_reconnect_after_drop.yaml`).
+- **Relevant VirtRig Capability:** Real local `modbus_tcp` endpoint + deterministic `disconnect` fault injection + OS-level `set_refusing_connections(True/False)` on the exact same port (`examples/regression_scenarios/modbus_outage_reconnect.yaml`).
 - **Reproducible Example:**
   ```python
   from virtrig import DeviceConfig, EngineConfig, FaultRuleConfig, SimulationHarness
@@ -84,7 +84,7 @@ Queries against live Stack Overflow questions and GitHub Discussions across Pyth
 - **Original Source URL:** <https://stackoverflow.com/questions/34463687/nmodbus-tcpclient-connection-closed-on-timeout-error-from-modbus-enabled-device> (Score: 5) and <https://stackoverflow.com/questions/61837356/input-output-modbus-error-invalid-message-incomplete-message-received-exp>
 - **Developer Problem:** Clients in C#, Python, Go, Rust, or Node.js misbehave when a field PLC stops responding (timeout), returns truncated bytes, or closes the socket mid-response. Reproducing these reliably against a physical PLC is nearly impossible.
 - **Relevant VirtRig Capability:** Standalone CLI (`virtrig run profile.yaml`) running a real `127.0.0.1:<port>` Modbus TCP server with declarative `drop_response`, `partial_response`, `malformed_payload`, and `disconnect` fault rules (verified with C `libmodbus`, Go `simonvetter/modbus`, Rust `tokio-modbus`, and Node.js `modbus-serial`).
-- **Reproducible Example:** See [`examples/regression_scenarios/04_modbus_stale_tid_after_timeout.yaml`](../../examples/regression_scenarios/04_modbus_stale_tid_after_timeout.yaml) and [`examples/regression_scenarios/06_tcp_partial_frame_fragmentation.yaml`](../../examples/regression_scenarios/06_tcp_partial_frame_fragmentation.yaml).
+- **Reproducible Example:** See [`examples/regression_scenarios/modbus_invalid_and_mismatched_response.yaml`](../../examples/regression_scenarios/modbus_invalid_and_mismatched_response.yaml) and [`examples/regression_scenarios/modbus_partial_and_truncated.yaml`](../../examples/regression_scenarios/modbus_partial_and_truncated.yaml).
 - **Existing Alternatives:** `Shopify/toxiproxy` (Layer-4 only, no protocol state), `pymodbus` `ModbusSimulatorServer`, commercial tools (Modbus Slave / ModRSsim2).
 - **Remaining Limitations:** Dynamic runtime fault toggling from non-Python test runners awaits the optional Control API ([Issue #5](https://github.com/WIKKIwk/VirtRig/issues/5)); today non-Python suites use YAML declarative scenarios/faults.
 - **Would mentioning VirtRig genuinely help?** **Yes** — especially for headless CI pipelines where GUI Windows simulators cannot run.

@@ -4,7 +4,9 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.0-rc.1] - 2026-12-07 (Release Candidate — Prepared, Pending Approval)
+## [0.5.0-rc.1] - 2026-12-07 (Public Release Candidate)
+
+Published on [PyPI (`virtrig==0.5.0rc1`)](https://pypi.org/project/virtrig/0.5.0rc1/) and [GitHub Pre-Release (`v0.5.0-rc.1`)](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0-rc.1).
 
 ### Added
 - **Extended Stress & 60-Minute Soak Benchmark Suite (`scripts/soak_benchmark.py`, `docs/audits/EXTENDED_STABILITY_REPORT.md`):** Verified 50/100/250/500 concurrent real TCP clients, 30× multi-device start/stop cycles, 50 mid-frame RSTs, 10 stalled non-reading SIR streams, task cancellation, 1,000-stream framer fuzzing, concurrent recording/replay, 10-device state isolation, and a continuous 60-minute soak (`3,286,620` ops, `0` errors, `fd_delta=0`).

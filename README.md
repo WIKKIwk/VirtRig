@@ -17,7 +17,15 @@ Testing software that communicates with physical hardware usually breaks down in
 - **Physical test benches** bottleneck parallel CI pipelines, require fragile cabling, and make rare failure modes (abrupt disconnects, partial frames, connection refusals, CRC corruption, unstable scale readings) nearly impossible to reproduce on demand.
 - **In-process mocks or Layer-4 proxies** either hide real wire-framing bugs or cannot simulate stateful devices and protocol-specific errors.
 
-VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/pts/N` / `/dev/ttysNNN` on POSIX), so unmodified client applications in **any language** (Python, Go, C#, Java, C++, Node.js) connect over real OS endpoints and experience reproducible failures and recoveries.
+VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/pts/N` / `/dev/ttysNNN` on POSIX), so unmodified client applications in **any language** (verified over real loopback TCP with Python `pymodbus`, Rust `tokio-modbus`, Go `simonvetter/modbus`, Node.js `modbus-serial`, and C `libmodbus`) connect over real OS endpoints and experience reproducible failures and recoveries.
+
+### Common Use Cases
+
+- **Modbus TCP & Modbus RTU simulation for `pytest` and CI:** Test PLC/gateway polling, word-swapped `FLOAT32` (`CDAB`/`ABCD`) decoding, read-only register protection, timeouts, and reconnection without a physical PLC.
+- **Virtual serial port testing on Linux & macOS:** Expose stateful ASCII, MT-SICS, or Modbus RTU devices on real POSIX PTYs (`transport.type: pty`) for `pyserial` / `pyserial-asyncio` integration suites without `socat` or root privileges.
+- **Weighing scale & industrial line simulation:** Test multi-device workflows combining METTLER TOLEDO MT-SICS scales, Modbus PLCs, and TCP peripherals with deterministic fault injection and duplicate-operation prevention ([`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md)).
+- **Reproducing wire-level hardware failures:** Inject silent timeouts (`drop_response`), chunked/truncated frames (`partial_response`), corrupted payloads/CRCs (`malformed_payload`), abrupt TCP disconnects, and OS-level `ECONNREFUSED` outages ([`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)).
+- **Authorized traffic capture import & replay:** Convert authorized `tshark -T json` TCP captures into redacted JSONL traces (`virtrig import-trace`) and replay them locally.
 
 ---
 
@@ -28,7 +36,7 @@ VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/p
 ```bash
 pip install --pre virtrig
 # or pin the latest release candidate:
-pip install "virtrig==0.4.0rc1"
+pip install "virtrig==0.5.0rc1"
 ```
 
 ### From GitHub (latest `main`)
@@ -149,10 +157,14 @@ VirtRig distinguishes **transport-layer**, **protocol-layer**, and **device-stat
 - **Device layer:** `state_change` (atomic state mutation on trigger).
 - **Observability & Simulated-Device Recording:** Bounded JSON Lines (`.jsonl`) recording of simulated-device traffic (`TrafficRecorder` / `--record`, with `max_records` and `max_file_bytes` limits) and configurable regex/hex redaction (`RedactionRule` / `--redact`) across recorded frame payloads and event metadata. *(Not a physical-device MITM TCP proxy; see [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md) for redaction and replay boundaries.)*
 
-Run the complete multi-device factory station example (independent controller with **zero VirtRig imports** talking to a Modbus TCP PLC, MT-SICS weighing scale, and Generic TCP label printer through real failures and recovery):
+Run either of the independent multi-device industrial examples (controllers with **zero VirtRig imports** talking to virtual PLCs, weighing scales, and peripherals through injected failures and recovery):
 
 ```bash
+# Factory station (Modbus TCP PLC + MT-SICS scale + Generic TCP label printer)
 uv run python examples/factory_station/run_station.py
+
+# Manufacturing batching line (MT-SICS scale + Modbus TCP PLC + Modbus RTU-over-TCP mixer, dedup & invariants)
+uv run python -m examples.manufacturing_batcher.run_demo
 ```
 
 ---
@@ -192,11 +204,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ## Documentation & Contributing
 
-- **Getting started:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/)
+- **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
 - **Protocols & Recording:** [`docs/protocols/MODBUS_TCP.md`](docs/protocols/MODBUS_TCP.md), [`docs/protocols/MODBUS_RTU_AND_SERIAL.md`](docs/protocols/MODBUS_RTU_AND_SERIAL.md), [`docs/protocols/MT_SICS.md`](docs/protocols/MT_SICS.md), [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md)
-- **Research & Evidence:** [`docs/audits/PYPI_ACCEPTANCE_REPORT.md`](docs/audits/PYPI_ACCEPTANCE_REPORT.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md), [`docs/decisions/MILESTONE_4_DECISIONS.md`](docs/decisions/MILESTONE_4_DECISIONS.md)
+- **Reliability, Interoperability & Evidence:** [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/PYPI_ACCEPTANCE_REPORT.md`](docs/audits/PYPI_ACCEPTANCE_REPORT.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
 - **Write your first adapter:** [`docs/TUTORIAL_FIRST_ADAPTER.md`](docs/TUTORIAL_FIRST_ADAPTER.md) & [`docs/PLUGIN_DEVELOPMENT.md`](docs/PLUGIN_DEVELOPMENT.md)
-- **Contributor & release guides:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md), [`docs/CONTRIBUTION_OPPORTUNITIES.md`](docs/CONTRIBUTION_OPPORTUNITIES.md), [`docs/RELEASING.md`](docs/RELEASING.md), [`SECURITY.md`](SECURITY.md), [`STATUS.md`](STATUS.md)
+- **Contributor & release guides:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`good first issue` tracker](https://github.com/WIKKIwk/VirtRig/labels/good%20first%20issue), [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md), [`docs/CONTRIBUTION_OPPORTUNITIES.md`](docs/CONTRIBUTION_OPPORTUNITIES.md), [`docs/RELEASING.md`](docs/RELEASING.md), [`SECURITY.md`](SECURITY.md), [`STATUS.md`](STATUS.md)
 
 ---
 

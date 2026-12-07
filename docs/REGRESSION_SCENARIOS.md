@@ -21,14 +21,55 @@
 
 ## Running the Regression Suite
 
-Validate any scenario from the CLI:
+Validate any scenario from the CLI (drop `uv run` if your `.venv` is activated or `virtrig` is installed globally):
 
 ```bash
-virtrig validate examples/regression_scenarios/modbus_outage_reconnect.yaml
+uv run virtrig validate examples/regression_scenarios/modbus_outage_reconnect.yaml
 ```
 
 Execute the full independent-client regression suite (`tests/test_real_world_regressions.py`):
 
 ```bash
 uv run pytest -v tests/test_real_world_regressions.py
+```
+
+---
+
+## Importing Authorized Device Captures (`tshark` -> Replay)
+
+When you have an **authorized** lab packet capture of a real TCP device (for example, reproducing an obscure PLC response quirk), export it with Wireshark's `tshark` and convert it into VirtRig's bounded JSONL trace format using the zero-dependency `virtrig import-trace` command:
+
+```bash
+# 1. Export authorized lab capture with tshark (never capture unauthorized or production traffic)
+tshark -r lab_capture.pcap \
+  -Y "tcp.payload && tcp.port == 5020" \
+  -T json -e frame.time_epoch -e tcp.stream -e tcp.srcport -e tcp.dstport -e tcp.payload \
+  > lab_capture.json
+
+# 2. Import into VirtRig JSONL with optional redaction & record cap
+uv run virtrig import-trace lab_capture.json \
+  --device-port 5020 \
+  --device-id lab-plc \
+  --redact "SERIAL=[A-Z0-9]+" \
+  --max-records 10000 \
+  -o lab_trace.jsonl
+```
+
+Then point a `protocol: replay` device at `lab_trace.jsonl` (with `preserve_modbus_tid: true` for Modbus TCP clients) as documented in [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](TRAFFIC_RECORDING_AND_REPLAY.md).
+
+---
+
+## Running Hardware-Dependent Tests in CI
+
+All TCP-based regression scenarios (`#1`–`#7`) run headlessly on Linux, macOS, and Windows CI runners with ephemeral ports (`port: 0`), while POSIX PTY scenarios (`#8`) run on Linux and macOS:
+
+```yaml
+jobs:
+  hardware-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --dev
+      - run: uv run pytest -v tests/test_real_world_regressions.py tests/test_manufacturing_batcher.py
 ```
