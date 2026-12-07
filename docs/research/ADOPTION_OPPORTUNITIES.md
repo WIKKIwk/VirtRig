@@ -26,10 +26,18 @@ Queries against live Stack Overflow questions and GitHub Discussions across Pyth
   ```python
   from virtrig import DeviceConfig, EngineConfig, FaultRuleConfig, SimulationHarness
 
-  cfg = EngineConfig(devices=[DeviceConfig(id="plc", protocol="modbus_tcp", protocol_options={"holding_registers": {0: 42}})])
+  cfg = EngineConfig(
+      devices=[
+          DeviceConfig(
+              id="plc", protocol="modbus_tcp", protocol_options={"holding_registers": {0: 42}}
+          )
+      ]
+  )
   async with SimulationHarness(cfg) as h:
       host, port = h.get_address("plc")
-      await h.inject_fault(FaultRuleConfig(id="drop", device_id="plc", kind="disconnect", max_triggers=1))
+      await h.inject_fault(
+          FaultRuleConfig(id="drop", device_id="plc", kind="disconnect", max_triggers=1)
+      )
       # Connect client -> verify error -> reconnect -> verify register 0 == 42
   ```
 - **Existing Alternatives:** Custom `pymodbus` server scripts, `ModbusSimulatorServer`, or `Shopify/toxiproxy` in front of a simulator.
@@ -62,9 +70,16 @@ Queries against live Stack Overflow questions and GitHub Discussions across Pyth
   ```python
   from virtrig import DeviceConfig, EngineConfig, SimulationHarness, TransportConfig
 
-  cfg = EngineConfig(devices=[
-      DeviceConfig(id="scale", protocol="mt_sics", transport=TransportConfig(type="pty"), protocol_options={"initial_gross_weight": 50.0})
-  ])
+  cfg = EngineConfig(
+      devices=[
+          DeviceConfig(
+              id="scale",
+              protocol="mt_sics",
+              transport=TransportConfig(type="pty"),
+              protocol_options={"initial_gross_weight": 50.0},
+          )
+      ]
+  )
   async with SimulationHarness(cfg) as h:
       pty_path, _ = h.get_address("scale")  # e.g. /dev/pts/4 or /dev/ttys012
   ```
