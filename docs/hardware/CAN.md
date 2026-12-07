@@ -2,7 +2,8 @@
 
 **Category:** Controller Area Network (Automotive, Robotics & Industrial CAN / CAN FD)  
 **Last Verified:** `2026-12-07`  
-**VirtRig Built-in Support:** Not implemented in core (high-value P1 Linux SocketCAN `vcan` candidate)
+**VirtRig Built-in Support:** `SocketCanTransport` (`transport.type: socketcan`, Linux-only zero-dependency `socket.AF_CAN` transport attaching strictly to existing user-configured `vcan`/`vxcan` interfaces)  
+**Deep Research Report:** [`SOCKETCAN_INTEGRATION.md`](../research/SOCKETCAN_INTEGRATION.md)
 
 ---
 

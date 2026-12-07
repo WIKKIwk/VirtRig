@@ -2,7 +2,8 @@
 
 **Category:** Serial / UART / Virtual COM Interfaces  
 **Last Verified:** `2026-12-07`  
-**VirtRig Built-in Support:** `PosixPtyTransport` (`transport.type: pty`, Linux & macOS) and `AsyncioTcpTransport` (`modbus_rtu` over TCP, Linux/macOS/Windows)
+**VirtRig Built-in Support:** `PosixPtyTransport` (`transport.type: pty`, Level 1 on Linux & macOS), `SerialPortTransport` (`transport.type: serial`, attaches to any user-configured OS serial endpoint on Linux/macOS/Windows for Level 1–3 bridging), and `AsyncioTcpTransport` (`modbus_rtu` over TCP, Linux/macOS/Windows)  
+**Deep Research Reports:** [`TRANSPARENT_PORT_DISCOVERY.md`](../research/TRANSPARENT_PORT_DISCOVERY.md) · [`WINDOWS_VIRTUAL_COM_PROVIDERS.md`](../research/WINDOWS_VIRTUAL_COM_PROVIDERS.md)
 
 ---
 

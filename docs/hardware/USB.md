@@ -52,7 +52,7 @@ Emulating a real OS-enumerated USB device (with custom `idVendor`/`idProduct`, U
 
 ### 2.5 Windows `usbipd-win` & `usbip-win2` / Microsoft UDE — **`PARTIALLY VERIFIED` / `NOT APPLICABLE`**
 - **`dorssel/usbipd-win`** (<https://github.com/dorssel/usbipd-win>, `v5.3.0`, `2025-10-11`, `6,367` stars, `GPL-3.0`): **`NOT APPLICABLE`** for synthetic virtual USB devices—it is a Windows server that shares *physical* Windows USB hardware into WSL2/Linux.
-- **`vadimgrn/usbip-win2`** (<https://github.com/vadimgrn/usbip-win2>, `v.0.9.8.1`, `2026-09-27`, `1,782` stars, `BSD-2-Clause`): **`PARTIALLY VERIFIED`**—implements a real Windows **UDE (`UdeCx`)** USB/IP client driver (`usbip2_ude.sys`). However, installing unsigned builds on Windows 11 requires Test Signing Mode, and production distribution requires WHQL attestation signing.
+- **`vadimgrn/usbip-win2`** (<https://github.com/vadimgrn/usbip-win2>, `v.0.9.8.1`, `2026-09-27`, `1,782` stars, `BSD-2-Clause`): **`PARTIALLY VERIFIED`**—implements a real Windows **UDE (`UdeCx`)** USB/IP client driver (`usbip2_ude.sys`). **Milestone 10 Release Verification Update:** Upstream `v.0.9.8.1` (`USBip-0.9.8.1-x64.exe`, `USBip-0.9.8.1-arm64.exe`) now ships drivers **WHLK-certified / signed by *Microsoft Windows Hardware Compatibility Publisher*** via the Open Source Codesigning Initiative (`github.com/OSSign`), enabling Secure Boot + HVCI compatible virtual USB devices on Windows 10/11 (used by `RahulP5/SerialLoom` to create virtual `COMx` ports via inbox `usbser.sys`). Remains `PARTIALLY VERIFIED` until independently executed on a live Windows 11 Secure Boot test bench.
 - **Microsoft UDE (`UdeCx`) Samples:** <https://github.com/microsoft/Windows-driver-samples> (`usb/UdeCx`, `MS-PL`)—reference source only; no pre-signed binaries.
 
 ### 2.6 macOS DriverKit (`IOUserUSBHostDevice`) — **`UNSUPPORTED` (for arbitrary virtual USB devices)**
@@ -61,7 +61,16 @@ Emulating a real OS-enumerated USB device (with custom `idVendor`/`idProduct`, U
 
 ---
 
-## 3. Security Policy & Integration Outlook
+## 3. Unmodified Application Discovery & P2 Integration Proposal
+
+| Mechanism | Unmodified App Discovery via Standard OS USB/Serial APIs? | Required User Setup | VirtRig Milestone 10 Status |
+| :--- | :--- | :--- | :--- |
+| **Linux `dummy_hcd` + `configfs` CDC ACM (`f_acm`)** | **Yes (Level 3)** — `/dev/ttyACM0` with custom VID/PID/serial + `/dev/serial/by-id/*` + udev hotplug | `sudo modprobe dummy_hcd libcomposite` + configfs gadget | **Usable today** by attaching VirtRig `transport.type: serial` to `/dev/ttyGS0` |
+| **Linux `dummy_hcd` + `configfs` + `FunctionFS`** | **Yes (Level 3)** — unmodified `libusb` / vendor SDKs discover custom bulk/interrupt endpoints | `root` / `CAP_SYS_ADMIN` + `dummy_hcd` | **P2 Proposal Only** (no custom kernel drivers in M10) |
+| **Linux `raw-gadget`** | **Yes (Level 3)** — raw SETUP/control/bulk/interrupt packet proxy | `root` + `dummy_hcd` + `raw_gadget` | **Reference Only** (low-level fuzzing/proxying) |
+| **Linux `USB/IP` (`vhci_hcd`) + User-Space Server** | **Yes (Level 3)** — unmodified `libusb` / `cdc_acm` / `hidraw` clients | `sudo modprobe vhci-hcd && sudo usbip attach -r 127.0.0.1 -b 1-1` | **Top P2 Proposal:** Pure-Python `Apache-2.0` `127.0.0.1` USB/IP virtual device server (zero kernel driver) |
+| **Linux `umockdev`** | **No (Mock Only)** — `LD_PRELOAD` wrapper for dynamically linked Linux unit tests | Unprivileged `umockdev-run` | **Complementary Tool** (not a real OS device) |
+| **Windows UDE (`usbip-win2` WHLK)** | **Yes (Level 3)** — unmodified WinUSB / `libusb` / `usbser.sys` clients on Win 10/11 | User installs signed `usbip-win2` (or `SerialLoom`) once as Admin | **External User-Installed Provider Only** (never bundled by VirtRig) |
 
 - **Security:** Virtual USB emulation must **never** be used to impersonate FIDO2/WebAuthn security keys, smart cards, HSMs, or trusted identity dongles (see [`SECURITY_AND_PRIVILEGES.md`](SECURITY_AND_PRIVILEGES.md)).
-- **Best Future VirtRig Path:** On Linux, a user-space **USB/IP virtual device server** (speaking to user-attached `vhci_hcd` on `127.0.0.1`) or **`configfs` + `FunctionFS`** provider (when `dummy_hcd` is present) offers the cleanest Apache-2.0-compatible integration with zero custom kernel modules. On macOS/Windows, recommend Linux containers/VMs (or QEMU) for kernel-level USB testing.
+- **Milestone 10 Scope Boundary:** VirtRig does **not** implement custom USB controllers, kernel drivers, or privileged services in Milestone 10; the Linux `USB/IP` user-space server and `FunctionFS` adapter remain evidence-based P2 proposals for `v0.7.0+`.

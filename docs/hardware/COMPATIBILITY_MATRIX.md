@@ -1,35 +1,42 @@
 # Cross-Platform Virtual Hardware Compatibility Matrix (`docs/hardware/COMPATIBILITY_MATRIX.md`)
 
 **Last Audited:** `2026-12-07`  
-**Legend:** `Built-in` = shipped in VirtRig `v0.5.0` (unprivileged) · `OS-Native (Priv)` = built into OS kernel, requires elevated setup · `External` = third-party tool/driver · `Unsupported` = blocked by OS kernel/signing/API boundary
+**Capability Levels (see [`TRANSPARENT_PORT_DISCOVERY.md`](../research/TRANSPARENT_PORT_DISCOVERY.md)):**
+- **`L1`:** Endpoint can be opened by its configured path/address by unmodified clients.
+- **`L2`:** Endpoint appears automatically in standard OS enumeration APIs (`SetupAPI`, `SERIALCOMM`, `IOKit`, `sysfs`/`udev`, `AF_CAN`).
+- **`L3`:** Endpoint exposes realistic hardware metadata (VID/PID, serial number, descriptors) and genuine OS attach/detach lifecycle events.
 
-| Hardware Category | Solution / Mechanism | Linux | macOS | Windows | Privileges | Driver Signing / Entitlements | OS Auto-Enumeration? | Verification Status |
-| :--- | :--- | :---: | :---: | :---: | :--- | :--- | :---: | :---: |
-| **Network (TCP)** | VirtRig `tcp` (`asyncio` loopback) | **Built-in** | **Built-in** | **Built-in** | Unprivileged | None | N/A (host:port) | **`VERIFIED`** |
-| **Serial (PTY)** | VirtRig `pty` (`pty.openpty()`) | **Built-in** | **Built-in** | Unsupported | Unprivileged | None | No (explicit path/symlink) | **`VERIFIED`** |
-| **Serial (Relay)** | `socat` PTY pair | External | External | WSL only | Unprivileged | None | No | **`VERIFIED`** |
-| **Serial (Kernel)** | `tty0tty` null-modem | OS-Native (Priv) | Unsupported | Unsupported | `root` + DKMS | MOK if Secure Boot | Partial (`/sys/class/tty`) | **`PARTIALLY VERIFIED`** |
-| **Serial (Win COM)** | `com0com` (unsigned/legacy) | N/A | N/A | **Unsupported** | Admin | **Blocked by Win 11 WHQL / Secure Boot** | Yes (if signed) | **`UNSUPPORTED`** |
-| **Serial (Win COM)** | Microsoft `VirtualSerial2` (UMDF2) | N/A | N/A | Reference only | Admin + WDK build | **Requires EV + WHQL attestation** | Yes (if signed) | **`PARTIALLY VERIFIED`** |
-| **Serial (Net)** | `ser2net` / RFC 2217 | External | External | Unsupported | Unprivileged (127.0.0.1) | None | No (`rfc2217://` URL) | **`PARTIALLY VERIFIED`** |
-| **USB (Gadget)** | Linux `dummy_hcd` + `configfs` + `FunctionFS` | OS-Native (Priv) | Unsupported | Unsupported | `root` / `CAP_SYS_ADMIN` | Distro kernel module | **Yes** (`libusb`/`udev`) | **`PARTIALLY VERIFIED`** |
-| **USB (Raw)** | Linux `raw-gadget` | OS-Native (Priv) | Unsupported | Unsupported | `root` | Distro/out-of-tree module | **Yes** (with `dummy_hcd`) | **`PARTIALLY VERIFIED`** |
-| **USB (Network)** | `USB/IP` (`vhci_hcd` / `usbip-win2`) | OS-Native (Priv) | Unsupported | External (Priv) | `root` / Admin | Win: WHQL/Test Signing | **Yes** | **`PARTIALLY VERIFIED`** |
-| **USB (Mock)** | `umockdev` (`LD_PRELOAD`) | External | Unsupported | Unsupported | **Unprivileged** | None | Mocked `sysfs`/`udev` | **`PARTIALLY VERIFIED`** |
-| **USB (Win/Mac)** | Windows UDE / macOS DriverKit | N/A | **Unsupported** (synthetic) | Reference only | Admin / User consent | Win: WHQL · Mac: Apple VID entitlement | Yes (Win UDE) | **`PARTIALLY VERIFIED`** / **`UNSUPPORTED`** |
-| **Network (OS)** | Linux `ip netns` + `veth` + `tc netem` | OS-Native (Priv*) | Unsupported | Unsupported | `CAP_NET_ADMIN` *(or `unshare -Urn`)* | None | **Yes** (NIC/IP) | **`PARTIALLY VERIFIED`** |
-| **Network (L4)** | `Shopify/toxiproxy` | External | External | External | Unprivileged | None | N/A (TCP proxy) | **`VERIFIED`** |
-| **Network (Lab)** | `srl-labs/containerlab` | External | VM only | WSL2 only | Container runtime + `CAP_NET_ADMIN` | None | **Yes** (container NICs) | **`PARTIALLY VERIFIED`** |
-| **Bluetooth** | BlueZ `/dev/vhci` + `btvirt` | OS-Native (Priv) | Unsupported | Unsupported | `root` or `bluetooth` udev | None | **Yes** (BlueZ D-Bus) | **`PARTIALLY VERIFIED`** |
-| **Bluetooth** | Google `Bumble` + `rootcanal` | External | External (`rootcanal`) | External (Python) | Unprivileged (TCP/rootcanal) · `vhci` priv on Linux | None | Linux `vhci` only | **`PARTIALLY VERIFIED`** |
-| **HID** | Linux `uhid` / `uinput` | OS-Native (Priv) | Unsupported | Unsupported | `root` or udev group | None | **Yes** (`/dev/hidraw*`) | **`PARTIALLY VERIFIED`** |
-| **HID (Win/Mac)** | Windows VHF / macOS `IOHIDUserDevice` | N/A | Restricted | Restricted | Admin / Apple entitlement | Win: WHQL · Mac: Apple entitlement | Yes | **`PARTIALLY VERIFIED`** |
-| **CAN Bus** | Linux SocketCAN `vcan` / `vxcan` | OS-Native (Priv setup, **unpriv use**) | Unsupported | Unsupported | `CAP_NET_ADMIN` once to create `vcan0`; unpriv after | None | **Yes** (`AF_CAN`) | **`PARTIALLY VERIFIED`** |
-| **CAN (Library)** | `python-can` (`virtual` / `udp_multicast`) | External | External | External | Unprivileged | None | No (library-level) | **`PARTIALLY VERIFIED`** |
-| **GPIO** | Linux `gpio-sim` + `libgpiod` v2 | OS-Native (Priv) | Unsupported | Unsupported | `root` to configure `configfs` | None | **Yes** (`/dev/gpiochip*`) | **`PARTIALLY VERIFIED`** |
-| **I2C / SPI** | Linux `i2c-stub` / `i2c-pseudo` / `spidev` | OS-Native (Priv) | Unsupported | Unsupported | `root` + kernel module | Out-of-tree for `i2c-pseudo` | **Yes** (`/dev/i2c-*`) | **`PARTIALLY VERIFIED`** / **`UNVERIFIED`** |
-| **Embedded SoC** | `Antmicro Renode` | External | External | External | Unprivileged | None | Inside emulated board | **`PARTIALLY VERIFIED`** |
-| **Printers (IPP)** | `ippsample` (`ippeveprinter`) / `pappl` | External | External | External | Unprivileged | None | **Yes** (mDNS / IPP) | **`PARTIALLY VERIFIED`** |
-| **Printers (Raw)** | VirtRig `generic_tcp` (port 9100 / PTY) | **Built-in** | **Built-in** | **Built-in** (TCP) | Unprivileged | None | N/A | **`VERIFIED`** |
-| **SCPI** | `pyvisa-sim` (in-process) / VirtRig Issue `#7` | External | External | External | Unprivileged | None | No (`@sim` only) | **`PARTIALLY VERIFIED`** |
-| **Industrial PLC/Scale** | VirtRig `modbus_tcp`, `modbus_rtu`, `mt_sics` | **Built-in** | **Built-in** | **Built-in** (TCP) | Unprivileged | None | N/A | **`VERIFIED`** |
+**Legend:** `Built-in` = shipped in VirtRig (unprivileged) · `OS-Native (Priv)` = built into OS kernel, requires elevated setup · `External` = third-party tool/driver · `Unsupported` = blocked by OS kernel/signing/API boundary
+
+| Hardware Category | Solution / Mechanism | Linux | macOS | Windows | Capability Levels | Privileges | Driver Signing / Entitlements | Verification Status |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- | :---: |
+| **Network (TCP)** | VirtRig `tcp` (`asyncio` loopback) | **Built-in** | **Built-in** | **Built-in** | `L1` | Unprivileged | None | **`VERIFIED`** |
+| **Serial (PTY)** | VirtRig `pty` (`pty.openpty()`) | **Built-in** | **Built-in** | Unsupported | `L1` | Unprivileged | None | **`VERIFIED`** |
+| **Serial (External Port)** | VirtRig `serial` (attach to user-configured OS port) | **Built-in** | **Built-in** | **Built-in** | `L1`–`L3` *(depends on underlying port)* | Unprivileged *(port permissions)* | None *(reuses OS/user driver)* | **`VERIFIED`** (POSIX) / **`PARTIALLY VERIFIED`** (Win) |
+| **Serial (Relay)** | `socat` PTY pair | External | External | WSL only | `L1` | Unprivileged | None | **`VERIFIED`** |
+| **Serial (Kernel)** | Linux `tty0tty` null-modem | OS-Native (Priv) | Unsupported | Unsupported | `L1`, partial `L2` *(`pyserial` only)* | `root` + DKMS | MOK if Secure Boot | **`PARTIALLY VERIFIED`** |
+| **Serial (USB CDC ACM)** | Linux `dummy_hcd` + `configfs` `f_acm` (`/dev/ttyGS0` ↔ `/dev/ttyACM0`) | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** *(5/5 libs)* | `root` setup; unpriv I/O via udev | Distro kernel module | **`PARTIALLY VERIFIED`** |
+| **Serial (Win COM)** | `com0com` (`v3.0.0.0` / forks) | N/A | N/A | **Unsupported** | — *(blocked Code 52)* | Admin | **Blocked by Win 11 Secure Boot / HVCI** | **`UNSUPPORTED`** |
+| **Serial (Win COM)** | Microsoft `VirtualSerial2` (UMDF2) | N/A | N/A | Reference only | `L1`, `L2` *(if built & signed)* | Admin + WDK build | **Requires EV + WHQL attestation** | **`PARTIALLY VERIFIED`** |
+| **Serial (Win COM)** | `RahulP5/SerialLoom` (`usbip-win2` WHLK + `usbser.sys`) | N/A | N/A | External (x64) | **`L1`, `L2`, `L3`** *(`usbser.sys` quirks)* | Admin (install/rename) | **Microsoft WHLK** (`usbip-win2`) + inbox `usbser.sys` | **`PARTIALLY VERIFIED`** |
+| **Serial (Net)** | `ser2net` / RFC 2217 | External | External | Unsupported | `L1` (`rfc2217://`) | Unprivileged (127.0.0.1) | None | **`PARTIALLY VERIFIED`** |
+| **USB (Gadget)** | Linux `dummy_hcd` + `configfs` + `FunctionFS` | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` / `CAP_SYS_ADMIN` | Distro kernel module | **`PARTIALLY VERIFIED`** |
+| **USB (Raw)** | Linux `raw-gadget` | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` | Distro/out-of-tree module | **`PARTIALLY VERIFIED`** |
+| **USB (Network)** | Linux `USB/IP` (`vhci_hcd`) | OS-Native (Priv) | Unsupported | External (`usbip-win2`) | **`L1`, `L2`, `L3`** | `root` / Admin | Linux: none · Win: **WHLK (`usbip-win2` 0.9.8.1)** | **`PARTIALLY VERIFIED`** |
+| **USB (Win UDE)** | `vadimgrn/usbip-win2` (`v.0.9.8.1`) | N/A | N/A | External (x64/ARM64) | **`L1`, `L2`, `L3`** | Admin | **Microsoft WHLK via OSSign** | **`PARTIALLY VERIFIED`** |
+| **USB (Mock)** | `umockdev` (`LD_PRELOAD`) | External | Unsupported | Unsupported | Mocked `sysfs`/`udev` only | **Unprivileged** | None | **`PARTIALLY VERIFIED`** |
+| **USB (Mac)** | macOS DriverKit `IOUserUSBHostDevice` | N/A | **Unsupported** (synthetic) | N/A | — | User consent | Apple per-VID entitlement | **`UNSUPPORTED`** |
+| **Network (OS)** | Linux `ip netns` + `veth` + `tc netem` | OS-Native (Priv*) | Unsupported | Unsupported | `L1`, `L2` | `CAP_NET_ADMIN` *(or `unshare -Urn`)* | None | **`PARTIALLY VERIFIED`** |
+| **Network (L4)** | `Shopify/toxiproxy` | External | External | External | `L1` | Unprivileged | None | **`VERIFIED`** |
+| **Network (Lab)** | `srl-labs/containerlab` | External | VM only | WSL2 only | `L1`, `L2` | Container runtime + `CAP_NET_ADMIN` | None | **`PARTIALLY VERIFIED`** |
+| **Bluetooth** | BlueZ `/dev/vhci` + `btvirt` | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` or `bluetooth` udev | None | **`PARTIALLY VERIFIED`** |
+| **Bluetooth** | Google `Bumble` + `rootcanal` | External | External (`rootcanal`) | External (Python) | `L1` (TCP) · `L3` (Linux `vhci`) | Unprivileged (TCP/`rootcanal`) | None | **`PARTIALLY VERIFIED`** |
+| **HID** | Linux `/dev/uhid` / `uinput` | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` or udev group | None | **`PARTIALLY VERIFIED`** |
+| **HID (Mac/Win)** | Karabiner DriverKit / Windows VHF | N/A | External (kbd/ptr) | Restricted | `L2`–`L3` | Consent / Admin | Notarized DriverKit / WHQL | **`PARTIALLY VERIFIED`** |
+| **CAN Bus** | VirtRig `socketcan` + Linux `vcan` / `vxcan` | **Built-in** *(attaches to user `vcan0`)* | Unsupported | Unsupported | **`L1`, `L2`** | `CAP_NET_ADMIN` setup; **unpriv use** | None | **`VERIFIED`** *(when `vcan0` active)* / **`PARTIALLY VERIFIED`** |
+| **CAN (Utils/Lib)** | `can-utils` (`candump`/`cansend`) & `python-can` | External | External (`python-can` virtual) | External (`python-can` virtual) | `L1`–`L2` (`socketcan`) | Unprivileged | None | **`PARTIALLY VERIFIED`** |
+| **GPIO** | Linux `gpio-sim` + `libgpiod` v2 | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` for `configfs` | None | **`PARTIALLY VERIFIED`** |
+| **I2C / SPI** | Linux `i2c-stub` / `spidev` | OS-Native (Priv) | Unsupported | Unsupported | `L1`, `L2` | `root` + kernel module | None | **`PARTIALLY VERIFIED`** |
+| **Embedded SoC** | `Antmicro Renode` | External | External | External | `L1` (board-internal) | Unprivileged | None | **`PARTIALLY VERIFIED`** |
+| **Printers (IPP)** | `ippsample` (`ippeveprinter`) | External | External | External | **`L1`, `L2`, `L3`** (mDNS/IPP) | Unprivileged | None | **`PARTIALLY VERIFIED`** |
+| **Industrial** | VirtRig `modbus_tcp`, `modbus_rtu`, `mt_sics`, `generic_tcp` | **Built-in** | **Built-in** | **Built-in** | `L1` | Unprivileged | None | **`VERIFIED`** |

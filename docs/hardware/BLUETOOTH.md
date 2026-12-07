@@ -40,12 +40,18 @@ Whether an unmodified application can discover and talk to a virtual Bluetooth d
 - **Capabilities:** Simulates virtual Bluetooth Classic & BLE link-layer controllers and RF topology over TCP/Unix sockets; pairs directly with Google `Bumble`, Android Emulator, and QEMU.
 - **Limitations:** Does not inject a virtual controller into macOS CoreBluetooth or Windows Bluetooth stacks; best suited for Linux `vhci`, Android Emulator, or Bumble-to-Bumble CI tests.
 
-### 2.4 Native OS Peripheral APIs (`CBPeripheralManager` / `GattServiceProvider`) — **`NOT APPLICABLE` (for headless offline loopback)**
-- **macOS `CBPeripheralManager`** (CoreBluetooth) and **Windows `GattServiceProvider`** (WinRT) require an active physical Bluetooth radio and advertise over real RF rather than creating an isolated virtual loopback controller on the same host.
+### 2.4 BLE GATT Peripheral Tools (`bluez-peripheral`, `bless`, `bleno`) — **`PARTIALLY VERIFIED` / `NOT APPLICABLE`**
+- **`bluez-peripheral` (Linux BlueZ D-Bus GATT):** Registers GATT services/advertisements on an existing BlueZ adapter (`hci0`) over D-Bus (`org.bluez.GattManager1`, `LEAdvertisement1`). When paired with Linux `/dev/vhci` (`btvirt -l2`), unmodified BlueZ/`bleak` central apps on `hci1` can scan and connect to the virtual peripheral on `hci0`.
+- **`bless` (Python) & `bleno` (Node.js):** Wrap OS peripheral APIs (BlueZ D-Bus on Linux, CoreBluetooth `CBPeripheralManager` on macOS, WinRT `GattServiceProvider` on Windows). Legacy `bleno` is largely unmaintained (community forks exist). On macOS and Windows, both require a **physical Bluetooth radio** and cannot create an offline loopback controller for local unmodified-app discovery on the same host.
 
 ---
 
-## 3. Recommended VirtRig Integration Path
+## 3. Unmodified App Discovery Matrix & P2 Integration Proposal
 
-- **Do NOT write a custom Bluetooth HCI/GATT stack.**
-- **License-aligned reuse candidate:** **Google `Bumble` (`Apache-2.0`)** as an optional extra (`virtrig[bluetooth]`) in a future milestone (`v0.6.0+`), bridged to Linux `/dev/vhci` (for unmodified BlueZ/`bleak` apps when the user grants `/dev/vhci` access) or `rootcanal` (for unprivileged CI).
+| Mechanism | Unmodified App Discovery via Standard OS Bluetooth Stack? | Offline Loopback (No Physical Radio)? | VirtRig Milestone 10 Status |
+| :--- | :---: | :---: | :--- |
+| **Linux BlueZ `/dev/vhci` + `btvirt` + `Bumble`/`bluez-peripheral`** | **Yes (Level 3)** — unmodified `bleak`, Qt Bluetooth, BlueZ D-Bus clients discover virtual GATT peripherals | **Yes** (paired virtual `hci0`/`hci1` in kernel) | **P2 Proposal Only** (`virtrig[bluetooth]` reusing `google/bumble` `Apache-2.0`) |
+| **Google `Bumble` + `rootcanal` (TCP/Unix HCI)** | **No** *(requires Bumble/rootcanal/Android Emulator clients, not macOS CoreBluetooth or Windows WinRT)* | **Yes** (fully unprivileged CI) | **P2 Proposal Only** (unprivileged CI backend for `virtrig[bluetooth]`) |
+| **macOS `CBPeripheralManager` / Windows `GattServiceProvider`** | Only to *external* physical central devices over real RF | **No** (requires physical radio) | **Not Applicable** for headless offline CI |
+
+- **Milestone 10 Scope Boundary:** VirtRig does **not** implement custom Bluetooth stacks, HCI drivers, or privileged BlueZ services. **Google `Bumble` (`Apache-2.0`)** remains the top evidence-based P2 integration proposal (`virtrig[bluetooth]`) for a future milestone (`v0.7.0+`).
