@@ -7,6 +7,8 @@
  * only if every cycle succeeds.
  */
 
+#define _DEFAULT_SOURCE
+
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
