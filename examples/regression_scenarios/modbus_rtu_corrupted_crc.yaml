@@ -1,0 +1,28 @@
+# Real-World Regression Scenario 4: Modbus RTU Corrupted CRC & Multi-Command Session
+# Sources:
+#   - MODBUS over Serial Line Specification V1.02 §2.5.1.2 (silent discard on CRC mismatch)
+#   - https://github.com/pymodbus-dev/pymodbus/issues/629 (RTU multi-command session stability)
+#   - https://github.com/stephane/libmodbus/issues/192 (RTU-over-TCP industrial gateways)
+# Scope: Tests both client->server corrupted CRC (server must stay silent) and
+# server->client corrupted CRC (client must reject corrupted RTU reply and recover).
+seed: 104
+devices:
+  - id: rtu-gateway
+    protocol: modbus_rtu
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 1500
+        1: 2500
+faults:
+  # Corrupt CRC bytes on the first valid RTU response (client must detect bad CRC)
+  - id: corrupt-server-crc
+    device_id: rtu-gateway
+    kind: malformed_payload
+    on_request_number: 1
+    malformed_mode: replace
+    malformed_payload_hex: "01030205dc0000"

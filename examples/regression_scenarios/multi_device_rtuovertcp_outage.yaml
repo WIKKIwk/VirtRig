@@ -1,0 +1,33 @@
+# Real-World Regression Scenario 7: Multiple Concurrent Modbus RTU-over-TCP Devices
+# Sources:
+#   - https://github.com/home-assistant/core/issues/99784 (multi-device rtuovertcp availability)
+#   - https://github.com/pymodbus-dev/pymodbus/issues/1784 (concurrent polling latency isolation)
+# Scope: Verifies that a timeout/outage on Gateway A does not degrade or corrupt reads
+# from Gateway B when polled concurrently by independent clients.
+seed: 107
+devices:
+  - id: rtu-gw-a
+    protocol: modbus_rtu
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 111
+  - id: rtu-gw-b
+    protocol: modbus_rtu
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [2]
+      holding_registers:
+        0: 222
+faults:
+  - id: gw-a-drop-first
+    device_id: rtu-gw-a
+    kind: drop_response
+    on_request_number: 1

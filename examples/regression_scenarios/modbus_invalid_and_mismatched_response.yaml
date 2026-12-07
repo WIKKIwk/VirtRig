@@ -1,0 +1,35 @@
+# Real-World Regression Scenario 3: Non-Standard Vendor Length & Mismatched MBAP Transaction ID
+# Sources:
+#   - https://github.com/pymodbus-dev/pymodbus/issues/2371 (non-standard 2-byte length reply)
+#   - https://github.com/BiancoRoyal/node-red-contrib-modbus/issues/541 (expected 7 got 9)
+#   - https://github.com/home-assistant/core/issues/138077 (desynchronized/mismatched response)
+# Scope: Reproduces malformed wire responses (wrong byte count / wrong MBAP Transaction ID)
+# so clients can verify strict response validation and error recovery.
+seed: 103
+devices:
+  - id: quirky-meter
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 420
+        730: 888
+faults:
+  # Request 1: return a mismatched MBAP Transaction ID (0x9999) for register 0
+  - id: wrong-tid-response
+    device_id: quirky-meter
+    kind: malformed_payload
+    on_request_number: 1
+    malformed_mode: replace
+    malformed_payload_hex: "99990000000501030201a4"
+  # Request 2: return extra unexpected bytes (declared MBAP length 7, PDU claims 4 bytes for 1 reg)
+  - id: unexpected-length-response
+    device_id: quirky-meter
+    kind: malformed_payload
+    on_request_number: 2
+    malformed_mode: replace
+    malformed_payload_hex: "00020000000701030403780000"

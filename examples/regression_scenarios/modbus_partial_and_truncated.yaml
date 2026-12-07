@@ -1,0 +1,32 @@
+# Real-World Regression Scenario 2: Partial / Chunked & Truncated Modbus TCP Responses
+# Sources:
+#   - https://github.com/pymodbus-dev/pymodbus/issues/2193 (intermittent incomplete messages)
+#   - https://github.com/aldas/modbus-tcp-client/issues/61 (byte count mismatch: expected 4, actual 3)
+# Scope: Reproduces slow chunked TCP delivery (partial_response) and truncated PDU payloads
+# (malformed_payload: truncate) over real TCP sockets.
+seed: 102
+devices:
+  - id: inverter-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 2305
+        1: 5000
+faults:
+  - id: chunked-first-reply
+    device_id: inverter-plc
+    kind: partial_response
+    on_request_number: 1
+    partial_chunk_size: 2
+    partial_delay_ms: 5.0
+  - id: truncated-second-reply
+    device_id: inverter-plc
+    kind: malformed_payload
+    on_request_number: 2
+    malformed_mode: truncate
+    truncate_bytes: 10

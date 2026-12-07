@@ -1,0 +1,28 @@
+# Real-World Regression Scenario 1: Temporary Modbus TCP Outage & Reconnect Recovery
+# Source: https://github.com/BiancoRoyal/node-red-contrib-modbus/issues/6
+# Also relevant to: https://github.com/pyserial/pyserial/issues/887
+# Scope: Reproduces the network/transport outage (OS-level ConnectionRefusedError followed by
+# same-port recovery) — NOT the historical Node-RED < v1.0.9 FSM bug itself.
+seed: 101
+devices:
+  - id: tcp-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 1000
+        1: 2000
+scenarios:
+  - name: temporary_outage_and_recovery
+    description: "Drop OS listener (ConnectionRefusedError) briefly, then rebind exact same port."
+    steps:
+      - action: set_connection_refused
+        device_id: tcp-plc
+      - action: wait
+        duration_ms: 80
+      - action: clear_connection_refused
+        device_id: tcp-plc

@@ -1,0 +1,24 @@
+# Real-World Regression Scenario 5: Abrupt TCP RST Disconnect & Device Restart (State Reset)
+# Sources:
+#   - https://github.com/Shopify/toxiproxy/issues/465 (peer-reset reconnect behavior)
+#   - https://github.com/Shopify/toxiproxy/issues/479 (asymmetric server-side drop)
+# Scope: Reproduces abrupt mid-session TCP disconnect before response followed by clean
+# reconnection and device state reset (simulated controller reboot).
+seed: 105
+devices:
+  - id: rebooting-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 100
+faults:
+  - id: abrupt-rst-on-second
+    device_id: rebooting-plc
+    kind: disconnect
+    on_request_number: 2
+    disconnect_phase: before_response

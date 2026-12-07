@@ -1,0 +1,22 @@
+# Real-World Regression Scenario 8: POSIX PTY Serial Stall & Recovery (Linux / macOS only)
+# Sources:
+#   - https://github.com/node-red/node-red-nodes/issues/537 (serialport silent stall)
+#   - https://github.com/home-assistant/core/issues/170257 (serial device stops responding)
+#   - https://github.com/pyserial/pyserial/issues/59 (virtual serial PTY behavior)
+# Limitations: Linux/macOS POSIX PTY only (raises RuntimeError on Windows); does NOT
+# emulate USB hotplug kernel events, electrical RS-485 physics, or RTS/CTS lines.
+seed: 108
+devices:
+  - id: serial-scale
+    protocol: mt_sics
+    transport:
+      type: pty
+    protocol_options:
+      initial_gross_weight: 88.40
+      unit: g
+      precision: 2
+faults:
+  - id: serial-silent-stall
+    device_id: serial-scale
+    kind: drop_response
+    on_request_number: 2

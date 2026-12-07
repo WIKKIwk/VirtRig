@@ -1,0 +1,43 @@
+# Real-World Regression Scenario 6: Modbus Endianness (ABCD/CDAB/BADC/DCBA) & Discrete Bit Order
+# Sources:
+#   - https://github.com/aldas/modbus-tcp-client/issues/71 (RTU-over-TCP FLOAT32 register decoding)
+#   - https://github.com/pymodbus-dev/pymodbus/issues/2706 (discrete input bit ordering)
+# Scope: Provides established test vectors across all 4 Modbus byte/word orders and
+# multi-byte discrete inputs for cross-client interoperability validation.
+seed: 106
+devices:
+  - id: endian-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      discrete_inputs:
+        0: true
+        1: false
+        2: false
+        3: false
+        4: false
+        5: false
+        6: false
+        7: false
+        8: true
+      typed_holding_registers:
+        - address: 0
+          data_type: float32
+          value: 123.75
+          order: ABCD
+        - address: 2
+          data_type: float32
+          value: 123.75
+          order: CDAB
+        - address: 4
+          data_type: int32
+          value: -654321
+          order: BADC
+        - address: 6
+          data_type: float32
+          value: -12.5
+          order: DCBA
