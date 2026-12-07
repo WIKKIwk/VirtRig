@@ -52,18 +52,30 @@
 
 ---
 
-## 6. Milestone 6 — Production Reliability & Community Adoption (Completed on `main` — `v0.5.0rc1` Prepared)
+## 6. Milestone 6 — Production Reliability & Community Adoption (Completed — `v0.5.0-rc.1`)
 
 - [x] Extended stress ramp (`50/100/250/500` clients) + **genuine 60-minute continuous soak** (`3,286,620` ops, `0` errors, `fd_delta=0`, flat steady-state heap) in `scripts/soak_benchmark.py` and `docs/audits/EXTENDED_STABILITY_REPORT.md`.
 - [x] Independent manufacturing batching & dosing integration example (`examples/manufacturing_batcher/`, zero VirtRig imports, retries, commit-drop duplicate prevention, 6 business invariants).
-- [x] Community contribution audit & 7 ready-to-review local GitHub issue drafts (`docs/issues/`).
+- [x] Community contribution audit & 7 ready-to-review contributor issue specifications (`docs/issues/`).
 - [x] Evidence-based language-independent Control API architecture proposal (`docs/CONTROL_API_PROPOSAL.md`, `ADR-0004`) for optional `virtrig[api]` (`starlette` + `uvicorn`, localhost-only, OpenAPI 3.1, bounded SSE).
-- [x] Prepared `v0.5.0rc1` release notes, clean wheel/sdist build checks, and `docs/audits/RELEASE_READINESS_V0_5_0_RC1.md` (awaiting explicit release approval).
+- [x] Prepared `v0.5.0-rc.1` release notes, clean wheel/sdist build checks, and `docs/audits/RELEASE_READINESS_V0_5_0_RC1.md`.
 
 ---
 
-## 7. Milestone 7 — Control API Implementation & Stable Release (Next Recommended)
+## 7. Milestone 7 — Public Adoption, Community Growth & Cross-Platform Reliability (Completed)
 
-- [ ] Publish `v0.5.0-rc.1` (and subsequent stable `v0.5.0`) upon explicit maintainer approval.
-- [ ] Implement optional `virtrig[api]` Control API per accepted `ADR-0004` with polyglot client smoke tests (curl / Go / Node.js).
-- [ ] Review & selectively publish approved community GitHub issues from `docs/issues/`.
+- [x] Published `v0.5.0-rc.1` (`virtrig==0.5.0rc1`) on PyPI via Trusted Publishing OIDC and GitHub Pre-Release, verified in clean external virtual environments (`docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md`).
+- [x] Reviewed and published 7 genuine contributor issues on GitHub (`#1`–`#7`), reserved for external contributors.
+- [x] Audited contributor onboarding via fresh external clone and fixed documentation gaps (`CONTRIBUTING.md`, `docs/TUTORIAL_FIRST_ADAPTER.md`, `docs/CONTRIBUTING_PROFILES.md`, `docs/PLUGIN_DEVELOPMENT.md`).
+- [x] Extended reliability verification to real Linux (`ubuntu-latest`, `3.23M` ops) and Windows (`windows-latest`, `11.37M` ops) 60-minute continuous soaks + 50/100/250/500-client stress ramps (`docs/audits/CROSS_PLATFORM_RELIABILITY.md`).
+- [x] Executed independent cross-language interoperability tests over real TCP using C (`libmodbus 3.1.11`), Node.js (`modbus-serial 8.0.25`), Go (`simonvetter/modbus v1.6.4`), Rust (`tokio-modbus 0.17.0`), and C11 POSIX (`docs/audits/INDEPENDENT_INTEROPERABILITY.md`).
+- [x] Researched developer adoption opportunities (`docs/research/ADOPTION_OPPORTUNITIES.md`), improved `README.md` & practical example docs, and recorded an honest public adoption baseline (`docs/research/ADOPTION_BASELINE.md`).
+
+---
+
+## 8. Milestone 8 — Community PRs, Linux RSS Investigation & Stable `v0.5.0` (Next Recommended)
+
+- [ ] Investigate Linux `glibc` `VmRSS` growth under `tracemalloc` (`--no-tracemalloc` soak comparison) and run Windows 60-minute soak with the fixed 64-bit `ctypes` RSS/handle collector.
+- [ ] Review and support external community contributions on Issues `#1`–`#7` (including optional `virtrig[api]` per `ADR-0004`).
+- [ ] Extend independent interoperability suite to C# (`NModbus`) and Java (`digitalpetri/modbus`).
+- [ ] Cut stable `v0.5.0` after external feedback and maintainer approval.

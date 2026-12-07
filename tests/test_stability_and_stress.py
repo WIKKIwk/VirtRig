@@ -314,3 +314,24 @@ async def test_seeded_framer_fuzz_no_hangs_or_unhandled_exceptions() -> None:
                     assert len(frame) <= framer.max_frame_bytes + 2
             except (FramingError, FrameTooLargeError):
                 pass
+
+
+def test_soak_benchmark_cross_platform_telemetry_collectors() -> None:
+    """Verify RSS and FD/handle collectors return positive metrics on Linux, macOS, and Windows."""
+    import importlib.util
+    from pathlib import Path
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "soak_benchmark.py"
+    spec = importlib.util.spec_from_file_location("_virtrig_soak_benchmark", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    rss = mod._live_rss_kib()
+    fds_or_handles = mod._open_fd_count()
+    specs = mod._collect_hardware_specs()
+
+    assert rss > 0, f"Expected positive RSS KiB, got {rss}"
+    assert fds_or_handles > 0, f"Expected positive FD/handle count, got {fds_or_handles}"
+    assert specs["python_version"]
+    assert specs["fd_metric"] in {"open_fds", "windows_handles"}

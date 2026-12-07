@@ -92,6 +92,13 @@ def _live_rss_kib() -> int:
             counters.cb = ctypes.sizeof(counters)
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.GetProcessMemoryInfo.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                ctypes.c_ulong,
+            ]
+            psapi.GetProcessMemoryInfo.restype = ctypes.c_int
             handle = kernel32.GetCurrentProcess()
             if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
                 return int(counters.WorkingSetSize // 1024)
@@ -131,6 +138,12 @@ def _open_fd_count() -> int:
         try:
             count = ctypes.c_ulong(0)
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.GetProcessHandleCount.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            kernel32.GetProcessHandleCount.restype = ctypes.c_int
             handle = kernel32.GetCurrentProcess()
             if kernel32.GetProcessHandleCount(handle, ctypes.byref(count)):
                 return int(count.value)
