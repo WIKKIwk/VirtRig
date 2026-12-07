@@ -313,3 +313,78 @@ async def test_modbus_tcp_typed_registers_and_byte_word_orders() -> None:
             assert client.convert_from_registers(r_str.registers, client.DATATYPE.STRING) == "OK01"
         finally:
             client.close()
+
+
+async def test_modbus_tcp_v11b3_quantity_boundaries_and_bit_packing() -> None:
+    """Exercise every V1.1b3 quantity limit and LSB-first reads over real TCP."""
+    expected_bits = [index % 3 != 1 for index in range(17)]
+    plc_cfg = build_modbus_tcp_device_config(
+        "plc-limits",
+        unit_ids=[1],
+        coils={index: value for index, value in enumerate(expected_bits)},
+        discrete_inputs={index: value for index, value in enumerate(expected_bits)},
+        coil_count=2001,
+        discrete_input_count=2001,
+        holding_register_count=126,
+        input_register_count=126,
+    )
+
+    async with SimulationHarness(EngineConfig(devices=[plc_cfg])) as harness:
+        host, port = harness.get_address("plc-limits")
+
+        async def assert_raw_illegal_value(pdu: bytes) -> None:
+            """Send requests that pymodbus's client-side encoder refuses to encode."""
+            reader, writer = await asyncio.open_connection(host, port)
+            try:
+                request = struct.pack(">HHHB", 99, 0, len(pdu) + 1, 1) + pdu
+                writer.write(request)
+                await writer.drain()
+                response = await asyncio.wait_for(reader.readexactly(9), timeout=2.0)
+                assert response == struct.pack(
+                    ">HHHBBB", 99, 0, 3, 1, pdu[0] | 0x80, int(ExcCodes.ILLEGAL_VALUE)
+                )
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        client = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+        assert await client.connect()
+        try:
+            for count in (8, 9, 16, 17):
+                coils = await client.read_coils(0, count=count, device_id=1)
+                discrete = await client.read_discrete_inputs(0, count=count, device_id=1)
+                assert coils.bits[:count] == expected_bits[:count]
+                assert discrete.bits[:count] == expected_bits[:count]
+
+            for read_bits, function_code in (
+                (client.read_coils, 0x01),
+                (client.read_discrete_inputs, 0x02),
+            ):
+                response = await read_bits(0, count=2000, device_id=1)
+                assert not response.isError()
+                assert len(response.bits[:2000]) == 2000
+                await assert_raw_illegal_value(struct.pack(">BHH", function_code, 0, 2001))
+
+            response = await client.write_coils(0, [True] * 1968, device_id=1)
+            assert not response.isError()
+            await assert_raw_illegal_value(struct.pack(">BHHB", 0x0F, 0, 1969, 247) + bytes(247))
+
+            for read_registers, function_code in (
+                (client.read_holding_registers, 0x03),
+                (client.read_input_registers, 0x04),
+            ):
+                response = await read_registers(0, count=125, device_id=1)
+                assert not response.isError()
+                assert response.registers == [0] * 125
+                await assert_raw_illegal_value(struct.pack(">BHH", function_code, 0, 126))
+
+            response = await client.write_registers(0, list(range(123)), device_id=1)
+            assert not response.isError()
+            assert (
+                await client.read_holding_registers(0, count=123, device_id=1)
+            ).registers == list(range(123))
+            # A 124-register write with a full payload exceeds the maximum TCP ADU size.
+            # The quantity field alone must still produce Illegal Data Value.
+            await assert_raw_illegal_value(struct.pack(">BHHB", 0x10, 0, 124, 0))
+        finally:
+            client.close()
