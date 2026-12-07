@@ -30,19 +30,30 @@
 
 ---
 
-## 4. Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration (Completed Locally on `main`)
+## 4. Milestone 4 — Evidence-Driven Engineering & Proven Solution Integration (Completed — `v0.4.0-rc.1`)
 
 - [x] Independent isolated PyPI `0.3.0rc1` acceptance testing (`docs/audits/PYPI_ACCEPTANCE_REPORT.md`) and remediation of all 3 discovered external-user defects (`pytest-asyncio` `Mode.STRICT` fixture compatibility, `virtrig init`, `virtrig --version`).
 - [x] Evidence-based solution archaeology, live PyPI/OSV dependency audit, and explicit unsolved-problem boundaries (`docs/research/`, `docs/decisions/MILESTONE_4_DECISIONS.md`).
 - [x] Typed multi-register Modbus mapping (`ABCD`/`CDAB`/`BADC`/`DCBA`) reusing `pymodbus` codecs with zero new dependencies.
 - [x] Modbus RTU (`modbus_rtu` reusing `pymodbus.framer.FramerRTU`) over TCP (all platforms) and zero-dependency stdlib POSIX PTY transport (`pty`, Linux/macOS only).
 - [x] Bounded JSON Lines (`.jsonl`) simulated-device traffic recording (`--record`), configurable regex/hex redaction (`--redact`), and bounded replay adapter (`protocol: replay`, including per-connection cursors and Modbus TCP Transaction ID echoing).
+- [x] Published `v0.4.0-rc.1` (`virtrig==0.4.0rc1`) on GitHub and PyPI via Trusted Publishing OIDC, verified with 13/13 CI matrix and isolated PyPI acceptance suite.
 
 ---
 
-## 5. Milestone 5 — Polyglot Control API & Ecosystem Expansion (Next Recommended)
+## 5. Milestone 5 — Reliability & Real Developer Problems (Completed on `main`)
 
-- [ ] Lightweight optional local HTTP/JSON Control & Event Stream API (`virtrig[api]`, reusing stdlib or maintained ASGI) so Go/C#/Java/Node.js test runners can inject faults and assert events dynamically.
-- [ ] Release `v0.4.0` (after CI matrix verification on Linux/macOS/Windows and explicit maintainer approval).
-- [ ] Additional evidence-driven protocol adapters reusing proven open-source parsers (e.g., SCPI instruments, OPC UA via `asyncua` as an optional extra, MQTT/industrial gateway profiles).
-- [ ] Optional visual workbench UI consuming the headless Control API.
+- [x] Deep stability audit with concurrency stress (`18,189 ops/s`), 25× start/stop soak (`0` FD leaks), backpressure isolation, abrupt RST recovery, and 1,000-stream framer fuzzing (`docs/audits/STABILITY_REPORT.md`, `tests/test_stability_and_stress.py`).
+- [x] Fixed 4 confirmed stability defects (`state.reset()` re-initialization in Modbus & MT-SICS adapters, `DelimiterFramer` `max_frame_bytes` enforcement on delimiterless streams, `ScenarioEngine` `match_hex` beyond 64 bytes).
+- [x] Verified real-world issue research (23 real GitHub issues across 7 ecosystems in `docs/research/REAL_WORLD_ISSUES.md`) and proven solution / RFC 2217 / physical capture feasibility evaluations (`docs/research/VERIFIED_SOLUTIONS.md`).
+- [x] Real-world regression scenario library: 8 declarative YAML scenarios (`examples/regression_scenarios/`), `docs/REGRESSION_SCENARIOS.md`, and independent-client suite (`tests/test_real_world_regressions.py`).
+- [x] Zero-dependency authorized `tshark -T json` capture importer (`import_tshark_json` / `virtrig import-trace`) with resource caps and redaction.
+- [x] Refreshed community `docs/CONTRIBUTION_OPPORTUNITIES.md` removing obsolete items and detailing 7 evidence-backed beginner/intermediate tasks.
+
+---
+
+## 6. Milestone 6 — Polyglot Control API & Stable `v0.4.0` Release (Next Recommended)
+
+- [ ] Promote verified `v0.4.0` stable release after maintainer review and approval.
+- [ ] Lightweight optional local HTTP/JSON Control & Event Stream API (`virtrig[api]`, localhost-only) so Go/C#/Java/Node.js test runners can inject faults and assert events dynamically.
+- [ ] Additional community-contributed protocol adapters reusing proven parsers (e.g., SCPI instruments, `socat -v -x` trace importer, optional `asyncua` OPC UA extra).

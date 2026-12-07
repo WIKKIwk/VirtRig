@@ -4,6 +4,20 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] (Milestone 5 — Reliability & Real Developer Problems)
+
+### Added
+- **Stability & Stress Suite (`tests/test_stability_and_stress.py`, `docs/audits/STABILITY_REPORT.md`):** Added concurrent TCP stress tests, repeated start/stop soak verification (zero FD/task leaks), backpressure isolation tests, abrupt RST recovery tests, and 500-stream seeded framer fuzzing.
+- **Real-World Issue Research & Feasibility Studies:** Added `docs/research/REAL_WORLD_ISSUES.md` (23 verified GitHub issues across 7 hardware/protocol ecosystems) and `docs/research/VERIFIED_SOLUTIONS.md` (including RFC 2217 and physical-device capture feasibility evaluations).
+- **Real-World Regression Scenario Library:** Added 8 declarative YAML scenarios under `examples/regression_scenarios/`, `docs/REGRESSION_SCENARIOS.md`, and independent-client suite `tests/test_real_world_regressions.py`.
+- **Authorized `tshark -T json` Capture Importer (`import_tshark_json` / `virtrig import-trace`):** Zero-dependency stdlib converter turning authorized external `tshark -T json` TCP captures into VirtRig JSONL traces with resource caps and configurable redaction.
+- **Refreshed Contribution Opportunities:** Updated `docs/CONTRIBUTION_OPPORTUNITIES.md` removing obsolete tasks and documenting 7 evidence-backed beginner/intermediate contribution tasks.
+
+### Fixed
+- **Modbus & MT-SICS `DeviceStateStore.reset()` re-initialization (`STAB-1`, `STAB-2`):** Re-initializing configured register tables and initial scale weights after `state.reset()` instead of returning empty tables / `0x02` `ILLEGAL_ADDRESS`.
+- **Oversized delimiterless frame rejection (`STAB-3`):** Aligned `AsyncioTcpTransport` and `PosixPtyTransport` `StreamReader` limits with `framer.max_frame_bytes` so small `max_frame_bytes` caps reject oversized delimiterless streams promptly.
+- **`ScenarioEngine` hex matching past byte 64 (`STAB-4`):** Updated `RequestTriggerConfig(match_hex=...)`, `wait_for_event`, and `assert_event_count` to inspect full `payload_hex` before falling back to truncated 64-byte `hex`.
+
 ## [0.4.0-rc.1] - 2026-12-05 (Public Release Candidate)
 
 ### Added
