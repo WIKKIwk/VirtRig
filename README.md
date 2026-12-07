@@ -36,9 +36,11 @@ VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>`, `/dev/pts/
 
 ```bash
 pip install virtrig
-# or pin a specific release:
+# or pin the current published stable release:
 pip install "virtrig==0.5.0"
 ```
+
+> **Release note (`v0.5.0` vs. `v0.6.0rc1` / `main`):** The current stable PyPI package is **`virtrig==0.5.0`** (covering `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, recording/redaction, and `pytest11`). Capabilities added in Milestones 9–11 (`virtrig hardware list|doctor|show`, `transport.type: serial`, and `transport.type: socketcan`) are staged for **`v0.6.0rc1`** on `main` (install from GitHub below until `0.6.0rc1` is published on PyPI).
 
 ### From GitHub (latest `main`)
 
@@ -72,9 +74,11 @@ docker run --rm -p 9100:9100 virtrig:local run examples/profiles/generic_tcp.yam
 Works anywhere after `pip install` — no repository checkout required:
 
 ```bash
-# Check installed version, available components, and host virtual hardware capabilities
+# Check installed version and available components
 virtrig --version
 virtrig plugins
+
+# Inspect host virtual hardware capabilities (available in v0.6.0rc1 / main)
 virtrig hardware doctor
 virtrig hardware list --category serial
 
@@ -146,8 +150,8 @@ def test_sensor_profile(virtrig_sync):
 | :--- | :--- | :--- | :--- | :--- |
 | **Local TCP** | `tcp` | `v0.5.0` & `main` | Linux, macOS, Windows | Real OS loopback sockets (`127.0.0.1:<port>`), ephemeral `port: 0`, OS-level `connection_refused` |
 | **POSIX PTY** | `pty` | `v0.5.0` & `main` | Linux, macOS only | Stdlib `pty.openpty()` + raw mode + optional symlink (Level 1 explicit path; not auto-discovered by `list_ports`); **not supported on Windows** and **does not emulate electrical RS-232/RS-485 physics** |
-| **External Serial Port** | `serial` | `main` *(post-`v0.5.0`)* | Linux, macOS, Windows | Attaches unprivileged to an already-provisioned OS serial path (`/dev/ttyGS*`, `/dev/tnt*`, `\\.\COMx`) created by an external provider; VirtRig never installs kernel drivers |
-| **Linux SocketCAN** | `socketcan` | `main` *(post-`v0.5.0`)* | Linux only | Pure stdlib `AF_CAN` (`vcan` / `vxcan`), Classical CAN & CAN FD, `CAN_RAW_FILTER`; refuses physical CAN (`can0`) by default (`allow_physical: false`) and never runs `modprobe` |
+| **External Serial Port** | `serial` | `v0.6.0rc1` / `main` | Linux, macOS, Windows | Attaches unprivileged to an already-provisioned OS serial path (`/dev/ttyGS*`, `/dev/tnt*`, `\\.\COMx`) created by an external provider; VirtRig never installs kernel drivers |
+| **Linux SocketCAN** | `socketcan` | `v0.6.0rc1` / `main` | Linux only | Pure stdlib `AF_CAN` (`vcan` / `vxcan`), Classical CAN & CAN FD, `CAN_RAW_FILTER`; refuses physical CAN (`can0`) by default (`allow_physical: false`) and never runs `modprobe` |
 
 ### Capability Maturity Matrix
 

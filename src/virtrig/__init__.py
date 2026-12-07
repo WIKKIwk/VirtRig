@@ -59,7 +59,7 @@ from virtrig.testing import (
     verify_adapter_contract,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0rc1"
 
 __all__ = [
     "AdapterContractCase",
