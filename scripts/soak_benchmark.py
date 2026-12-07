@@ -712,6 +712,7 @@ async def run_continuous_soak(
     duration_seconds: int,
     interval_seconds: int,
     output_path: Path | None,
+    enable_tracemalloc: bool = True,
 ) -> dict[str, Any]:
     """Run a continuous multi-device soak test with periodic telemetry snapshots."""
     hardware = _collect_hardware_specs()
@@ -751,11 +752,12 @@ async def run_continuous_soak(
     )
 
     gc.collect()
-    tracemalloc.start()
+    if enable_tracemalloc:
+        tracemalloc.start()
     start_wall = time.perf_counter()
     start_cpu = time.process_time()
     start_rss = _live_rss_kib()
-    start_heap, _ = tracemalloc.get_traced_memory()
+    start_heap = tracemalloc.get_traced_memory()[0] if enable_tracemalloc else None
     start_fds = _open_fd_count()
 
     stop_event = asyncio.Event()
@@ -927,7 +929,13 @@ async def run_continuous_soak(
                         ops_w = window_ops
                         window_ops = 0
 
-                        cur_heap, peak_heap = tracemalloc.get_traced_memory()
+                        if enable_tracemalloc:
+                            cur_heap, peak_heap = tracemalloc.get_traced_memory()
+                            cur_heap_kib: float | None = round(cur_heap / 1024.0, 1)
+                            peak_heap_kib: float | None = round(peak_heap / 1024.0, 1)
+                        else:
+                            cur_heap_kib = None
+                            peak_heap_kib = None
                         snap = {
                             "sample": sample_idx,
                             "elapsed_s": round(now - start_wall, 1),
@@ -940,8 +948,8 @@ async def run_continuous_soak(
                             "max_ms": _percentile(lats, 100),
                             "cpu_pct": round((win_cpu / win_wall) * 100.0, 1),
                             "rss_kib": _live_rss_kib(),
-                            "py_heap_kib": round(cur_heap / 1024.0, 1),
-                            "py_heap_peak_kib": round(peak_heap / 1024.0, 1),
+                            "py_heap_kib": cur_heap_kib,
+                            "py_heap_peak_kib": peak_heap_kib,
                             "open_fds": _open_fd_count(),
                             "asyncio_tasks": len(asyncio.all_tasks()),
                             "fault_cycles": fault_cycles,
@@ -976,14 +984,25 @@ async def run_continuous_soak(
     total_wall = time.perf_counter() - start_wall
     total_cpu = time.process_time() - start_cpu
     gc.collect()
-    end_heap, peak_heap = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    if enable_tracemalloc:
+        end_heap, peak_heap = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        py_heap_start_kib: float | None = (
+            round(start_heap / 1024.0, 1) if start_heap is not None else None
+        )
+        py_heap_end_kib: float | None = round(end_heap / 1024.0, 1)
+        py_heap_peak_kib: float | None = round(peak_heap / 1024.0, 1)
+    else:
+        py_heap_start_kib = None
+        py_heap_end_kib = None
+        py_heap_peak_kib = None
     end_rss = _live_rss_kib()
     end_fds = _open_fd_count()
 
     report: dict[str, Any] = {
         "mode": "soak",
         "status": "completed",
+        "tracemalloc_enabled": enable_tracemalloc,
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "hardware": hardware,
         "duration_target_s": duration_seconds,
@@ -997,9 +1016,9 @@ async def run_continuous_soak(
         "rss_start_kib": start_rss,
         "rss_end_kib": end_rss,
         "rss_delta_kib": end_rss - start_rss,
-        "py_heap_start_kib": round(start_heap / 1024.0, 1),
-        "py_heap_end_kib": round(end_heap / 1024.0, 1),
-        "py_heap_peak_kib": round(peak_heap / 1024.0, 1),
+        "py_heap_start_kib": py_heap_start_kib,
+        "py_heap_end_kib": py_heap_end_kib,
+        "py_heap_peak_kib": py_heap_peak_kib,
         "fds_start": start_fds,
         "fds_end": end_fds,
         "fd_delta": end_fds - start_fds,
@@ -1017,6 +1036,11 @@ def main() -> int:
     parser.add_argument("--mode", choices=["stress", "soak"], required=True)
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=60)
+    parser.add_argument(
+        "--no-tracemalloc",
+        action="store_true",
+        help="Disable Python tracemalloc during soak to isolate native OS RSS behavior",
+    )
     parser.add_argument("-o", "--output", default=None)
     args = parser.parse_args()
 
@@ -1033,6 +1057,7 @@ def main() -> int:
                 duration_seconds=args.duration_seconds,
                 interval_seconds=args.interval_seconds,
                 output_path=out_path,
+                enable_tracemalloc=not args.no_tracemalloc,
             )
         )
         print(

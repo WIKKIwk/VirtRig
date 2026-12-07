@@ -13,6 +13,16 @@ on:
         required: true
         default: "60"
         type: string
+      enable_tracemalloc:
+        description: "Enable Python tracemalloc during soak (set false to isolate native RSS)"
+        required: false
+        default: true
+        type: boolean
+      run_stress:
+        description: "Run stress suite before continuous soak"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -38,10 +48,21 @@ jobs:
         run: uv sync --dev --python 3.12
 
       - name: Run full stress suite (50/100/250/500 clients + fault/fuzz/isolation)
+        if: ${{ inputs.run_stress != false }}
         run: uv run python scripts/soak_benchmark.py --mode stress -o artifacts/stress_${{ matrix.os }}.json
 
       - name: Run continuous soak test
-        run: uv run python scripts/soak_benchmark.py --mode soak --duration-seconds ${{ inputs.duration_seconds }} --interval-seconds ${{ inputs.interval_seconds }} -o artifacts/soak_${{ matrix.os }}.json
+        shell: bash
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.enable_tracemalloc }}" = "false" ]; then
+            EXTRA_ARGS="--no-tracemalloc"
+          fi
+          uv run python scripts/soak_benchmark.py --mode soak \
+            --duration-seconds "${{ inputs.duration_seconds }}" \
+            --interval-seconds "${{ inputs.interval_seconds }}" \
+            $EXTRA_ARGS \
+            -o "artifacts/soak_${{ matrix.os }}.json"
 
       - name: Upload benchmark telemetry
         if: always()
