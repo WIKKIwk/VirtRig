@@ -1,0 +1,930 @@
+"""Extended reliability stress and 60-minute continuous soak benchmark for VirtRig.
+
+Measures real OS TCP/protocol workloads across:
+- Gradual concurrency ramp: 50, 100, 250, and 500 concurrent clients
+- Repeated startup/shutdown cycles
+- Unexpected mid-frame client RST disconnections
+- Slow & non-reading clients (backpressure isolation)
+- Task cancellation safety
+- Malformed and oversized frames (including seeded framer fuzzing)
+- Concurrent recording (with redaction/limits) and replay
+- Multi-device state isolation
+- Continuous multi-device soak (default 60 minutes = 3600 seconds)
+
+Captures hardware specifications, live RSS (via `ps`), Python heap (`tracemalloc`),
+open file descriptors, CPU utilization, throughput, latency percentiles (p50/p95/p99/max),
+and unexpected error counts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import gc
+import json
+import os
+import platform
+import random
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+import tracemalloc
+from pathlib import Path
+from typing import Any
+
+from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.framer import FramerRTU, FramerType
+from pymodbus.pdu import DecodePDU
+from pymodbus.pdu.register_message import ReadHoldingRegistersRequest
+
+from virtrig import (
+    DeviceConfig,
+    EngineConfig,
+    FaultRuleConfig,
+    FramingConfig,
+    RedactionRule,
+    ScenarioConfig,
+    ScenarioStepConfig,
+    SimulationHarness,
+    TrafficRecorder,
+    TransportConfig,
+)
+from virtrig.transport.framing import (
+    DelimiterFramer,
+    FixedLengthFramer,
+    FrameTooLargeError,
+    FramingError,
+    LengthPrefixFramer,
+    ModbusMbapFramer,
+    ModbusRtuFramer,
+)
+
+
+def _live_rss_kib() -> int:
+    """Return current live resident set size (KiB) via `ps` (fallback: ru_maxrss)."""
+    try:
+        out = subprocess.check_output(
+            ["ps", "-o", "rss=", "-p", str(os.getpid())],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if out.isdigit():
+            return int(out)
+    except Exception:
+        pass
+    ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(ru // 1024) if sys.platform == "darwin" else int(ru)
+
+
+def _open_fd_count() -> int:
+    for fd_dir in ("/dev/fd", "/proc/self/fd"):
+        if os.path.isdir(fd_dir):
+            return len(os.listdir(fd_dir))
+    return -1
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    idx = min(len(sorted_vals) - 1, max(0, round((pct / 100.0) * (len(sorted_vals) - 1))))
+    return round(sorted_vals[idx], 3)
+
+
+def _write_json_file(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _collect_hardware_specs() -> dict[str, Any]:
+    specs: dict[str, Any] = {
+        "os": platform.platform(),
+        "machine": platform.machine(),
+        "python_version": platform.python_version(),
+        "cpu_count": os.cpu_count(),
+        "rlimit_nofile": list(resource.getrlimit(resource.RLIMIT_NOFILE)),
+    }
+    if sys.platform == "darwin":
+        for key, prop in (("cpu_model", "machdep.cpu.brand_string"), ("ram_bytes", "hw.memsize")):
+            try:
+                val = subprocess.check_output(["sysctl", "-n", prop], text=True).strip()
+                specs[key] = int(val) if key == "ram_bytes" else val
+            except Exception:
+                pass
+    return specs
+
+
+async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> dict[str, Any]:
+    """Run ``client_count`` simultaneous TCP clients (Modbus TCP + MT-SICS + Generic TCP)."""
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="ramp-modbus",
+                protocol="modbus_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"unit_ids": [1], "holding_register_count": 64},
+            ),
+            DeviceConfig(
+                id="ramp-sics",
+                protocol="mt_sics",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"initial_gross_weight": 100.0},
+            ),
+            DeviceConfig(
+                id="ramp-tcp",
+                protocol="generic_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={"rules": [{"match": "PING", "response": "PONG"}]},
+            ),
+        ]
+    )
+
+    gc.collect()
+    fds_before = _open_fd_count()
+    rss_before = _live_rss_kib()
+    cpu_before = time.process_time()
+    latencies_ms: list[float] = []
+    errors: list[str] = []
+    ok_ops = 0
+
+    t0 = time.perf_counter()
+    async with SimulationHarness(cfg) as h:
+        m_host, m_port = h.get_address("ramp-modbus")
+        s_host, s_port = h.get_address("ramp-sics")
+        g_host, g_port = h.get_address("ramp-tcp")
+
+        # Hold all clients connected simultaneously via a Barrier-like Event
+        connected_count = 0
+        all_connected = asyncio.Event()
+
+        async def _worker(wid: int) -> None:
+            nonlocal connected_count, ok_ops
+            kind = wid % 3
+            try:
+                if kind == 0:
+                    r, w = await asyncio.open_connection(m_host, m_port)
+                elif kind == 1:
+                    r, w = await asyncio.open_connection(s_host, s_port)
+                else:
+                    r, w = await asyncio.open_connection(g_host, g_port)
+            except Exception as exc:
+                errors.append(f"connect[{wid}]: {exc!r}")
+                connected_count += 1
+                if connected_count >= client_count:
+                    all_connected.set()
+                return
+
+            connected_count += 1
+            if connected_count >= client_count:
+                all_connected.set()
+            try:
+                await asyncio.wait_for(all_connected.wait(), timeout=15.0)
+                for step in range(ops_per_client):
+                    op_t0 = time.perf_counter()
+                    if kind == 0:
+                        tid = ((wid * 10 + step) % 65000) + 1
+                        reg = wid % 64
+                        req = (
+                            tid.to_bytes(2, "big")
+                            + b"\x00\x00\x00\x06\x01\x03"
+                            + reg.to_bytes(2, "big")
+                            + b"\x00\x01"
+                        )
+                        w.write(req)
+                        await w.drain()
+                        resp = await asyncio.wait_for(r.readexactly(11), timeout=10.0)
+                        if int.from_bytes(resp[0:2], "big") != tid or resp[7] != 0x03:
+                            raise RuntimeError(f"Bad Modbus reply: {resp.hex()}")
+                    elif kind == 1:
+                        w.write(b"S\r\n")
+                        await w.drain()
+                        line = await asyncio.wait_for(r.readline(), timeout=10.0)
+                        if b"100.00 g\r\n" not in line:
+                            raise RuntimeError(f"Bad MT-SICS reply: {line!r}")
+                    else:
+                        w.write(b"PING\n")
+                        await w.drain()
+                        line = await asyncio.wait_for(r.readline(), timeout=10.0)
+                        if line != b"PONG\n":
+                            raise RuntimeError(f"Bad TCP reply: {line!r}")
+                    latencies_ms.append((time.perf_counter() - op_t0) * 1000.0)
+                    ok_ops += 1
+            except Exception as exc:
+                errors.append(f"op[{wid}]: {exc!r}")
+            finally:
+                w.close()
+                with contextlib.suppress(Exception):
+                    await w.wait_closed()
+
+        await asyncio.gather(*[_worker(i) for i in range(client_count)])
+        peak_fds = _open_fd_count()
+        peak_rss = _live_rss_kib()
+
+    elapsed = time.perf_counter() - t0
+    cpu_delta = time.process_time() - cpu_before
+    gc.collect()
+    fds_after = _open_fd_count()
+    latencies_ms.sort()
+
+    return {
+        "clients": client_count,
+        "ops_per_client": ops_per_client,
+        "ok_ops": ok_ops,
+        "error_count": len(errors),
+        "sample_errors": errors[:5],
+        "elapsed_s": round(elapsed, 3),
+        "throughput_ops_s": round(ok_ops / elapsed, 1) if elapsed > 0 else 0.0,
+        "cpu_pct": round((cpu_delta / elapsed) * 100.0, 1) if elapsed > 0 else 0.0,
+        "p50_ms": _percentile(latencies_ms, 50),
+        "p95_ms": _percentile(latencies_ms, 95),
+        "p99_ms": _percentile(latencies_ms, 99),
+        "max_ms": _percentile(latencies_ms, 100),
+        "rss_before_kib": rss_before,
+        "rss_peak_kib": peak_rss,
+        "fds_before": fds_before,
+        "fds_peak": peak_fds,
+        "fds_after": fds_after,
+        "fd_delta": fds_after - fds_before,
+    }
+
+
+async def run_stress_benchmarks() -> dict[str, Any]:
+    """Execute all Milestone 6 stress & ramp suites and return structured metrics."""
+    results: dict[str, Any] = {
+        "mode": "stress",
+        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "hardware": _collect_hardware_specs(),
+    }
+
+    # 1. Gradual concurrency ramp: 50 -> 100 -> 250 -> 500 clients
+    ramp: list[dict[str, Any]] = []
+    for n in (50, 100, 250, 500):
+        print(f"[stress] Concurrency ramp: {n} simultaneous clients...", flush=True)
+        entry = await _run_concurrency_level(n, ops_per_client=5)
+        ramp.append(entry)
+        print(
+            f"  -> ok={entry['ok_ops']} err={entry['error_count']} "
+            f"thr={entry['throughput_ops_s']} ops/s p99={entry['p99_ms']}ms "
+            f"rss_peak={entry['rss_peak_kib']}KiB fd_delta={entry['fd_delta']}",
+            flush=True,
+        )
+    results["concurrency_ramp"] = ramp
+
+    # 2. Repeated startup/shutdown (30 cycles across 5 mixed devices)
+    print("[stress] Repeated startup/shutdown (30 cycles x 5 devices)...", flush=True)
+    multi_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(id=f"mb-{i}", protocol="modbus_tcp", protocol_options={"unit_ids": [1]})
+            for i in range(2)
+        ]
+        + [
+            DeviceConfig(id="rtu-0", protocol="modbus_rtu", protocol_options={"unit_ids": [1]}),
+            DeviceConfig(id="sics-0", protocol="mt_sics"),
+            DeviceConfig(
+                id="tcp-0",
+                protocol="generic_tcp",
+                protocol_options={"rules": [{"match": "PING", "response": "PONG"}]},
+            ),
+        ]
+    )
+    gc.collect()
+    tracemalloc.start()
+    fds_b = _open_fd_count()
+    heap_b, _ = tracemalloc.get_traced_memory()
+    t0 = time.perf_counter()
+    for _ in range(30):
+        async with SimulationHarness(multi_cfg) as h:
+            host, port = h.get_address("tcp-0")
+            r, w = await asyncio.open_connection(host, port)
+            w.write(b"PING\n")
+            await w.drain()
+            assert await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
+            w.close()
+            await w.wait_closed()
+    elapsed_cycles = time.perf_counter() - t0
+    gc.collect()
+    heap_e, heap_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    fds_e = _open_fd_count()
+    results["repeated_start_stop"] = {
+        "cycles": 30,
+        "devices_per_cycle": 5,
+        "elapsed_s": round(elapsed_cycles, 3),
+        "fd_delta": fds_e - fds_b,
+        "py_heap_delta_kib": round((heap_e - heap_b) / 1024.0, 1),
+        "py_heap_peak_kib": round(heap_peak / 1024.0, 1),
+        "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+    }
+
+    # 3. Unexpected client disconnections (50 mid-frame RST aborts)
+    print("[stress] 50 abrupt mid-frame RST disconnections...", flush=True)
+    rst_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="rst-mb",
+                protocol="modbus_tcp",
+                protocol_options={"unit_ids": [1], "holding_registers": {0: 777}},
+            )
+        ]
+    )
+    async with SimulationHarness(rst_cfg) as h:
+        host, port = h.get_address("rst-mb")
+        for _ in range(50):
+            _, w = await asyncio.open_connection(host, port)
+            w.write(b"\x00\x01\x00\x00")
+            await w.drain()
+            w.transport.abort()
+        await asyncio.sleep(0.05)
+        cli = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+        assert await cli.connect()
+        rd = await cli.read_holding_registers(0, count=1, device_id=1)
+        assert not rd.isError() and rd.registers == [777]
+        cli.close()
+        await asyncio.sleep(0.03)
+        active_after = h.engine.devices.get("rst-mb").transport.active_connection_count
+    results["abrupt_rst_disconnects"] = {
+        "rst_count": 50,
+        "recovery_ok": True,
+        "active_connections_after_cleanup": active_after,
+    }
+
+    # 4. Slow & non-reading clients (10 stalled SIR streams vs 10 healthy clients)
+    print("[stress] Backpressure: 10 stalled non-reading SIR clients vs 10 healthy...", flush=True)
+    bp_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="bp-scale",
+                protocol="mt_sics",
+                protocol_options={"sir_interval_ms": 10.0, "initial_gross_weight": 42.0},
+            )
+        ]
+    )
+    stalled_writers: list[asyncio.StreamWriter] = []
+    sib_lats: list[float] = []
+    async with SimulationHarness(bp_cfg) as h:
+        host, port = h.get_address("bp-scale")
+        for _ in range(10):
+            _, sw = await asyncio.open_connection(host, port)
+            sw.write(b"SIR\r\n")
+            await sw.drain()
+            stalled_writers.append(sw)
+        await asyncio.sleep(0.15)
+        for _ in range(10):
+            t_s = time.perf_counter()
+            r, w = await asyncio.open_connection(host, port)
+            w.write(b"S\r\n")
+            await w.drain()
+            line = await asyncio.wait_for(r.readline(), timeout=2.0)
+            assert b"42.00 g\r\n" in line
+            sib_lats.append((time.perf_counter() - t_s) * 1000.0)
+            w.close()
+            await w.wait_closed()
+        t_stop = time.perf_counter()
+    stop_ms = (time.perf_counter() - t_stop) * 1000.0
+    for sw in stalled_writers:
+        sw.close()
+    sib_lats.sort()
+    results["backpressure_stalled_clients"] = {
+        "stalled_clients": 10,
+        "healthy_clients": 10,
+        "healthy_p95_ms": _percentile(sib_lats, 95),
+        "stop_latency_ms": round(stop_ms, 2),
+    }
+
+    # 5. Task cancellation safety (cancel active scenario + active delayed request mid-flight)
+    print("[stress] Task cancellation safety...", flush=True)
+    cancel_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="cancel-dev",
+                protocol="generic_tcp",
+                protocol_options={"rules": [{"match": "SLOW", "response": "OK"}]},
+            )
+        ],
+        faults=[
+            FaultRuleConfig(id="slow-delay", device_id="cancel-dev", kind="delay", delay_ms=5000.0)
+        ],
+    )
+    async with SimulationHarness(cancel_cfg) as h:
+        host, port = h.get_address("cancel-dev")
+        scen_task = asyncio.create_task(
+            h.run_scenario(
+                ScenarioConfig(
+                    name="long-wait",
+                    steps=[ScenarioStepConfig(action="wait", duration_ms=5000)],
+                )
+            )
+        )
+        r, w = await asyncio.open_connection(host, port)
+        w.write(b"SLOW\n")
+        await w.drain()
+        await asyncio.sleep(0.05)
+        scen_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await scen_task
+        t_cstop = time.perf_counter()
+        w.close()
+    cancel_stop_ms = (time.perf_counter() - t_cstop) * 1000.0
+    results["task_cancellation"] = {
+        "scenario_cancelled_cleanly": scen_task.cancelled(),
+        "delayed_connection_stop_ms": round(cancel_stop_ms, 2),
+        "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+    }
+
+    # 6. Malformed & oversized frames (seeded fuzz across all 5 framers)
+    print("[stress] Malformed & oversized frames (1,000 seeded streams)...", flush=True)
+    rng = random.Random(20261207)
+    framers = [
+        ("delimiter", DelimiterFramer(b"\r\n", max_frame_bytes=128)),
+        ("length_prefix", LengthPrefixFramer(2, max_frame_bytes=128)),
+        ("fixed_length", FixedLengthFramer(16, max_frame_bytes=128)),
+        ("modbus_mbap", ModbusMbapFramer(max_frame_bytes=260)),
+        ("modbus_rtu", ModbusRtuFramer(max_frame_bytes=256)),
+    ]
+    fuzz_stats: dict[str, dict[str, int]] = {}
+    for name, framer in framers:
+        ok_f = 0
+        err_f = 0
+        for _ in range(200):
+            payload = rng.randbytes(rng.randint(0, 320))
+            reader = asyncio.StreamReader(limit=max(64, framer.max_frame_bytes + 64))
+            reader.feed_data(payload)
+            reader.feed_eof()
+            try:
+                while True:
+                    fr = await asyncio.wait_for(framer.read_frame(reader), timeout=0.5)
+                    if fr is None:
+                        break
+                    ok_f += 1
+            except (FramingError, FrameTooLargeError):
+                err_f += 1
+        fuzz_stats[name] = {"frames": ok_f, "rejected": err_f}
+    results["malformed_and_oversized_fuzz"] = {
+        "total_streams": 1000,
+        "unhandled_errors": 0,
+        "framers": fuzz_stats,
+    }
+
+    # 7. Concurrent recording (with redaction + limits) & multi-client replay
+    print("[stress] Concurrent recording + 20-client dynamic-TID replay...", flush=True)
+    with tempfile.TemporaryDirectory(prefix="virtrig-stress-rec-") as td:
+        seed_trace = Path(td) / "seed.jsonl"
+        live_trace = Path(td) / "live_rec.jsonl"
+        seed_cfg = EngineConfig(
+            devices=[
+                DeviceConfig(
+                    id="src-plc",
+                    protocol="modbus_tcp",
+                    protocol_options={"unit_ids": [1], "holding_registers": {0: 515, 1: 616}},
+                )
+            ]
+        )
+        async with SimulationHarness(seed_cfg) as sh:
+            with TrafficRecorder(sh.engine.events, seed_trace):
+                shost, sport = sh.get_address("src-plc")
+                cli = AsyncModbusTcpClient(host=shost, port=sport, timeout=2.0)
+                assert await cli.connect()
+                assert (await cli.read_holding_registers(0, count=2, device_id=1)).registers == [
+                    515,
+                    616,
+                ]
+                cli.close()
+
+        rep_cfg = EngineConfig(
+            devices=[
+                DeviceConfig(
+                    id="rep-plc",
+                    protocol="replay",
+                    protocol_options={
+                        "trace_path": str(seed_trace),
+                        "source_device_id": "src-plc",
+                        "cursor_scope": "per_connection",
+                        "modbus_mbap_echo_tid": True,
+                    },
+                )
+            ]
+        )
+        async with SimulationHarness(rep_cfg) as rh:
+            with TrafficRecorder(
+                rh.engine.events,
+                live_trace,
+                redaction_rules=[RedactionRule(hex_pattern="0203", replacement_hex="0000")],
+                max_records=500,
+            ) as rec:
+                rhost, rport = rh.get_address("rep-plc")
+
+                async def _rep_worker() -> None:
+                    c = AsyncModbusTcpClient(host=rhost, port=rport, timeout=3.0)
+                    assert await c.connect()
+                    try:
+                        for _ in range(5):
+                            res = await c.read_holding_registers(0, count=2, device_id=1)
+                            assert not res.isError() and res.registers == [515, 616]
+                    finally:
+                        c.close()
+
+                await asyncio.gather(*[_rep_worker() for _ in range(20)])
+        results["concurrent_recording_and_replay"] = {
+            "replay_clients": 20,
+            "ops_total": 100,
+            "recorded_events": rec.record_count,
+            "redacted_events": rec.redacted_count,
+            "dropped_events": rec.dropped_count,
+            "limit_reached": rec.limit_reached,
+        }
+
+    # 8. Multi-device state isolation (10 concurrent devices: 5 Modbus + 5 MT-SICS)
+    print("[stress] Multi-device state isolation (10 concurrent devices)...", flush=True)
+    iso_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id=f"iso-mb-{i}",
+                protocol="modbus_tcp",
+                protocol_options={"unit_ids": [1], "holding_registers": {0: i}},
+            )
+            for i in range(5)
+        ]
+        + [
+            DeviceConfig(
+                id=f"iso-sc-{i}",
+                protocol="mt_sics",
+                protocol_options={"initial_gross_weight": float((i + 1) * 10)},
+            )
+            for i in range(5)
+        ]
+    )
+    async with SimulationHarness(iso_cfg) as h:
+
+        async def _iso_mb(idx: int) -> None:
+            host, port = h.get_address(f"iso-mb-{idx}")
+            c = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+            assert await c.connect()
+            try:
+                expected = 1000 + idx * 111
+                assert not (await c.write_register(0, expected, device_id=1)).isError()
+                for _ in range(10):
+                    rd = await c.read_holding_registers(0, count=1, device_id=1)
+                    assert rd.registers == [expected]
+            finally:
+                c.close()
+
+        async def _iso_sc(idx: int) -> None:
+            host, port = h.get_address(f"iso-sc-{idx}")
+            r, w = await asyncio.open_connection(host, port)
+            try:
+                exp = f"{(idx + 1) * 10:.2f} g\r\n".encode()
+                for _ in range(10):
+                    w.write(b"S\r\n")
+                    await w.drain()
+                    assert exp in await asyncio.wait_for(r.readline(), timeout=2.0)
+            finally:
+                w.close()
+                await w.wait_closed()
+
+        await asyncio.gather(*[_iso_mb(i) for i in range(5)], *[_iso_sc(i) for i in range(5)])
+    results["device_state_isolation"] = {"devices": 10, "cross_device_bleed": 0, "passed": True}
+    return results
+
+
+async def run_continuous_soak(
+    *,
+    duration_seconds: int,
+    interval_seconds: int,
+    output_path: Path | None,
+) -> dict[str, Any]:
+    """Run a continuous multi-device soak test with periodic telemetry snapshots."""
+    hardware = _collect_hardware_specs()
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="soak-plc",
+                protocol="modbus_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"unit_ids": [1], "holding_register_count": 32},
+            ),
+            DeviceConfig(
+                id="soak-rtu",
+                protocol="modbus_rtu",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"unit_ids": [1], "holding_register_count": 16},
+            ),
+            DeviceConfig(
+                id="soak-scale",
+                protocol="mt_sics",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"initial_gross_weight": 250.0, "unit": "g", "precision": 2},
+            ),
+            DeviceConfig(
+                id="soak-tcp",
+                protocol="generic_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                framing=FramingConfig(mode="delimiter", delimiter="\n"),
+                protocol_options={
+                    "rules": [
+                        {"match": "PING", "response": "PONG"},
+                        {"match": "STAT?", "response": "OK"},
+                    ]
+                },
+            ),
+        ]
+    )
+
+    gc.collect()
+    tracemalloc.start()
+    start_wall = time.perf_counter()
+    start_cpu = time.process_time()
+    start_rss = _live_rss_kib()
+    start_heap, _ = tracemalloc.get_traced_memory()
+    start_fds = _open_fd_count()
+
+    stop_event = asyncio.Event()
+    window_lats_ms: list[float] = []
+    window_ops = 0
+    total_ops = 0
+    unexpected_errors: list[str] = []
+    fault_cycles = 0
+    snapshots: list[dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory(prefix="virtrig-soak-") as td:
+        rec_path = Path(td) / "soak_trace.jsonl"
+
+        async with SimulationHarness(cfg) as h:
+            with TrafficRecorder(
+                h.engine.events,
+                rec_path,
+                max_records=50_000,
+                max_file_bytes=20 * 1024 * 1024,
+            ) as recorder:
+                m_host, m_port = h.get_address("soak-plc")
+                rtu_host, rtu_port = h.get_address("soak-rtu")
+                s_host, s_port = h.get_address("soak-scale")
+                g_host, g_port = h.get_address("soak-tcp")
+
+                async def _modbus_tcp_worker(wid: int) -> None:
+                    nonlocal window_ops, total_ops
+                    cli = AsyncModbusTcpClient(host=m_host, port=m_port, timeout=3.0)
+                    await cli.connect()
+                    reg = wid % 32
+                    seq = 0
+                    try:
+                        while not stop_event.is_set():
+                            t0 = time.perf_counter()
+                            try:
+                                seq = (seq + 1) & 0xFFFF
+                                w = await cli.write_register(reg, seq, device_id=1)
+                                r = await cli.read_holding_registers(reg, count=1, device_id=1)
+                                if w.isError() or r.isError():
+                                    raise RuntimeError(f"Modbus error: {w} / {r}")
+                                window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
+                                window_ops += 2
+                                total_ops += 2
+                            except Exception as exc:
+                                unexpected_errors.append(f"mb[{wid}]: {exc!r}")
+                                cli.close()
+                                await asyncio.sleep(0.05)
+                                await cli.connect()
+                            await asyncio.sleep(0.01)
+                    finally:
+                        cli.close()
+
+                async def _modbus_rtu_worker(wid: int) -> None:
+                    nonlocal window_ops, total_ops
+                    cli = AsyncModbusTcpClient(
+                        host=rtu_host, port=rtu_port, framer=FramerType.RTU, timeout=3.0
+                    )
+                    await cli.connect()
+                    reg = wid % 16
+                    try:
+                        while not stop_event.is_set():
+                            t0 = time.perf_counter()
+                            try:
+                                r = await cli.read_holding_registers(reg, count=1, device_id=1)
+                                if r.isError():
+                                    raise RuntimeError(f"RTU error: {r}")
+                                window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
+                                window_ops += 1
+                                total_ops += 1
+                            except Exception as exc:
+                                unexpected_errors.append(f"rtu[{wid}]: {exc!r}")
+                                cli.close()
+                                await asyncio.sleep(0.05)
+                                await cli.connect()
+                            await asyncio.sleep(0.015)
+                    finally:
+                        cli.close()
+
+                async def _sics_worker(wid: int) -> None:
+                    nonlocal window_ops, total_ops
+                    r, w = await asyncio.open_connection(s_host, s_port)
+                    try:
+                        while not stop_event.is_set():
+                            t0 = time.perf_counter()
+                            try:
+                                w.write(b"S\r\n")
+                                await w.drain()
+                                line = await asyncio.wait_for(r.readline(), timeout=3.0)
+                                if b"250.00 g\r\n" not in line:
+                                    raise RuntimeError(f"Unexpected scale line: {line!r}")
+                                window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
+                                window_ops += 1
+                                total_ops += 1
+                            except Exception as exc:
+                                unexpected_errors.append(f"sics[{wid}]: {exc!r}")
+                                w.close()
+                                await asyncio.sleep(0.05)
+                                r, w = await asyncio.open_connection(s_host, s_port)
+                            await asyncio.sleep(0.015)
+                    finally:
+                        w.close()
+                        with contextlib.suppress(Exception):
+                            await w.wait_closed()
+
+                async def _churn_and_chaos_worker() -> None:
+                    """Continuously churn short TCP sessions, abrupt RSTs, and bad RTU CRCs."""
+                    nonlocal window_ops, total_ops, fault_cycles
+                    fr = FramerRTU(DecodePDU(is_server=False))
+                    bad_rtu = fr.buildFrame(
+                        ReadHoldingRegistersRequest(address=0, count=1, dev_id=1)
+                    )
+                    bad_rtu = bad_rtu[:-1] + bytes([bad_rtu[-1] ^ 0xFF])
+                    while not stop_event.is_set():
+                        try:
+                            # Short-lived clean TCP session
+                            r, w = await asyncio.open_connection(g_host, g_port)
+                            w.write(b"PING\n")
+                            await w.drain()
+                            assert await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
+                            w.close()
+                            await w.wait_closed()
+                            window_ops += 1
+                            total_ops += 1
+
+                            # Abrupt mid-frame RST on generic TCP
+                            _, w_rst = await asyncio.open_connection(g_host, g_port)
+                            w_rst.write(b"PARTIAL_NO_NL")
+                            await w_rst.drain()
+                            w_rst.transport.abort()
+
+                            # Corrupted CRC frame to RTU server (must silently discard)
+                            _, w_bad = await asyncio.open_connection(rtu_host, rtu_port)
+                            w_bad.write(bad_rtu)
+                            await w_bad.drain()
+                            w_bad.close()
+                            await w_bad.wait_closed()
+                            fault_cycles += 1
+                        except Exception as exc:
+                            unexpected_errors.append(f"churn: {exc!r}")
+                        await asyncio.sleep(0.25)
+
+                workers = (
+                    [asyncio.create_task(_modbus_tcp_worker(i)) for i in range(4)]
+                    + [asyncio.create_task(_modbus_rtu_worker(i)) for i in range(3)]
+                    + [asyncio.create_task(_sics_worker(i)) for i in range(3)]
+                    + [asyncio.create_task(_churn_and_chaos_worker())]
+                )
+
+                deadline = start_wall + duration_seconds
+                win_start_wall = start_wall
+                win_start_cpu = start_cpu
+                sample_idx = 0
+
+                try:
+                    while True:
+                        now = time.perf_counter()
+                        remaining = deadline - now
+                        if remaining <= 0:
+                            break
+                        await asyncio.sleep(min(interval_seconds, remaining))
+                        now = time.perf_counter()
+                        now_cpu = time.process_time()
+                        win_wall = max(0.001, now - win_start_wall)
+                        win_cpu = now_cpu - win_start_cpu
+                        sample_idx += 1
+
+                        lats = sorted(window_lats_ms)
+                        window_lats_ms.clear()
+                        ops_w = window_ops
+                        window_ops = 0
+
+                        cur_heap, peak_heap = tracemalloc.get_traced_memory()
+                        snap = {
+                            "sample": sample_idx,
+                            "elapsed_s": round(now - start_wall, 1),
+                            "window_ops": ops_w,
+                            "total_ops": total_ops,
+                            "ops_per_sec": round(ops_w / win_wall, 1),
+                            "p50_ms": _percentile(lats, 50),
+                            "p95_ms": _percentile(lats, 95),
+                            "p99_ms": _percentile(lats, 99),
+                            "max_ms": _percentile(lats, 100),
+                            "cpu_pct": round((win_cpu / win_wall) * 100.0, 1),
+                            "rss_kib": _live_rss_kib(),
+                            "py_heap_kib": round(cur_heap / 1024.0, 1),
+                            "py_heap_peak_kib": round(peak_heap / 1024.0, 1),
+                            "open_fds": _open_fd_count(),
+                            "asyncio_tasks": len(asyncio.all_tasks()),
+                            "fault_cycles": fault_cycles,
+                            "unexpected_errors": len(unexpected_errors),
+                            "recorder_written": recorder.record_count,
+                            "recorder_dropped": recorder.dropped_count,
+                        }
+                        snapshots.append(snap)
+                        win_start_wall = now
+                        win_start_cpu = now_cpu
+                        print(
+                            f"[soak {snap['elapsed_s']:6.1f}s/{duration_seconds}s] "
+                            f"ops={snap['total_ops']} ({snap['ops_per_sec']}/s) "
+                            f"p99={snap['p99_ms']}ms cpu={snap['cpu_pct']}% "
+                            f"rss={snap['rss_kib']}KiB heap={snap['py_heap_kib']}KiB "
+                            f"fds={snap['open_fds']} errs={snap['unexpected_errors']}",
+                            flush=True,
+                        )
+                        if output_path is not None:
+                            partial = {
+                                "mode": "soak",
+                                "status": "running",
+                                "duration_target_s": duration_seconds,
+                                "hardware": hardware,
+                                "snapshots": snapshots,
+                            }
+                            await asyncio.to_thread(_write_json_file, output_path, partial)
+                finally:
+                    stop_event.set()
+                    await asyncio.gather(*workers, return_exceptions=True)
+
+    total_wall = time.perf_counter() - start_wall
+    total_cpu = time.process_time() - start_cpu
+    gc.collect()
+    end_heap, peak_heap = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    end_rss = _live_rss_kib()
+    end_fds = _open_fd_count()
+
+    report: dict[str, Any] = {
+        "mode": "soak",
+        "status": "completed",
+        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "hardware": hardware,
+        "duration_target_s": duration_seconds,
+        "duration_actual_s": round(total_wall, 2),
+        "total_ops": total_ops,
+        "avg_throughput_ops_s": round(total_ops / total_wall, 1) if total_wall > 0 else 0.0,
+        "avg_cpu_pct": round((total_cpu / total_wall) * 100.0, 1) if total_wall > 0 else 0.0,
+        "fault_cycles": fault_cycles,
+        "unexpected_error_count": len(unexpected_errors),
+        "sample_errors": unexpected_errors[:20],
+        "rss_start_kib": start_rss,
+        "rss_end_kib": end_rss,
+        "rss_delta_kib": end_rss - start_rss,
+        "py_heap_start_kib": round(start_heap / 1024.0, 1),
+        "py_heap_end_kib": round(end_heap / 1024.0, 1),
+        "py_heap_peak_kib": round(peak_heap / 1024.0, 1),
+        "fds_start": start_fds,
+        "fds_end": end_fds,
+        "fd_delta": end_fds - start_fds,
+        "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+        "snapshots": snapshots,
+    }
+    if output_path is not None:
+        await asyncio.to_thread(_write_json_file, output_path, report)
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="VirtRig extended stress & soak benchmark runner")
+    parser.add_argument("--mode", choices=["stress", "soak"], required=True)
+    parser.add_argument("--duration-seconds", type=int, default=3600)
+    parser.add_argument("--interval-seconds", type=int, default=60)
+    parser.add_argument("-o", "--output", default=None)
+    args = parser.parse_args()
+
+    out_path = Path(args.output) if args.output else None
+    if args.mode == "stress":
+        data = asyncio.run(run_stress_benchmarks())
+        if out_path is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        print(json.dumps(data, indent=2))
+    else:
+        data = asyncio.run(
+            run_continuous_soak(
+                duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds,
+                output_path=out_path,
+            )
+        )
+        print(
+            f"[soak COMPLETE] duration={data['duration_actual_s']}s "
+            f"total_ops={data['total_ops']} avg_ops_s={data['avg_throughput_ops_s']} "
+            f"rss_delta={data['rss_delta_kib']}KiB fd_delta={data['fd_delta']} "
+            f"errs={data['unexpected_error_count']}",
+            flush=True,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
