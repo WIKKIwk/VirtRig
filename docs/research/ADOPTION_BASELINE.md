@@ -1,0 +1,65 @@
+# Honest Public Adoption Baseline
+
+**Snapshot Date:** 2026-12-07 (UTC)  
+**Repository:** <https://github.com/WIKKIwk/VirtRig>  
+**PyPI Project:** <https://pypi.org/project/virtrig/>  
+**Latest Published Release Candidate:** `v0.5.0-rc.1` (`virtrig==0.5.0rc1`, published `2026-12-07`)
+
+---
+
+## 1. Executive Summary
+
+VirtRig is a newly published public repository (created `2026-12-05`, 2 days old as of this baseline). **There are currently zero confirmed external contributors, zero external pull requests, zero external bug reports, and zero confirmed external production integrations.** Recorded download and clone numbers are predominantly attributable to PyPI mirrors, package indexers/bots, GitHub Actions CI matrix runs, and maintainer acceptance verification.
+
+This document establishes an honest, uninflated baseline for tracking future genuine community adoption.
+
+---
+
+## 2. GitHub Repository Metrics (Collected via GitHub REST API, 2026-12-07)
+
+| Metric | Observed Value | Interpretation / Attribution |
+| :--- | :---: | :--- |
+| Stars | `1` | Early baseline (not an indicator of external adoption) |
+| Forks | `0` | No external forks yet |
+| Watchers (`subscribers_count`) | `0` | No external watchers yet |
+| Total Contributors | `1` (`WIKKIwk`, 28 commits) | **0 external contributors** |
+| Open Issues | `7` (`#1`–`#7`) | All 7 are maintainer-published contributor tasks (`good first issue` / `help wanted`); **0 external issues** |
+| Pull Requests (Open / Merged) | `0` / `0` | **0 external PRs** |
+| Traffic Views (14-day window) | `27` total / `23` unique | Mostly initial post-launch indexing and repo checks (`2026-12-05`) |
+| Traffic Clones (14-day window) | `178` total / `46` unique | **Predominantly automated CI runners** (13-job GitHub Actions matrix × multiple pushes) and maintainer dry runs—**not 46 external developers** |
+| Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, forum, or aggregator referrals yet |
+
+### GitHub Release Asset Downloads
+
+| Release Tag | Pre-Release | Asset Downloads (`whl` / `tar.gz` / `SHA256SUMS.txt`) | Attribution |
+| :--- | :---: | :---: | :--- |
+| `v0.3.0-rc.1` | Yes | `1` / `1` / `1` | Automated/maintainer verification |
+| `v0.4.0-rc.1` | Yes | `2` / `2` / `2` | Automated/maintainer verification |
+| `v0.5.0-rc.1` | Yes | `1` / `1` / `1` | Newly published (`2026-12-07`) |
+
+---
+
+## 3. PyPI Download Metrics (`pypistats.org` API, 2026-12-07)
+
+*(Note: `api.pepy.tech` requires an API key (`HTTP 401`) and was not queried; public `pypistats.org` data covers `2026-12-05` through `2026-12-06`, with `2026-12-07` (`0.5.0rc1`) not yet rolled up into daily aggregates.)*
+
+| Date (UTC) | Total Downloads (`with_mirrors`) | Downloads (`without_mirrors`) | Notes |
+| :--- | :---: | :---: | :--- |
+| `2026-12-05` | `713` | `238` | Initial `0.3.0rc1` & `0.4.0rc1` release day: PyPI mirrors (`bandersnatch`/CDNs), security scanners, dependency indexers, and maintainer clean-venv acceptance runs |
+| `2026-12-06` | `65` | `25` | Post-release tail (automated scanners/mirrors + potential exploratory installs) |
+| **Cumulative (`last_week`)** | **`778`** | **`263`** | **Downloads != unique users** |
+
+### Why Raw PyPI Counts Must Not Be Treated as User Adoption
+- **Mirrors & scanners:** Over 66% of downloads (`515 / 778`) came from known mirrors (`with_mirrors - without_mirrors`), and newly published PyPI packages routinely receive 100–250 automated downloads on day 1 from malware scanners, package-analysis pipelines, and metadata crawlers even with zero human users.
+- **Maintainer & CI runs:** Isolated PyPI acceptance testing (`uv pip install --no-cache virtrig==...`) directly accounts for a portion of `without_mirrors` installs.
+- **Confirmed independent external integrations:** **`0`** as of `2026-12-07`.
+
+---
+
+## 4. What Genuine External Adoption Looks Like Going Forward
+
+Future progress will be measured by **verifiable human engineering signals**, not raw download counts:
+1. External issues or bug reports opened by non-maintainer GitHub accounts.
+2. External pull requests closing any of issues `#1`–`#7` or adding real device profiles/adapters.
+3. Public external repositories declaring `virtrig` in `pyproject.toml`, `requirements-dev.txt`, or CI workflows.
+4. Independent technical feedback from industrial automation, embedded, or Python testing engineers.
