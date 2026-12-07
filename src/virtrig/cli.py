@@ -108,6 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["linux", "macos", "windows"],
         help="Filter by supported operating system",
     )
+    p_hw_list.add_argument(
+        "--level",
+        default=None,
+        choices=["L1", "L2", "L3"],
+        help="Filter by supported capability level (L1=path, L2=OS enum, L3=metadata+lifecycle)",
+    )
     p_hw_list.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
 
     p_hw_doctor = hw_sub.add_parser(
@@ -265,6 +271,14 @@ def _format_transport_summary(
         if sys.platform == "win32":
             return f"{base} [POSIX-only: requires Linux/macOS]"
         return base
+    if transport_type == "serial":
+        port_name = options.get("port", "<missing>")
+        baud = options.get("baudrate", 115200)
+        return f"serial://{port_name} ({baud} baud)"
+    if transport_type == "socketcan":
+        iface = options.get("interface", "<missing>")
+        suffix = " [Linux-only: requires AF_CAN]" if sys.platform != "linux" else ""
+        return f"socketcan://{iface}{suffix}"
     return f"{transport_type}://{host}:{port}"
 
 
@@ -282,6 +296,14 @@ def _cmd_validate(config_path: str) -> int:
                 known = ", ".join(sorted(known_transports)) or "(none)"
                 raise KeyError(
                     f"Unknown transport {dev.transport.type!r}. Registered transports: {known}"
+                )
+            if dev.transport.type in ("serial", "socketcan"):
+                registry.create_transport(
+                    dev.id,
+                    dev.transport,
+                    registry.create_framer(framing_cfg),
+                    None,
+                    dev.available,
                 )
             resolved_framings[dev.id] = (
                 dev.framing.mode if dev.framing is not None else f"{framing_cfg.mode} (default)"
@@ -325,10 +347,15 @@ def _cmd_hardware_list(
     *,
     category: str | None,
     platform_name: str | None,
+    capability_level: str | None = None,
     as_json: bool,
 ) -> int:
     catalog = load_hardware_catalog()
-    entries = catalog.filter(category=category, platform=platform_name)
+    entries = catalog.filter(
+        category=category,
+        platform=platform_name,
+        capability_level=capability_level,
+    )
     if as_json:
         print(json.dumps([e.model_dump() for e in entries], indent=2))
         return 0
@@ -337,13 +364,14 @@ def _cmd_hardware_list(
         return 0
     print(
         f"VirtRig Virtual Hardware Catalog ({len(entries)} solution(s), "
-        f"audited {catalog.last_verified}):"
+        f"schema {catalog.schema_version}, audited {catalog.last_verified}):"
     )
     for entry in entries:
         plats = ",".join(entry.platforms)
+        levels = ",".join(entry.capability_levels) if entry.capability_levels else "-"
         print(
-            f"  - {entry.id:22s} [{entry.verification_status:18s}] "
-            f"cat={entry.category:12s} os={plats:20s} priv={entry.privileges}"
+            f"  - {entry.id:24s} [{entry.verification_status:18s}] "
+            f"lvl={levels:8s} cat={entry.category:12s} os={plats:20s} priv={entry.privileges}"
         )
     return 0
 
@@ -359,7 +387,13 @@ def _cmd_hardware_doctor(*, as_json: bool) -> int:
     )
     for prov in report.providers:
         kind = "built-in" if prov.built_in else "external"
-        print(f"  [{prov.status:20s}] {prov.id:20s} ({kind}, {prov.category}): {prov.summary}")
+        levels = ",".join(prov.capability_levels) if prov.capability_levels else "-"
+        print(
+            f"  [{prov.status:23s}] {prov.id:24s} ({kind}, {prov.category}, lvl={levels}): "
+            f"{prov.summary}"
+        )
+        if prov.unsupported_capabilities:
+            print(f"      unsupported: {', '.join(prov.unsupported_capabilities)}")
         if prov.setup_hint:
             print(f"      hint: {prov.setup_hint}")
     return 0
@@ -375,24 +409,33 @@ def _cmd_hardware_show(solution_id: str, *, as_json: bool) -> int:
     if as_json:
         print(json.dumps(entry.model_dump(), indent=2))
         return 0
+    levels = ", ".join(entry.capability_levels) if entry.capability_levels else "(none)"
+    deps = ", ".join(entry.required_dependencies) if entry.required_dependencies else "(none)"
     print(f"{entry.name} ({entry.id})")
-    print(f"  Category:    {entry.category}")
-    print(f"  Status:      {entry.verification_status} (verified {entry.last_verified})")
-    print(f"  Platforms:   {', '.join(entry.platforms)}")
-    print(f"  Interfaces:  {', '.join(entry.interfaces)}")
-    print(f"  Version:     {entry.latest_version}")
-    print(f"  License:     {entry.license}")
-    print(f"  Privileges:  {entry.privileges} (signing: {entry.driver_signing})")
-    print(f"  OS Enum:     {'yes' if entry.os_enumeration else 'no'}")
-    print(f"  Source:      {entry.source_url}")
-    print(f"  Integration: {entry.virtrig_integration}")
+    print(f"  Category:      {entry.category}")
+    print(f"  Status:        {entry.verification_status} (verified {entry.last_verified})")
+    print(f"  Levels:        {levels}")
+    print(f"  Platforms:     {', '.join(entry.platforms)}")
+    print(f"  Interfaces:    {', '.join(entry.interfaces)}")
+    print(f"  Upstream:      {entry.upstream_implementation}")
+    print(f"  Version:       {entry.latest_version}")
+    print(f"  Dependencies:  {deps}")
+    print(f"  License:       {entry.license}")
+    print(f"  Redist:        {entry.redistribution_restrictions}")
+    print(f"  Privileges:    {entry.privileges} (signing: {entry.driver_signing})")
+    print(f"  OS Enum:       {'yes' if entry.os_enumeration else 'no'}")
+    print(f"  Source:        {entry.source_url}")
+    print(f"  Integration:   {entry.virtrig_integration}")
+    print(f"  Install:       {entry.install_instructions}")
+    print(f"  Detection:     {entry.detection_procedure}")
+    print(f"  Evidence:      {entry.independent_test_evidence}")
     print("  Capabilities:")
     for cap in entry.capabilities:
         print(f"    - {cap}")
     print("  Limitations:")
     for lim in entry.limitations:
         print(f"    - {lim}")
-    print(f"  Test:        {entry.test_procedure}")
+    print(f"  Test:          {entry.test_procedure}")
     return 0
 
 
@@ -491,6 +534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_hardware_list(
                 category=args.category,
                 platform_name=args.platform,
+                capability_level=args.level,
                 as_json=args.as_json,
             )
         if args.hw_command == "doctor":

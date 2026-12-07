@@ -184,14 +184,22 @@ def test_cli_validate_deep_checks_and_pty_formatting(
     err_proto = capsys.readouterr().err
     assert "Unknown protocol 'modbus'" in err_proto
 
-    # 3. Unknown transport typo
+    # 3. Unknown transport typo & missing required option on 'serial' transport
     bad_transport = tmp_path / "bad_transport.yaml"
     bad_transport.write_text(
-        "devices:\n  - id: ser\n    protocol: modbus_rtu\n    transport:\n      type: serial\n",
+        "devices:\n  - id: ser\n    protocol: modbus_rtu\n    transport:\n      type: rs485_typo\n",
         encoding="utf-8",
     )
     assert cli_main(["validate", str(bad_transport)]) == 1
-    assert "Unknown transport 'serial'" in capsys.readouterr().err
+    assert "Unknown transport 'rs485_typo'" in capsys.readouterr().err
+
+    bad_serial = tmp_path / "bad_serial.yaml"
+    bad_serial.write_text(
+        "devices:\n  - id: ser\n    protocol: modbus_rtu\n    transport:\n      type: serial\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(bad_serial)]) == 1
+    assert "explicit transport option 'port'" in capsys.readouterr().err
 
     # 4. Invalid protocol_options (mt_sics precision > 6 & generic_tcp bad greeting_hex/regex)
     bad_opts = tmp_path / "bad_opts.yaml"

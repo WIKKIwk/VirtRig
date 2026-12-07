@@ -1,6 +1,7 @@
 """Virtual Hardware Knowledge Base catalog and read-only host capability diagnostics."""
 
 from virtrig.hardware.catalog import (
+    CapabilityLevel,
     HardwareCatalog,
     HardwareCategory,
     HardwareSolutionEntry,
@@ -17,6 +18,7 @@ from virtrig.hardware.doctor import (
 )
 
 __all__ = [
+    "CapabilityLevel",
     "HardwareCatalog",
     "HardwareCategory",
     "HardwareSolutionEntry",

@@ -1,4 +1,4 @@
-"""Machine-readable Virtual Hardware Solution Catalog loader and Pydantic schemas."""
+"""Machine-readable Virtual Hardware Provider Catalog loader and Pydantic schemas."""
 
 from __future__ import annotations
 
@@ -28,10 +28,11 @@ VerificationStatus = Literal[
 ]
 
 PlatformName = Literal["linux", "macos", "windows"]
+CapabilityLevel = Literal["L1", "L2", "L3"]
 
 
 class HardwareSolutionEntry(BaseModel):
-    """One verified or audited virtual hardware solution in VirtRig's Knowledge Base."""
+    """One verified or audited virtual hardware provider in VirtRig's Knowledge Base."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -40,13 +41,20 @@ class HardwareSolutionEntry(BaseModel):
     category: HardwareCategory
     platforms: list[PlatformName] = Field(min_length=1)
     interfaces: list[str] = Field(min_length=1)
+    upstream_implementation: str = Field(min_length=1)
     source_url: str = Field(min_length=1)
     latest_version: str = Field(min_length=1)
+    capability_levels: list[CapabilityLevel] = Field(default_factory=list)
+    required_dependencies: list[str] = Field(default_factory=list)
     license: str = Field(min_length=1)
+    redistribution_restrictions: str = Field(min_length=1)
     privileges: str = Field(min_length=1)
     driver_signing: str = Field(min_length=1)
+    install_instructions: str = Field(min_length=1)
+    detection_procedure: str = Field(min_length=1)
     os_enumeration: bool
     verification_status: VerificationStatus
+    independent_test_evidence: str = Field(min_length=1)
     virtrig_integration: str = Field(min_length=1)
     capabilities: list[str] = Field(min_length=1)
     limitations: list[str] = Field(min_length=1)
@@ -55,7 +63,7 @@ class HardwareSolutionEntry(BaseModel):
 
 
 class HardwareCatalog(BaseModel):
-    """Top-level machine-readable VirtRig Virtual Hardware Catalog."""
+    """Top-level machine-readable VirtRig Virtual Hardware Provider Catalog."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -77,8 +85,9 @@ class HardwareCatalog(BaseModel):
         category: str | None = None,
         platform: str | None = None,
         status: str | None = None,
+        capability_level: str | None = None,
     ) -> list[HardwareSolutionEntry]:
-        """Filter catalog solutions by category, platform, and/or verification status."""
+        """Filter catalog solutions by category, platform, status, or capability level."""
         results = list(self.solutions)
         if category is not None:
             results = [e for e in results if e.category == category]
@@ -86,6 +95,8 @@ class HardwareCatalog(BaseModel):
             results = [e for e in results if platform in e.platforms]
         if status is not None:
             results = [e for e in results if e.verification_status == status]
+        if capability_level is not None:
+            results = [e for e in results if capability_level in e.capability_levels]
         return results
 
 

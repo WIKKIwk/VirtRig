@@ -19,7 +19,11 @@ class TransportAddress:
         return (self.host, self.port)
 
     def __str__(self) -> str:
-        if self.port == 0 and self.host.startswith("/"):
+        if self.port == 0 and (
+            self.host.startswith("/")
+            or "://" in self.host
+            or self.host.upper().startswith(("COM", "\\\\.\\COM"))
+        ):
             return self.host
         return f"{self.host}:{self.port}"
 

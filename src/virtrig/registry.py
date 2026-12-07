@@ -21,6 +21,8 @@ from virtrig.state import DeviceStateStore
 from virtrig.transport.base import Transport
 from virtrig.transport.framing import FrameCodec, build_frame_codec
 from virtrig.transport.pty import PosixPtyTransport
+from virtrig.transport.serial_port import SerialPortTransport
+from virtrig.transport.socketcan import SocketCanTransport
 from virtrig.transport.tcp import AsyncioTcpTransport
 
 ProtocolFactory = Callable[[dict[str, Any]], ProtocolAdapter]
@@ -80,6 +82,33 @@ class ComponentRegistry:
                 device_id=device_id,
                 framer=framer,
                 symlink=cfg.options.get("symlink"),
+                event_bus=bus,
+                available=available,
+            ),
+        )
+        registry.register_transport(
+            "serial",
+            lambda device_id, cfg, framer, bus, available: SerialPortTransport(
+                device_id=device_id,
+                port=str(cfg.options.get("port", "")),
+                framer=framer,
+                baudrate=int(cfg.options.get("baudrate", 115200)),
+                bytesize=int(cfg.options.get("bytesize", 8)),
+                parity=str(cfg.options.get("parity", "N")),
+                stopbits=int(cfg.options.get("stopbits", 1)),
+                event_bus=bus,
+                available=available,
+            ),
+        )
+        registry.register_transport(
+            "socketcan",
+            lambda device_id, cfg, framer, bus, available: SocketCanTransport(
+                device_id=device_id,
+                interface=str(cfg.options.get("interface", "")),
+                can_fd=bool(cfg.options.get("can_fd", False)),
+                filters=cfg.options.get("filters"),
+                allow_physical=bool(cfg.options.get("allow_physical", False)),
+                recv_own_msgs=bool(cfg.options.get("recv_own_msgs", False)),
                 event_bus=bus,
                 available=available,
             ),

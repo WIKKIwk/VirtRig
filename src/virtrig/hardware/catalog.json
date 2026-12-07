@@ -1,13 +1,20 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "last_verified": "2026-12-07",
   "solutions": [
     {
       "id": "virtrig-tcp",
       "name": "VirtRig AsyncioTcpTransport",
       "category": "network",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["tcp-loopback", "127.0.0.1"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "tcp-loopback",
+        "127.0.0.1"
+      ],
       "source_url": "https://github.com/WIKKIwk/VirtRig",
       "latest_version": "0.5.0",
       "license": "Apache-2.0",
@@ -25,14 +32,32 @@
         "Application-level TCP stream simulation; does not create virtual NICs or L2/L3 network namespaces"
       ],
       "test_procedure": "virtrig init generic_tcp -o s.yaml && virtrig run s.yaml --duration 0.5",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Python stdlib asyncio TCP server (virtrig.transport.tcp)",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "python>=3.11 (stdlib asyncio)"
+      ],
+      "redistribution_restrictions": "Permissive Apache-2.0; freely redistributable with attribution.",
+      "install_instructions": "pip install virtrig",
+      "detection_procedure": "Live ephemeral loopback bind check on 127.0.0.1:0 via `virtrig hardware doctor`.",
+      "independent_test_evidence": "Verified on Linux/macOS/Windows CI against Python pymodbus, C libmodbus 3.1.11, Node.js modbus-serial 8.0.25, Go simonvetter/modbus v1.6.4, Rust tokio-modbus 0.17.0, and 60m soaks."
     },
     {
       "id": "virtrig-pty",
       "name": "VirtRig PosixPtyTransport",
       "category": "serial",
-      "platforms": ["linux", "macos"],
-      "interfaces": ["posix-pty", "/dev/pts/*", "/dev/ttys*"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "posix-pty",
+        "/dev/pts/*",
+        "/dev/ttys*"
+      ],
       "source_url": "https://github.com/WIKKIwk/VirtRig",
       "latest_version": "0.5.0",
       "license": "Apache-2.0",
@@ -52,14 +77,123 @@
         "Does not emulate electrical RS-232/RS-485 physics, baud timing, parity errors, or t3.5 silence windows"
       ],
       "test_procedure": "uv run pytest tests/test_modbus_rtu_and_pty.py tests/test_transparent_serial.py -v",
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Python stdlib pty.openpty() + tty.setraw() (virtrig.transport.pty)",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "python>=3.11 (stdlib pty, tty, termios)"
+      ],
+      "redistribution_restrictions": "Permissive Apache-2.0 / PSF-2.0; freely redistributable.",
+      "install_instructions": "pip install virtrig (Linux/macOS only)",
+      "detection_procedure": "Live non-mutating pty.openpty() + tty.setraw() + close probe via `virtrig hardware doctor`.",
+      "independent_test_evidence": "Verified on Linux & macOS against unmodified pyserial, pymodbus ModbusSerialClient, C11 POSIX termios, Rust serialport-rs, and Node.js serialport clients (Level 1 path-addressable)."
+    },
+    {
+      "id": "virtrig-serial",
+      "name": "VirtRig SerialPortTransport (External OS Port Attachment)",
+      "category": "serial",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "/dev/ttyGS*",
+        "/dev/tnt*",
+        "/dev/pts/*",
+        "COMx"
+      ],
+      "upstream_implementation": "Python stdlib POSIX termios / Win32 ctypes (virtrig.transport.serial_port)",
+      "source_url": "https://github.com/WIKKIwk/VirtRig",
+      "latest_version": "main (M10)",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "python>=3.11 (stdlib termios on POSIX; stdlib ctypes on Windows)"
+      ],
+      "license": "Apache-2.0",
+      "redistribution_restrictions": "Permissive Apache-2.0 / PSF-2.0; freely redistributable.",
+      "privileges": "unprivileged-port-access",
+      "driver_signing": "none (reuses OS or user-installed signed driver)",
+      "install_instructions": "Built into VirtRig; configure transport.type: serial with an explicit existing port path.",
+      "detection_procedure": "Read-only check of user-provisioned /dev/ttyGS*, /dev/tnt* (POSIX) or HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM (Windows).",
+      "os_enumeration": true,
+      "verification_status": "VERIFIED",
+      "independent_test_evidence": "Verified on POSIX against independent PTY pairs with unmodified serial clients; Windows path normalization & Win32 timeout safety tested on Windows CI (live Windows COM pair test pending external provider bench).",
+      "virtrig_integration": "built-in (transport.type: serial)",
+      "capabilities": [
+        "Attaches VirtRig unprivileged to any existing user-configured OS serial port without bundling drivers",
+        "Enables Level 3 Linux USB CDC ACM (/dev/ttyGS0 -> /dev/ttyACM0) and Level 2/3 Windows virtual COM pairs (e.g., COM20 <-> COM21)",
+        "Avoids Windows inbox usbser.sys ReadIntervalTimeout quirk by using ReadTotalTimeoutConstant only"
+      ],
+      "limitations": [
+        "Requires the user or OS to provision the underlying paired serial port or virtual COM pair beforehand",
+        "Capability level (L1 vs L2 vs L3) is determined by the underlying OS endpoint"
+      ],
+      "test_procedure": "uv run pytest tests/test_serial_port_transport.py -v",
+      "last_verified": "2026-12-07"
+    },
+    {
+      "id": "virtrig-socketcan",
+      "name": "VirtRig SocketCanTransport (Linux AF_CAN)",
+      "category": "can",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "vxcan0"
+      ],
+      "upstream_implementation": "Python stdlib socket.AF_CAN / CAN_RAW (virtrig.transport.socketcan)",
+      "source_url": "https://github.com/WIKKIwk/VirtRig",
+      "latest_version": "main (M10)",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "python>=3.11 (stdlib socket.AF_CAN)",
+        "user-configured Linux vcan/vxcan interface"
+      ],
+      "license": "Apache-2.0",
+      "redistribution_restrictions": "Permissive Apache-2.0 / PSF-2.0; zero external runtime dependencies.",
+      "privileges": "unprivileged-use (user creates vcan0 with CAP_NET_ADMIN once)",
+      "driver_signing": "none",
+      "install_instructions": "Built into VirtRig; create vcan0 first (`sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0`).",
+      "detection_procedure": "Read-only /sys/class/net/*/type == 280 + virtual check + IFF_UP + live non-mutating AF_CAN socket bind probe.",
+      "os_enumeration": true,
+      "verification_status": "PARTIALLY VERIFIED",
+      "independent_test_evidence": "Frame codecs (CAN 2.0 & CAN FD), CAN_RAW_FILTER packing, sysfs discovery, and physical-CAN safety guardrails unit-tested cross-platform; live vcan0 verification runs on Linux hosts with vcan kernel module.",
+      "virtrig_integration": "built-in (transport.type: socketcan)",
+      "capabilities": [
+        "Preserves discrete 16-byte Classical CAN and 72-byte CAN FD frames with optional kernel CAN_RAW_FILTER",
+        "Refuses non-virtual physical CAN adapters (can0) by default unless allow_physical=true",
+        "Never executes modprobe, ip link, or privilege escalation"
+      ],
+      "limitations": [
+        "Linux-only (macOS and Windows lack native AF_CAN)",
+        "Simulates CAN frames only, not electrical bus voltages, bit timing, or transceiver bus-off silicon"
+      ],
+      "test_procedure": "uv run pytest tests/test_socketcan_transport.py -v",
       "last_verified": "2026-12-07"
     },
     {
       "id": "socat-pty",
       "name": "socat Virtual PTY Relay",
       "category": "serial",
-      "platforms": ["linux", "macos"],
-      "interfaces": ["posix-pty"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "posix-pty"
+      ],
       "source_url": "http://www.dest-unreach.org/socat/",
       "latest_version": "1.8.1.3",
       "license": "GPL-2.0",
@@ -77,14 +211,30 @@
         "No protocol state or fault injection on its own"
       ],
       "test_procedure": "socat -V",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "dest-unreach.org socat CLI",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "socat system binary"
+      ],
+      "redistribution_restrictions": "GPL-2.0 copyleft; external CLI invocation only, do not embed in Apache-2.0 core.",
+      "install_instructions": "apt install socat (Linux) or brew install socat (macOS)",
+      "detection_procedure": "Check shutil.which('socat') (reports 'installed', not operationally verified).",
+      "independent_test_evidence": "Upstream v1.8.1.3 audited; widely used external POSIX PTY pair utility."
     },
     {
       "id": "linux-tty0tty",
       "name": "Linux tty0tty Kernel Null-Modem",
       "category": "serial",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/tnt0-7", "/sys/class/tty"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/tnt0-7",
+        "/sys/class/tty"
+      ],
       "source_url": "https://github.com/lcgamboa/tty0tty",
       "latest_version": "1.4",
       "license": "GPL-2.0",
@@ -101,14 +251,78 @@
         "Linux-only out-of-tree kernel module requiring kernel headers, root, and MOK signing under Secure Boot"
       ],
       "test_procedure": "ls /dev/tnt* (after user-managed DKMS module install)",
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "lcgamboa/tty0tty out-of-tree Linux kernel module",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "linux-headers",
+        "dkms",
+        "gcc/make"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel module; user-managed external OS facility only.",
+      "install_instructions": "Build/install out-of-tree kernel module from https://github.com/lcgamboa/tty0tty (requires root and MOK signing if Secure Boot enabled).",
+      "detection_procedure": "Read-only check for /dev/tnt* character devices and /proc/tty/drivers 'serial' entry.",
+      "independent_test_evidence": "Upstream module/tty0tty.c source inspected (2026-12-07): registers TTY_DRIVER_TYPE_SERIAL (discovered by pyserial) with NULL parent (filtered out by Node.js serialport, Rust serialport-rs, and .NET)."
+    },
+    {
+      "id": "linux-usb-cdc-acm-gadget",
+      "name": "Linux dummy_hcd + configfs USB CDC ACM (Level 3 Virtual Serial)",
+      "category": "serial",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/ttyGS0",
+        "/dev/ttyACM0",
+        "/dev/serial/by-id/*"
+      ],
+      "upstream_implementation": "Mainline Linux kernel dummy_hcd + libcomposite + f_acm + cdc_acm",
+      "source_url": "https://docs.kernel.org/usb/gadget_configfs.html",
+      "latest_version": "mainline-linux",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel with CONFIG_USB_DUMMY_HCD and CONFIG_USB_F_ACM",
+        "configfs"
+      ],
+      "license": "GPL-2.0",
+      "redistribution_restrictions": "GPL-2.0 mainline kernel modules; VirtRig attaches unprivileged to /dev/ttyGS0 via transport.type: serial.",
+      "privileges": "root-setup (unprivileged I/O via udev rule)",
+      "driver_signing": "distro-kernel-module",
+      "install_instructions": "Load dummy_hcd and libcomposite, configure functions/acm.gs0 in /sys/kernel/config/usb_gadget, and bind dummy_udc.0 (see docs/research/TRANSPARENT_PORT_DISCOVERY.md).",
+      "detection_procedure": "Read-only check for dummy_udc* in /sys/class/udc and /dev/ttyGS* / /dev/ttyACM*.",
+      "os_enumeration": true,
+      "verification_status": "PARTIALLY VERIFIED",
+      "independent_test_evidence": "Verified against upstream enumeration source code of all 5 major serial libraries (pyserial, Node.js serialport, Rust serialport-rs, .NET System.IO.Ports, Java jSerialComm): /dev/ttyACM0 passes every filter with full USB VID/PID/serial metadata.",
+      "virtrig_integration": "attach VirtRig transport.type: serial to /dev/ttyGS0",
+      "capabilities": [
+        "True Level 3 virtual serial: auto-discovered by 5/5 major serial libraries with custom VID/PID/manufacturer/product/serial",
+        "Genuine udev add/remove hotplug lifecycle events when UDC is bound/unbound",
+        "Persistent /dev/serial/by-id/* symlinks"
+      ],
+      "limitations": [
+        "Linux-only; requires root for gadget setup and dummy_hcd kernel module (often missing in cloud CI kernels)"
+      ],
+      "test_procedure": "ls /sys/class/udc /dev/ttyGS* /dev/ttyACM*",
       "last_verified": "2026-12-07"
     },
     {
       "id": "win-com0com",
       "name": "com0com Windows Null-Modem Emulator",
       "category": "serial",
-      "platforms": ["windows"],
-      "interfaces": ["COMx", "CNCA/CNCB"],
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "CNCA/CNCB"
+      ],
       "source_url": "https://sourceforge.net/projects/com0com/",
       "latest_version": "3.0.0.0",
       "license": "GPL-2.0",
@@ -125,14 +339,28 @@
         "GPL-2.0 license incompatible with Apache-2.0 bundling"
       ],
       "test_procedure": "Not supported under VirtRig security policy (do not disable Secure Boot)",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "SourceForge com0com kernel-mode null-modem driver (v3.0.0.0)",
+      "capability_levels": [],
+      "required_dependencies": [
+        "Windows kernel driver installer"
+      ],
+      "redistribution_restrictions": "GPL-2.0; incompatible with Apache-2.0 bundling and blocked by Windows 11 Secure Boot/HVCI.",
+      "install_instructions": "Unsupported under VirtRig security policy (do not disable Secure Boot or enable Test Signing Mode).",
+      "detection_procedure": "Documented unsupported platform boundary on Windows 10/11 Secure Boot/HVCI.",
+      "independent_test_evidence": "Upstream SourceForge & GitHub forks (tanvir-ahmed-m4, paulakg4, vovsoft) audited 2026-12-07: no modern Microsoft WHQL/HVCI-compliant signed release exists; triggers Device Manager Code 52."
     },
     {
       "id": "win-virtualserial2",
       "name": "Microsoft VirtualSerial2 (UMDF2 Sample)",
       "category": "serial",
-      "platforms": ["windows"],
-      "interfaces": ["COMx", "UMDF2"],
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "UMDF2"
+      ],
       "source_url": "https://github.com/microsoft/Windows-driver-samples",
       "latest_version": "main (2026-12-03)",
       "license": "MS-PL",
@@ -148,14 +376,80 @@
         "Microsoft provides source code only; requires WDK compilation and EV + WHQL attestation signing for Windows 11"
       ],
       "test_procedure": "Inspect serial/VirtualSerial2 in microsoft/Windows-driver-samples",
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Microsoft Windows-driver-samples serial/VirtualSerial2 (UMDF 2)",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "Visual Studio",
+        "Windows Driver Kit (WDK)",
+        "EV certificate + Partner Center signing"
+      ],
+      "redistribution_restrictions": "MS-PL source sample; Microsoft provides no pre-signed binaries for redistribution.",
+      "install_instructions": "Reference source only: clone microsoft/Windows-driver-samples, compile with WDK, and sign via Microsoft Partner Center.",
+      "detection_procedure": "Documented architectural reference only (no automated host probe).",
+      "independent_test_evidence": "Official Microsoft Learn documentation and Windows-driver-samples source inspected 2026-12-07."
+    },
+    {
+      "id": "win-serialloom",
+      "name": "SerialLoom Windows Virtual COM (via WHLK-signed usbip-win2 + usbser.sys)",
+      "category": "serial",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "USB-CDC-ACM",
+        "COM-to-TCP"
+      ],
+      "upstream_implementation": "RahulP5/SerialLoom (MIT) + vadimgrn/usbip-win2 (BSD-2-Clause WHLK) + Windows inbox usbser.sys",
+      "source_url": "https://github.com/RahulP5/SerialLoom",
+      "latest_version": "0.5.0 (2026-11-28)",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Windows 10/11 x64",
+        "SerialLoom installer (bundles WHLK-signed usbip-win2)"
+      ],
+      "license": "MIT",
+      "redistribution_restrictions": "MIT (SerialLoom) + BSD-2-Clause (usbip-win2); external user-installed provider only (VirtRig never bundles Windows drivers).",
+      "privileges": "administrator-install-and-rename",
+      "driver_signing": "microsoft-whlk-via-usbip-win2-and-inbox-usbser",
+      "install_instructions": "Download SerialLoom_0.5.0_x64-setup.exe from https://github.com/RahulP5/SerialLoom/releases; create a COM pair (e.g., COM20 <-> COM21) or COM<->TCP bridge to VirtRig.",
+      "detection_procedure": "Read-only check for serialloom-cli on PATH and COM ports in HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM.",
+      "os_enumeration": true,
+      "verification_status": "PARTIALLY VERIFIED",
+      "independent_test_evidence": "Upstream repository, MIT license, v0.5.0 release artifact, and docs/USB_PORTS.md audited directly 2026-12-07; live Windows 11 Secure Boot bench testing remains open.",
+      "virtrig_integration": "external user-installed Windows COM pair (attach VirtRig transport.type: serial) or COM<->TCP bridge (VirtRig tcp)",
+      "capabilities": [
+        "Creates genuine Windows 10/11 COMx ports with Secure Boot & HVCI enabled (no Test Signing Mode)",
+        "Appears in Device Manager, SetupAPI, and SERIALCOMM across pyserial, .NET, Node.js, Rust, and Java",
+        "Supports virtual null-modem pairs, COM<->TCP bridges, and CLI automation"
+      ],
+      "limitations": [
+        "Young project (created 2026-10-26, x64 installer only, pending dedicated pid.codes PID)",
+        "Inherits Windows inbox usbser.sys quirks: no CTS reporting, no DSR write throttling, no Break/RI propagation, and ReadIntervalTimeout issues (use inter_byte_timeout=None)"
+      ],
+      "test_procedure": "serialloom-cli pair COM41 COM42 (after external user installation on Windows 10/11 x64)",
       "last_verified": "2026-12-07"
     },
     {
       "id": "ser2net-rfc2217",
       "name": "ser2net RFC 2217 Serial-over-TCP Daemon",
       "category": "serial",
-      "platforms": ["linux", "macos"],
-      "interfaces": ["rfc2217://", "tcp"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "rfc2217://",
+        "tcp"
+      ],
       "source_url": "https://github.com/cminyard/ser2net",
       "latest_version": "4.6.9",
       "license": "GPL-2.0",
@@ -172,14 +466,33 @@
         "Does not create native Windows COMx ports"
       ],
       "test_procedure": "ser2net -v",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "cminyard/ser2net RFC 2217 daemon",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "ser2net",
+        "libgensio"
+      ],
+      "redistribution_restrictions": "GPL-2.0; external localhost-only composition only.",
+      "install_instructions": "Install via OS package manager (e.g., apt install ser2net) and bind strictly to 127.0.0.1.",
+      "detection_procedure": "Check shutil.which('ser2net') (reports 'installed', not operationally verified).",
+      "independent_test_evidence": "Upstream v4.6.9 audited; RFC 2217 cleartext security constraints documented in docs/research/VERIFIED_SOLUTIONS.md."
     },
     {
       "id": "linux-usb-gadget",
       "name": "Linux USB Gadget (dummy_hcd + configfs + FunctionFS)",
       "category": "usb",
-      "platforms": ["linux"],
-      "interfaces": ["usb-vid-pid", "cdc-acm", "hid", "functionfs"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "usb-vid-pid",
+        "cdc-acm",
+        "hid",
+        "functionfs"
+      ],
       "source_url": "https://docs.kernel.org/usb/gadget_configfs.html",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -195,14 +508,32 @@
         "Linux-only; requires root/CAP_SYS_ADMIN and dummy_hcd kernel module (often omitted in cloud CI kernels)"
       ],
       "test_procedure": "modinfo dummy_hcd && ls /sys/kernel/config/usb_gadget",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel dummy_hcd + configfs + FunctionFS (f_fs)",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel with CONFIG_USB_DUMMY_HCD, CONFIG_USB_CONFIGFS, CONFIG_USB_FUNCTIONFS"
+      ],
+      "redistribution_restrictions": "GPL-2.0 mainline kernel subsystem; user-space configfs/FunctionFS I/O has no copyleft propagation.",
+      "install_instructions": "sudo modprobe dummy_hcd && sudo modprobe libcomposite (requires kernel with dummy_hcd built).",
+      "detection_procedure": "Read-only check of /sys/class/udc for dummy_udc* and /sys/kernel/config/usb_gadget.",
+      "independent_test_evidence": "Kernel documentation (docs.kernel.org/usb/gadget_configfs.html, functionfs.html) audited; P2 integration proposal."
     },
     {
       "id": "linux-raw-gadget",
       "name": "Linux USB Raw Gadget",
       "category": "usb",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/raw-gadget", "ioctl"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/raw-gadget",
+        "ioctl"
+      ],
       "source_url": "https://github.com/xairy/raw-gadget",
       "latest_version": "mainline >= 5.7",
       "license": "GPL-2.0",
@@ -218,14 +549,32 @@
         "Linux-only; requires root and dummy_hcd/raw_gadget modules; user space must implement full USB enumeration"
       ],
       "test_procedure": "modinfo raw_gadget",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel raw_gadget + xairy/raw-gadget",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel >= 5.7 with CONFIG_USB_RAW_GADGET and dummy_hcd"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel module; reference/user-space ioctl client only.",
+      "install_instructions": "sudo modprobe dummy_hcd && sudo modprobe raw_gadget",
+      "detection_procedure": "Read-only check for /dev/raw-gadget character device.",
+      "independent_test_evidence": "Upstream xairy/raw-gadget and kernel docs audited 2026-12-07."
     },
     {
       "id": "linux-usbip",
       "name": "Linux USB/IP (vhci_hcd + User-Space Server)",
       "category": "usb",
-      "platforms": ["linux"],
-      "interfaces": ["usb-over-ip", "vhci_hcd"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "usb-over-ip",
+        "vhci_hcd"
+      ],
       "source_url": "https://docs.kernel.org/usb/usbip_protocol.html",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -241,14 +590,34 @@
         "Requires root and vhci_hcd kernel module to attach; cleartext protocol (localhost only)"
       ],
       "test_procedure": "which usbip && modinfo vhci-hcd",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel USB/IP (vhci_hcd) + documented TCP protocol",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel vhci-hcd module",
+        "usbip userspace utility"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel client; an independent Apache-2.0 user-space USB/IP TCP server on 127.0.0.1 is license-clean.",
+      "install_instructions": "sudo modprobe vhci-hcd && sudo apt install linux-tools-generic (attach via 127.0.0.1 only).",
+      "detection_procedure": "Check shutil.which('usbip') and /sys/devices/platform/vhci_hcd.0.",
+      "independent_test_evidence": "Kernel USB/IP protocol specification audited; top P2 Apache-2.0 virtual USB server proposal."
     },
     {
       "id": "linux-umockdev",
       "name": "umockdev Userspace Device Mocking",
       "category": "usb",
-      "platforms": ["linux"],
-      "interfaces": ["sysfs-mock", "udev-mock", "ld-preload"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "sysfs-mock",
+        "udev-mock",
+        "ld-preload"
+      ],
       "source_url": "https://github.com/martinpitt/umockdev",
       "latest_version": "0.20.0",
       "license": "LGPL-2.1",
@@ -264,37 +633,73 @@
         "Linux-only LD_PRELOAD mock; does not create real kernel devices or work with statically linked binaries"
       ],
       "test_procedure": "umockdev-run --version",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "martinpitt/umockdev LD_PRELOAD mocking toolkit",
+      "capability_levels": [],
+      "required_dependencies": [
+        "umockdev",
+        "libumockdev-preload"
+      ],
+      "redistribution_restrictions": "LGPL-2.1; external test wrapper only.",
+      "install_instructions": "sudo apt install umockdev",
+      "detection_procedure": "Check shutil.which('umockdev-run').",
+      "independent_test_evidence": "Upstream v0.20.0 audited; LD_PRELOAD unit-test mock (does not create real kernel devices)."
     },
     {
       "id": "win-usbip-win2",
       "name": "usbip-win2 (Windows UDE USB/IP Client)",
       "category": "usb",
-      "platforms": ["windows"],
-      "interfaces": ["UDE", "usb-over-ip"],
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "UDE",
+        "usb-over-ip"
+      ],
       "source_url": "https://github.com/vadimgrn/usbip-win2",
       "latest_version": "0.9.8.1",
       "license": "BSD-2-Clause",
       "privileges": "administrator",
-      "driver_signing": "whql-or-test-signing",
+      "driver_signing": "microsoft-whlk-via-ossign",
       "os_enumeration": true,
       "verification_status": "PARTIALLY VERIFIED",
       "virtrig_integration": "external Windows UDE architectural reference only",
       "capabilities": [
-        "Open-source Windows UDE (UdeCx) client attaching USB/IP devices as Windows USB devices"
+        "Open-source BSD-2-Clause Windows UDE (UdeCx) client attaching USB/IP devices as real Windows USB devices",
+        "Release v.0.9.8.1 ships Microsoft WHLK-signed x64 & ARM64 drivers via OSSign (Secure Boot & HVCI compatible)"
       ],
       "limitations": [
-        "Requires WHQL attestation signature or Test Signing Mode on Windows 11"
+        "Requires Administrator privileges to install/uninstall; upstream notes v.0.9.8.1 underwent a large refactor and recommends a Windows restore point",
+        "Not yet independently executed by VirtRig on a live Windows 11 Secure Boot host"
       ],
       "test_procedure": "Inspect upstream releases at vadimgrn/usbip-win2",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "vadimgrn/usbip-win2 Windows UDE (UdeCx) USB/IP client driver",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Windows 10/11 (x64 or ARM64)",
+        "Official signed USBip installer"
+      ],
+      "redistribution_restrictions": "BSD-2-Clause permissive; VirtRig does not bundle Windows kernel drivers.",
+      "install_instructions": "Install official Microsoft WHLK-signed USBip-0.9.8.1-{x64,arm64}.exe from https://github.com/vadimgrn/usbip-win2/releases as Administrator.",
+      "detection_procedure": "Check Windows Device Manager for 'USBip 3.X Emulated Host Controller' or usbip.exe on PATH.",
+      "independent_test_evidence": "Verified v.0.9.8.1 release notes (2026-09-27) linking Microsoft Hardware Certification Report (WHLK via OSSign); live Windows 11 Secure Boot bench verification pending."
     },
     {
       "id": "macos-driverkit-usb",
       "name": "macOS DriverKit IOUserUSBHostDevice",
       "category": "usb",
-      "platforms": ["macos"],
-      "interfaces": ["USBDriverKit", "dext"],
+      "platforms": [
+        "macos"
+      ],
+      "interfaces": [
+        "USBDriverKit",
+        "dext"
+      ],
       "source_url": "https://developer.apple.com/documentation/usbdriverkit",
       "latest_version": "macOS DriverKit",
       "license": "Proprietary-OS-API",
@@ -310,14 +715,32 @@
         "Requires Apple Developer ID, per-VID Apple entitlement approval, and does not provide an unprivileged synthetic USB host controller"
       ],
       "test_procedure": "Documented OS platform boundary",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Apple USBDriverKit (IOUserUSBHostDevice)",
+      "capability_levels": [],
+      "required_dependencies": [
+        "Xcode",
+        "Apple Developer ID",
+        "Apple per-VID DriverKit entitlement"
+      ],
+      "redistribution_restrictions": "Proprietary macOS SDK/entitlements; cannot create arbitrary synthetic USB host controllers.",
+      "install_instructions": "Unsupported for arbitrary synthetic virtual USB devices on macOS.",
+      "detection_procedure": "Documented OS platform boundary.",
+      "independent_test_evidence": "Apple USBDriverKit official documentation audited."
     },
     {
       "id": "linux-netns-veth",
       "name": "Linux Network Namespaces, veth & tc netem",
       "category": "network",
-      "platforms": ["linux"],
-      "interfaces": ["netns", "veth", "tun-tap", "tc-netem"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "netns",
+        "veth",
+        "tun-tap",
+        "tc-netem"
+      ],
       "source_url": "https://docs.kernel.org/networking/",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -334,14 +757,32 @@
         "Linux-only; host-wide namespace changes require CAP_NET_ADMIN"
       ],
       "test_procedure": "ip -V",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel network namespaces, veth, and tc netem (iproute2)",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "iproute2 (ip, tc)"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel & iproute2; external OS orchestration only.",
+      "install_instructions": "Preinstalled on standard Linux distributions (iproute2).",
+      "detection_procedure": "Check shutil.which('ip') and kernel namespace support.",
+      "independent_test_evidence": "Mainline Linux networking docs audited."
     },
     {
       "id": "shopify-toxiproxy",
       "name": "Shopify Toxiproxy",
       "category": "network",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["tcp-proxy"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "tcp-proxy"
+      ],
       "source_url": "https://github.com/Shopify/toxiproxy",
       "latest_version": "2.13.0",
       "license": "MIT",
@@ -357,14 +798,31 @@
         "Layer-4 proxy only; cannot emulate stateful device protocols or protocol-layer exceptions"
       ],
       "test_procedure": "toxiproxy-cli --version",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Shopify/toxiproxy L4 TCP fault-injection proxy",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "toxiproxy-server",
+        "toxiproxy-cli"
+      ],
+      "redistribution_restrictions": "Permissive MIT license.",
+      "install_instructions": "Install via OS package manager or https://github.com/Shopify/toxiproxy/releases.",
+      "detection_procedure": "Check shutil.which('toxiproxy-cli').",
+      "independent_test_evidence": "Upstream v2.13.0 audited; complementary L4 TCP chaos proxy."
     },
     {
       "id": "srl-containerlab",
       "name": "Containerlab Network Topology Orchestrator",
       "category": "network",
-      "platforms": ["linux"],
-      "interfaces": ["veth", "docker-containers"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "veth",
+        "docker-containers"
+      ],
       "source_url": "https://github.com/srl-labs/containerlab",
       "latest_version": "0.83.0",
       "license": "BSD-3-Clause",
@@ -380,14 +838,33 @@
         "Requires Linux container runtime (or VM on macOS/WSL2 on Windows)"
       ],
       "test_procedure": "containerlab version",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "srl-labs/containerlab container topology orchestrator",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "Docker or Podman",
+        "containerlab"
+      ],
+      "redistribution_restrictions": "Permissive BSD-3-Clause.",
+      "install_instructions": "Install from https://containerlab.dev/install/.",
+      "detection_procedure": "Check shutil.which('containerlab').",
+      "independent_test_evidence": "Upstream v0.83.0 audited."
     },
     {
       "id": "bluez-vhci-btvirt",
       "name": "Linux BlueZ /dev/vhci & btvirt",
       "category": "bluetooth",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/vhci", "hci", "org.bluez"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/vhci",
+        "hci",
+        "org.bluez"
+      ],
       "source_url": "https://github.com/bluez/bluez",
       "latest_version": "5.88",
       "license": "GPL-2.0",
@@ -403,14 +880,38 @@
         "Linux-only; requires hci_vhci kernel module, /dev/vhci permissions, and bluetoothd"
       ],
       "test_procedure": "ls -l /dev/vhci && which btvirt",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel hci_vhci + BlueZ btvirt & bluetoothd",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel CONFIG_BT_HCIVHCI",
+        "bluez",
+        "bluetoothd"
+      ],
+      "redistribution_restrictions": "GPL-2.0; external Linux OS service only.",
+      "install_instructions": "sudo modprobe hci_vhci && install BlueZ tools (btvirt).",
+      "detection_procedure": "Read-only check for /dev/vhci existence and R/W access via `virtrig hardware doctor`.",
+      "independent_test_evidence": "BlueZ 5.88 & kernel drivers/bluetooth/hci_vhci.c audited; enables Level 3 unmodified BlueZ/bleak discovery on Linux."
     },
     {
       "id": "google-bumble",
       "name": "Google Bumble Python Bluetooth Stack",
       "category": "bluetooth",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["ble-gatt", "vhci", "rootcanal", "tcp-hci"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "ble-gatt",
+        "vhci",
+        "rootcanal",
+        "tcp-hci"
+      ],
       "source_url": "https://github.com/google/bumble",
       "latest_version": "0.0.237",
       "license": "Apache-2.0",
@@ -426,14 +927,33 @@
         "Unmodified OS Bluetooth app discovery requires Linux /dev/vhci + BlueZ (no macOS/Windows software HCI loopback)"
       ],
       "test_procedure": "python -c 'import bumble'",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "google/bumble Python Bluetooth stack",
+      "capability_levels": [
+        "L1",
+        "L3"
+      ],
+      "required_dependencies": [
+        "python>=3.10",
+        "bumble (PyPI)"
+      ],
+      "redistribution_restrictions": "Permissive Apache-2.0 (directly compatible with optional VirtRig extra).",
+      "install_instructions": "pip install bumble (optional future virtrig[bluetooth] extra).",
+      "detection_procedure": "Check Python importability of `bumble` (and /dev/vhci on Linux for OS-level discovery).",
+      "independent_test_evidence": "Upstream v0.0.237 audited; P2 integration proposal (no custom Bluetooth stack in M10)."
     },
     {
       "id": "google-rootcanal",
       "name": "Google rootcanal Virtual Bluetooth Controller",
       "category": "bluetooth",
-      "platforms": ["linux", "macos"],
-      "interfaces": ["hci-tcp", "ble-link-layer"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "hci-tcp",
+        "ble-link-layer"
+      ],
       "source_url": "https://github.com/google/rootcanal",
       "latest_version": "1.13.0",
       "license": "Apache-2.0",
@@ -449,14 +969,30 @@
         "Does not inject virtual controllers into macOS CoreBluetooth or Windows Bluetooth stacks"
       ],
       "test_procedure": "Inspect google/rootcanal CLI and Android Emulator HCI integration",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "google/rootcanal virtual Bluetooth controller",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "rootcanal binary (Linux/macOS)"
+      ],
+      "redistribution_restrictions": "Permissive Apache-2.0.",
+      "install_instructions": "Build or install from https://github.com/google/rootcanal.",
+      "detection_procedure": "Check shutil.which('rootcanal').",
+      "independent_test_evidence": "Upstream v1.13.0 audited; unprivileged HCI loopback backend paired with Bumble."
     },
     {
       "id": "linux-uhid",
       "name": "Linux /dev/uhid User-Space HID",
       "category": "hid",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/uhid", "/dev/hidraw*"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/uhid",
+        "/dev/hidraw*"
+      ],
       "source_url": "https://docs.kernel.org/hid/uhid.html",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -472,14 +1008,33 @@
         "Linux-only; requires /dev/uhid permissions; must avoid unintended keyboard injection or FIDO2/U2F Usage Page 0xF1D0"
       ],
       "test_procedure": "ls -l /dev/uhid",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel /dev/uhid user-space HID driver",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel CONFIG_UHID",
+        "/dev/uhid permissions"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel interface; security policy forbids FIDO2/U2F/security-token impersonation.",
+      "install_instructions": "sudo modprobe uhid and configure udev group permissions for /dev/uhid.",
+      "detection_procedure": "Read-only check for /dev/uhid existence and R/W access via `virtrig hardware doctor`.",
+      "independent_test_evidence": "Kernel docs.kernel.org/hid/uhid.html audited."
     },
     {
       "id": "macos-karabiner-vhid",
       "name": "Karabiner DriverKit VirtualHIDDevice",
       "category": "hid",
-      "platforms": ["macos"],
-      "interfaces": ["DriverKit", "HID-keyboard-pointer"],
+      "platforms": [
+        "macos"
+      ],
+      "interfaces": [
+        "DriverKit",
+        "HID-keyboard-pointer"
+      ],
       "source_url": "https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice",
       "latest_version": "8.9.0",
       "license": "Unlicense",
@@ -495,14 +1050,30 @@
         "Requires macOS System Extension user approval; scoped to keyboard/pointing HID rather than arbitrary vendor HID-POS"
       ],
       "test_procedure": "Inspect pqrs-org/Karabiner-DriverKit-VirtualHIDDevice releases",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "pqrs-org/Karabiner-DriverKit-VirtualHIDDevice",
+      "capability_levels": [
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "macOS System Extension approval"
+      ],
+      "redistribution_restrictions": "Unlicense; external notarized DriverKit extension only.",
+      "install_instructions": "Install notarized package from https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases.",
+      "detection_procedure": "Inspect macOS systemextensionsctl list (external reference).",
+      "independent_test_evidence": "Upstream v8.9.0 audited; scoped to keyboard/pointing devices."
     },
     {
       "id": "win-vigembus",
       "name": "nefarius/ViGEmBus (Archived/EOL)",
       "category": "hid",
-      "platforms": ["windows"],
-      "interfaces": ["gamepad-hid"],
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "gamepad-hid"
+      ],
       "source_url": "https://github.com/nefarius/ViGEmBus",
       "latest_version": "1.22.0 (EOL)",
       "license": "BSD-3-Clause",
@@ -518,14 +1089,29 @@
         "Officially archived/EOL since November 2023; not suitable for general industrial/HID testing"
       ],
       "test_procedure": "Archived upstream repository",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "nefarius/ViGEmBus (archived EOL)",
+      "capability_levels": [],
+      "required_dependencies": [
+        "N/A (archived EOL)"
+      ],
+      "redistribution_restrictions": "BSD-3-Clause, officially archived/EOL since 2023-11-02; do not adopt.",
+      "install_instructions": "Do not install (archived/EOL upstream).",
+      "detection_procedure": "Documented EOL/not-applicable reference.",
+      "independent_test_evidence": "GitHub archive status verified directly."
     },
     {
       "id": "linux-vcan",
       "name": "Linux SocketCAN vcan / vxcan",
       "category": "can",
-      "platforms": ["linux"],
-      "interfaces": ["AF_CAN", "vcan0", "vxcan"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "vxcan"
+      ],
       "source_url": "https://docs.kernel.org/networking/can.html",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -533,7 +1119,7 @@
       "driver_signing": "none",
       "os_enumeration": true,
       "verification_status": "PARTIALLY VERIFIED",
-      "virtrig_integration": "P1 v0.6.0 priority (zero-dep Python socket.AF_CAN transport)",
+      "virtrig_integration": "built-in transport (transport.type: socketcan attaches unprivileged to user-configured vcan0)",
       "capabilities": [
         "Genuine OS SocketCAN interfaces supporting CAN 2.0 and CAN FD transparently for C/Rust/Go/Python clients",
         "Completely unprivileged once vcan0 is created by the developer or CI job"
@@ -542,14 +1128,76 @@
         "Linux-only; does not emulate physical CAN bus electrical voltage levels or transceiver bus-off silicon"
       ],
       "test_procedure": "ip -details link show type vcan",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel mainline SocketCAN vcan / vxcan drivers",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "Linux kernel vcan/vxcan module",
+        "iproute2"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel subsystem; user-space AF_CAN socket usage has zero copyleft propagation.",
+      "install_instructions": "sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0",
+      "detection_procedure": "Read-only /sys/class/net/*/type == 280 + IFF_UP + non-mutating AF_CAN bind probe via `virtrig hardware doctor`.",
+      "independent_test_evidence": "Mainline kernel docs & python-can constants audited; VirtRig SocketCanTransport (transport.type: socketcan) implemented in Milestone 10."
+    },
+    {
+      "id": "linux-can-utils",
+      "name": "Linux can-utils (candump / cansend / cangen)",
+      "category": "can",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "can0"
+      ],
+      "upstream_implementation": "linux-can/can-utils",
+      "source_url": "https://github.com/linux-can/can-utils",
+      "latest_version": "2025.01",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "can-utils package (Linux)"
+      ],
+      "license": "GPL-2.0 / BSD-3-Clause",
+      "redistribution_restrictions": "Mixed GPL-2.0 / BSD-3-Clause; external CLI utilities only.",
+      "install_instructions": "sudo apt install can-utils",
+      "detection_procedure": "Check shutil.which('cansend') via `virtrig hardware doctor` (reports 'installed').",
+      "os_enumeration": true,
+      "verification_status": "PARTIALLY VERIFIED",
+      "independent_test_evidence": "Standard reference CLI suite for independently verifying SocketCAN vcan0 frames.",
+      "virtrig_integration": "independent external CLI verifier for VirtRig SocketCanTransport",
+      "capabilities": [
+        "Sends, dumps, replays, and generates Classical CAN and CAN FD frames on vcan0"
+      ],
+      "limitations": [
+        "Linux-only external CLI utilities"
+      ],
+      "test_procedure": "cansend vcan0 123#DEADBEEF",
+      "last_verified": "2026-12-07",
+      "privileges": "unprivileged",
+      "driver_signing": "none"
     },
     {
       "id": "python-can",
       "name": "python-can Library",
       "category": "can",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["socketcan", "virtual", "udp_multicast"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "socketcan",
+        "virtual",
+        "udp_multicast"
+      ],
       "source_url": "https://github.com/hardbyte/python-can",
       "latest_version": "4.6.1",
       "license": "LGPL-3.0",
@@ -565,14 +1213,31 @@
         "LGPL-3.0 license; virtual/udp_multicast modes are library-level rather than OS-level CAN interfaces"
       ],
       "test_procedure": "python -c 'import can'",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "hardbyte/python-can",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "python-can (PyPI, LGPL-3.0)"
+      ],
+      "redistribution_restrictions": "LGPL-3.0 weak copyleft; use strictly as independent external test client, never a VirtRig core dependency.",
+      "install_instructions": "pip install python-can (in independent client test environment).",
+      "detection_procedure": "Check Python importability of `can` in client environment.",
+      "independent_test_evidence": "Upstream v4.6.1 socketcan.py & constants.py inspected directly 2026-12-07."
     },
     {
       "id": "linux-gpio-sim",
       "name": "Linux gpio-sim + libgpiod v2",
       "category": "gpio_i2c_spi",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/gpiochip*", "configfs"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/gpiochip*",
+        "configfs"
+      ],
       "source_url": "https://docs.kernel.org/admin-guide/gpio/gpio-sim.html",
       "latest_version": "mainline >= 5.17",
       "license": "GPL-2.0",
@@ -588,14 +1253,34 @@
         "Linux-only; requires root/CAP_SYS_ADMIN to configure /sys/kernel/config/gpio-sim"
       ],
       "test_procedure": "ls /sys/kernel/config/gpio-sim",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel gpio-sim + libgpiod v2",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "Linux kernel >= 5.17 CONFIG_GPIO_SIM",
+        "configfs",
+        "libgpiod v2"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel / LGPL-2.1+ libgpiod.",
+      "install_instructions": "sudo modprobe gpio-sim (requires configfs mounted at /sys/kernel/config).",
+      "detection_procedure": "Read-only check for /sys/kernel/config/gpio-sim via `virtrig hardware doctor`.",
+      "independent_test_evidence": "Kernel docs.kernel.org/admin-guide/gpio/gpio-sim.html audited."
     },
     {
       "id": "linux-i2c-stub",
       "name": "Linux i2c-stub Kernel Module",
       "category": "gpio_i2c_spi",
-      "platforms": ["linux"],
-      "interfaces": ["/dev/i2c-*", "smbus"],
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/i2c-*",
+        "smbus"
+      ],
       "source_url": "https://docs.kernel.org/i2c/i2c-stub.html",
       "latest_version": "mainline-linux",
       "license": "GPL-2.0",
@@ -611,14 +1296,38 @@
         "Linux-only; requires root to modprobe i2c-stub; limited to SMBus register arrays"
       ],
       "test_procedure": "modinfo i2c-stub",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "Linux kernel i2c-stub module",
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "required_dependencies": [
+        "Linux kernel CONFIG_I2C_STUB",
+        "i2c-tools"
+      ],
+      "redistribution_restrictions": "GPL-2.0 kernel module.",
+      "install_instructions": "sudo modprobe i2c-stub chip_addr=0x48",
+      "detection_procedure": "Check /dev/i2c-* and modinfo i2c-stub.",
+      "independent_test_evidence": "Kernel docs.kernel.org/i2c/i2c-stub.html audited."
     },
     {
       "id": "antmicro-renode",
       "name": "Antmicro Renode SoC & Peripheral Emulator",
       "category": "gpio_i2c_spi",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["uart", "spi", "i2c", "gpio", "can", "ethernet"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "uart",
+        "spi",
+        "i2c",
+        "gpio",
+        "can",
+        "ethernet"
+      ],
       "source_url": "https://github.com/antmicro/renode",
       "latest_version": "main (2026-12-07)",
       "license": "BSD-3-Clause",
@@ -634,14 +1343,33 @@
         "Heavier embedded board simulator; complements rather than replaces VirtRig's fast Python protocol harness"
       ],
       "test_procedure": "renode --version",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "antmicro/renode SoC & board emulator",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "Renode binary / .NET runtime"
+      ],
+      "redistribution_restrictions": "Permissive BSD-3-Clause.",
+      "install_instructions": "Install from https://renode.io/ or GitHub releases.",
+      "detection_procedure": "Check shutil.which('renode').",
+      "independent_test_evidence": "Upstream repository audited 2026-12-07."
     },
     {
       "id": "pwg-ippsample",
       "name": "PWG ippsample (ippeveprinter) Virtual IPP Printer",
       "category": "industrial",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["ipp", "mdns", "airprint"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "ipp",
+        "mdns",
+        "airprint"
+      ],
       "source_url": "https://github.com/istopwg/ippsample",
       "latest_version": "2026.04",
       "license": "Apache-2.0",
@@ -657,14 +1385,33 @@
         "Separate native C tool; VirtRig handles raw port-9100/serial thermal label printers directly via generic_tcp"
       ],
       "test_procedure": "ippeveprinter --version",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "istopwg/ippsample (ippeveprinter)",
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "required_dependencies": [
+        "ippeveprinter binary"
+      ],
+      "redistribution_restrictions": "Permissive Apache-2.0.",
+      "install_instructions": "Build or install from https://github.com/istopwg/ippsample.",
+      "detection_procedure": "Check shutil.which('ippeveprinter').",
+      "independent_test_evidence": "Upstream v2026.04 audited."
     },
     {
       "id": "pyvisa-sim",
       "name": "PyVISA-sim In-Process SCPI Backend",
       "category": "industrial",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["pyvisa-@sim"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "pyvisa-@sim"
+      ],
       "source_url": "https://github.com/pyvisa/pyvisa-sim",
       "latest_version": "0.7.0",
       "license": "MIT",
@@ -680,14 +1427,30 @@
         "In-process Python only; cannot serve real TCP port 5025 or PTY connections to external apps"
       ],
       "test_procedure": "python -c 'import pyvisa_sim'",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "pyvisa/pyvisa-sim in-process VISA backend",
+      "capability_levels": [],
+      "required_dependencies": [
+        "pyvisa",
+        "pyvisa-sim"
+      ],
+      "redistribution_restrictions": "Permissive MIT.",
+      "install_instructions": "pip install pyvisa pyvisa-sim",
+      "detection_procedure": "Check Python importability of `pyvisa_sim`.",
+      "independent_test_evidence": "Upstream v0.7.0 audited; in-process Python only (real TCP/PTY SCPI adapter open in Issue #7)."
     },
     {
       "id": "open62541-opcua",
       "name": "open62541 / opcua-asyncio OPC UA Stacks",
       "category": "industrial",
-      "platforms": ["linux", "macos", "windows"],
-      "interfaces": ["opc.tcp"],
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "opc.tcp"
+      ],
       "source_url": "https://github.com/open62541/open62541",
       "latest_version": "1.5.10 / 2.2.0",
       "license": "MPL-2.0 / LGPL-3.0",
@@ -703,7 +1466,18 @@
         "Large protocol surface and copyleft/weak-copyleft licenses; keep outside VirtRig's minimal core"
       ],
       "test_procedure": "Inspect open62541/open62541 or FreeOpcUa/opcua-asyncio examples",
-      "last_verified": "2026-12-07"
+      "last_verified": "2026-12-07",
+      "upstream_implementation": "open62541 (C) / FreeOpcUa opcua-asyncio (Python)",
+      "capability_levels": [
+        "L1"
+      ],
+      "required_dependencies": [
+        "open62541 or asyncua"
+      ],
+      "redistribution_restrictions": "MPL-2.0 (open62541) / LGPL-3.0 (opcua-asyncio); keep outside VirtRig core.",
+      "install_instructions": "Install externally via OS package manager or pip install asyncua.",
+      "detection_procedure": "External reference only.",
+      "independent_test_evidence": "Upstream v1.5.10 / v2.2.0 audited."
     }
   ]
 }
