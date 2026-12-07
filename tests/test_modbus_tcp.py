@@ -367,9 +367,7 @@ async def test_modbus_tcp_v11b3_quantity_boundaries_and_bit_packing() -> None:
 
             response = await client.write_coils(0, [True] * 1968, device_id=1)
             assert not response.isError()
-            await assert_raw_illegal_value(
-                struct.pack(">BHHB", 0x0F, 0, 1969, 247) + bytes(247)
-            )
+            await assert_raw_illegal_value(struct.pack(">BHHB", 0x0F, 0, 1969, 247) + bytes(247))
 
             for read_registers, function_code in (
                 (client.read_holding_registers, 0x03),

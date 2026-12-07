@@ -213,19 +213,13 @@ async def test_modbus_rtu_v11b3_quantity_boundaries_and_bit_packing() -> None:
                 writer.write(body + FramerRTU.compute_CRC(body).to_bytes(2, "big"))
                 await writer.drain()
                 response = await asyncio.wait_for(reader.readexactly(5), timeout=2.0)
-                assert response[:3] == bytes(
-                    [1, pdu[0] | 0x80, int(ExcCodes.ILLEGAL_VALUE)]
-                )
-                assert FramerRTU.check_CRC(
-                    response[:-2], (response[-2] << 8) | response[-1]
-                )
+                assert response[:3] == bytes([1, pdu[0] | 0x80, int(ExcCodes.ILLEGAL_VALUE)])
+                assert FramerRTU.check_CRC(response[:-2], (response[-2] << 8) | response[-1])
             finally:
                 writer.close()
                 await writer.wait_closed()
 
-        client = AsyncModbusTcpClient(
-            host=host, port=port, framer=FramerType.RTU, timeout=2.0
-        )
+        client = AsyncModbusTcpClient(host=host, port=port, framer=FramerType.RTU, timeout=2.0)
         assert await client.connect()
         try:
             for count in (8, 9, 16, 17):
@@ -245,9 +239,7 @@ async def test_modbus_rtu_v11b3_quantity_boundaries_and_bit_packing() -> None:
 
             response = await client.write_coils(0, [True] * 1968, device_id=1)
             assert not response.isError()
-            await assert_raw_illegal_value(
-                struct.pack(">BHHB", 0x0F, 0, 1969, 247) + bytes(247)
-            )
+            await assert_raw_illegal_value(struct.pack(">BHHB", 0x0F, 0, 1969, 247) + bytes(247))
 
             for read_registers, function_code in (
                 (client.read_holding_registers, 0x03),
