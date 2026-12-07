@@ -1,0 +1,65 @@
+name: Independent Cross-Language Interoperability
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    name: Independent Clients (Rust, Go, Node.js, C libmodbus)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12 & VirtRig
+        run: |
+          uv python install 3.12
+          uv sync --dev --python 3.12
+
+      - name: Install libmodbus-dev (C)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libmodbus-dev pkg-config
+
+      - name: Run C (stephane/libmodbus) interoperability suite
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror scripts/interop/c_libmodbus/interop.c \
+            $(pkg-config --cflags --libs libmodbus) -o /tmp/virtrig_libmodbus_interop
+          uv run python scripts/interop/run_interop.py /tmp/virtrig_libmodbus_interop
+
+      - name: Run Node.js (yaacov/node-modbus-serial) interoperability suite
+        run: |
+          mkdir -p /tmp/virtrig_node_interop
+          cp scripts/interop/node_client/test_interop.mjs /tmp/virtrig_node_interop/
+          cd /tmp/virtrig_node_interop
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund modbus-serial >/dev/null
+          node -p "'modbus-serial ' + require('./node_modules/modbus-serial/package.json').version + ' (' + require('./node_modules/modbus-serial/package.json').license + ')'"
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/run_interop.py node /tmp/virtrig_node_interop/test_interop.mjs
+
+      - name: Run Go (simonvetter/modbus) interoperability suite
+        run: |
+          mkdir -p /tmp/virtrig_go_interop
+          cp scripts/interop/go_client/main.go /tmp/virtrig_go_interop/
+          cd /tmp/virtrig_go_interop
+          go mod init virtrig-interop-go
+          go get github.com/simonvetter/modbus@latest
+          go list -m github.com/simonvetter/modbus
+          go build -o /tmp/virtrig_go_interop_bin .
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/run_interop.py /tmp/virtrig_go_interop_bin
+
+      - name: Run Rust (slowtec/tokio-modbus) interoperability suite
+        run: |
+          mkdir -p /tmp/virtrig_rust_interop/src
+          cp scripts/interop/rust_client/Cargo.toml /tmp/virtrig_rust_interop/
+          cp scripts/interop/rust_client/src/main.rs /tmp/virtrig_rust_interop/src/
+          cd /tmp/virtrig_rust_interop
+          cargo build --quiet
+          grep -A2 'name = "tokio-modbus"' Cargo.lock | head -n 3
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/run_interop.py /tmp/virtrig_rust_interop/target/debug/virtrig-interop-rust

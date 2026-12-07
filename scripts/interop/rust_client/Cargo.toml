@@ -1,0 +1,8 @@
+[package]
+name = "virtrig-interop-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp"] }
