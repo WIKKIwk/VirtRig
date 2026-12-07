@@ -121,6 +121,63 @@ class _Win32CommTimeouts(ctypes.Structure):
     ]
 
 
+def _configure_kernel32_prototypes(kernel32: Any) -> None:
+    """Configure explicit 64-bit-safe ctypes prototypes on Win32 ``kernel32`` functions.
+
+    Without explicit ``restype = ctypes.c_void_p`` on ``CreateFileW``, 64-bit Windows
+    truncates ``HANDLE`` return values to 32-bit signed ``c_int``, breaking both
+    ``INVALID_HANDLE_VALUE`` checks and handles above 2^31.
+    """
+    kernel32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+
+    kernel32.GetCommState.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.GetCommState.restype = ctypes.c_int
+
+    kernel32.SetCommState.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.SetCommState.restype = ctypes.c_int
+
+    kernel32.SetCommTimeouts.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.SetCommTimeouts.restype = ctypes.c_int
+
+    kernel32.ReadFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadFile.restype = ctypes.c_int
+
+    kernel32.WriteFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_void_p,
+    ]
+    kernel32.WriteFile.restype = ctypes.c_int
+
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+    kernel32.GetLastError.argtypes = []
+    kernel32.GetLastError.restype = ctypes.c_uint32
+
+    cancel_io_ex = getattr(kernel32, "CancelIoEx", None)
+    if cancel_io_ex is not None:
+        cancel_io_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cancel_io_ex.restype = ctypes.c_int
+
+
 class _PosixSerialConnection(ClientConnection):
     """Logical serial session backed by a POSIX serial file descriptor."""
 
@@ -374,12 +431,13 @@ class SerialPortTransport(Transport):
         windll = getattr(ctypes, "windll", None)
         assert windll is not None
         kernel32 = windll.kernel32
+        _configure_kernel32_prototypes(kernel32)
         win_path = normalize_windows_com_port(self._port)
         generic_rw = 0xC0000000
         open_existing = 3
         invalid_handle = ctypes.c_void_p(-1).value
         handle = kernel32.CreateFileW(win_path, generic_rw, 0, None, open_existing, 0, None)
-        if handle == invalid_handle or handle == 0:
+        if handle in (None, 0, -1, invalid_handle):
             err = kernel32.GetLastError()
             raise OSError(
                 f"Failed to open Windows serial port {self._port!r} ({win_path}, "
@@ -524,6 +582,16 @@ class SerialPortTransport(Transport):
 
             if self._win_stop_event is not None:
                 self._win_stop_event.set()
+
+            # Cancel any blocked ReadFile/WriteFile I/O on the Win32 COM handle before
+            # joining the reader thread and closing the handle (avoids stalled/locked ports).
+            if self._win_handle is not None:
+                windll = getattr(ctypes, "windll", None)
+                if windll is not None:
+                    cancel_io_ex = getattr(windll.kernel32, "CancelIoEx", None)
+                    if cancel_io_ex is not None:
+                        with contextlib.suppress(Exception):
+                            cancel_io_ex(ctypes.c_void_p(self._win_handle), None)
 
             task = self._session_task
             self._session_task = None

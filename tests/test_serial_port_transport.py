@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import sys
+from typing import Any
 
 import pytest
 
@@ -96,3 +97,68 @@ async def test_serial_port_transport_attaches_to_external_posix_device_and_prese
             os.close(master_fd)
         with contextlib.suppress(OSError):
             os.close(slave_fd)
+
+
+async def test_windows_serial_handle_prototype_and_cancel_io_ex_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify 64-bit Win32 CreateFileW failure detection and CancelIoEx -> join -> CloseHandle."""
+    import ctypes
+    import threading
+    from types import SimpleNamespace
+
+    calls: list[str] = []
+
+    class _FakeFunc:
+        def __init__(self, name: str, impl: Any) -> None:
+            self.name = name
+            self.impl = impl
+            self.argtypes: Any = None
+            self.restype: Any = None
+
+        def __call__(self, *args: Any) -> Any:
+            calls.append(self.name)
+            return self.impl(*args)
+
+    invalid_handle = ctypes.c_void_p(-1).value
+    fake_kernel32 = SimpleNamespace(
+        CreateFileW=_FakeFunc("CreateFileW", lambda *a: invalid_handle),
+        GetCommState=_FakeFunc("GetCommState", lambda *a: 1),
+        SetCommState=_FakeFunc("SetCommState", lambda *a: 1),
+        SetCommTimeouts=_FakeFunc("SetCommTimeouts", lambda *a: 1),
+        ReadFile=_FakeFunc("ReadFile", lambda *a: 0),
+        WriteFile=_FakeFunc("WriteFile", lambda *a: 1),
+        CancelIoEx=_FakeFunc("CancelIoEx", lambda *a: 1),
+        CloseHandle=_FakeFunc("CloseHandle", lambda *a: 1),
+        GetLastError=_FakeFunc("GetLastError", lambda *a: 2),
+    )
+    fake_windll = SimpleNamespace(kernel32=fake_kernel32)
+    monkeypatch.setattr(ctypes, "windll", fake_windll, raising=False)
+
+    framer = DelimiterFramer(b"\r\n")
+    transport = SerialPortTransport(device_id="win-s", port="COM20", framer=framer)
+
+    # 1. INVALID_HANDLE_VALUE (64-bit) raises OSError immediately without touching GetCommState
+    with pytest.raises(OSError, match="Win32 error=2"):
+        transport._start_windows()
+    assert fake_kernel32.CreateFileW.restype is ctypes.c_void_p
+    assert "GetCommState" not in calls
+
+    # 2. stop() invokes CancelIoEx before joining the reader thread and before CloseHandle
+    calls.clear()
+    stop_event = threading.Event()
+    transport._win_handle = 0x12345678
+    transport._win_stop_event = stop_event
+
+    def _fake_reader() -> None:
+        stop_event.wait(1.0)
+        calls.append("thread_exit")
+
+    thread = threading.Thread(target=_fake_reader)
+    thread.start()
+    transport._win_thread = thread
+
+    await transport.stop()
+    assert transport._win_handle is None
+    assert calls.index("CancelIoEx") < calls.index("CloseHandle")
+    assert calls.index("thread_exit") < calls.index("CloseHandle")
