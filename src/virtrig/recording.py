@@ -29,6 +29,7 @@ import logging
 import re
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any, Literal
@@ -606,3 +607,181 @@ class ReplayProtocolAdapter(ProtocolAdapter):
             payload=self._adapt_response(frame, resp),
             encode_frame=False,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ImportTraceReport:
+    """Summary returned after importing an external capture into VirtRig JSONL format."""
+
+    output_path: Path
+    records_written: int
+    redacted_count: int
+    skipped_packets: int
+
+
+def _extract_tshark_field(layers: dict[str, Any], field: str, nested_section: str) -> str | None:
+    """Extract a field from either ``tshark -T json -e ...`` or full ``tshark -T json`` layers."""
+    raw = layers.get(field)
+    if raw is None:
+        sec = layers.get(nested_section)
+        if isinstance(sec, dict):
+            raw = sec.get(field)
+    if isinstance(raw, list):
+        return str(raw[0]) if raw else None
+    if raw is not None:
+        return str(raw)
+    return None
+
+
+def import_tshark_json(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    device_port: int,
+    device_id: str = "imported-device",
+    redaction_rules: Sequence[RedactionRule] = (),
+    max_input_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_records: int = DEFAULT_MAX_RECORDS,
+    max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+) -> ImportTraceReport:
+    """Convert an authorized ``tshark -T json`` TCP capture into VirtRig's JSONL trace schema.
+
+    Reuses Wireshark's ``tshark`` for packet capture rather than reinventing a TCP proxy.
+    Only import captures collected with explicit authorization; never capture production
+    or sensitive traffic without permission.
+
+    Expected ``tshark`` command:
+        ``tshark -r capture.pcap -Y "tcp.payload && tcp.port == <port>" -T json \
+          -e frame.time_epoch -e tcp.stream -e tcp.srcport -e tcp.dstport -e tcp.payload``
+    """
+    if not (1 <= device_port <= 65535):
+        raise ValueError(f"device_port must be in 1..65535 (got {device_port})")
+
+    src_path = Path(input_path)
+    size = src_path.stat().st_size
+    if size > max_input_bytes:
+        raise ValueError(
+            f"Input capture {src_path} size ({size} bytes) exceeds max_input_bytes "
+            f"({max_input_bytes} bytes)"
+        )
+
+    try:
+        packets = json.loads(src_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in tshark capture {src_path}: {exc}") from exc
+
+    if not isinstance(packets, list):
+        raise ValueError("tshark JSON capture must be a top-level JSON array of packet objects")
+
+    dst_path = Path(output_path)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+
+    first_epoch: float | None = None
+    seq = 0
+    redacted_count = 0
+    skipped = 0
+    stream_req_counters: dict[str, int] = defaultdict(int)
+    stream_last_req: dict[str, int | None] = defaultdict(lambda: None)
+
+    with dst_path.open("w", encoding="utf-8") as fh:
+        for pkt in packets:
+            if seq >= max_records:
+                skipped += 1
+                continue
+            if not isinstance(pkt, dict):
+                skipped += 1
+                continue
+            source = pkt.get("_source")
+            layers = source.get("layers") if isinstance(source, dict) else pkt.get("layers")
+            if not isinstance(layers, dict):
+                skipped += 1
+                continue
+
+            payload_str = _extract_tshark_field(layers, "tcp.payload", "tcp")
+            srcport_str = _extract_tshark_field(layers, "tcp.srcport", "tcp")
+            dstport_str = _extract_tshark_field(layers, "tcp.dstport", "tcp")
+            if not payload_str or not srcport_str or not dstport_str:
+                skipped += 1
+                continue
+
+            try:
+                src_port = int(srcport_str)
+                dst_port = int(dstport_str)
+                raw_bytes = bytes.fromhex(payload_str.replace(":", "").strip())
+            except ValueError:
+                skipped += 1
+                continue
+
+            if not raw_bytes:
+                skipped += 1
+                continue
+
+            if dst_port == device_port:
+                kind = "frame.received"
+            elif src_port == device_port:
+                kind = "frame.sent"
+            else:
+                skipped += 1
+                continue
+
+            stream_id = _extract_tshark_field(layers, "tcp.stream", "tcp") or "0"
+            conn_id = f"{device_id}-stream-{stream_id}"
+
+            epoch_str = _extract_tshark_field(layers, "frame.time_epoch", "frame")
+            relative_ms = 0.0
+            if epoch_str is not None:
+                try:
+                    epoch = float(epoch_str)
+                    if first_epoch is None:
+                        first_epoch = epoch
+                    relative_ms = round(max(0.0, (epoch - first_epoch) * 1000.0), 3)
+                except ValueError:
+                    relative_ms = 0.0
+
+            frame_truncated = len(raw_bytes) > max_frame_bytes
+            if frame_truncated:
+                raw_bytes = raw_bytes[:max_frame_bytes]
+
+            redacted = False
+            for rule in redaction_rules:
+                raw_bytes, did_change = rule.apply(raw_bytes)
+                if did_change:
+                    redacted = True
+            if redacted:
+                redacted_count += 1
+
+            seq += 1
+            record: dict[str, Any] = {
+                "schema_version": TRACE_SCHEMA_VERSION,
+                "seq": seq,
+                "relative_ms": relative_ms,
+                "kind": kind,
+                "device_id": device_id,
+                "connection_id": conn_id,
+                "bytes": len(raw_bytes),
+                "hex": raw_bytes.hex(),
+                "preview": _ascii_preview(raw_bytes),
+                "redacted": redacted,
+            }
+            if frame_truncated:
+                record["frame_truncated"] = True
+
+            if kind == "frame.received":
+                stream_req_counters[conn_id] += 1
+                req_num = stream_req_counters[conn_id]
+                stream_last_req[conn_id] = req_num
+                record["request_number"] = req_num
+            else:
+                last_req = stream_last_req.get(conn_id)
+                if last_req is not None:
+                    record["request_number"] = last_req
+                    stream_last_req[conn_id] = None
+
+            fh.write(json.dumps(record) + "\n")
+
+    return ImportTraceReport(
+        output_path=dst_path,
+        records_written=seq,
+        redacted_count=redacted_count,
+        skipped_packets=skipped,
+    )

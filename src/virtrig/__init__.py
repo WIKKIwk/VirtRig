@@ -33,10 +33,12 @@ from virtrig.protocols import (
     encode_modbus_registers,
 )
 from virtrig.recording import (
+    ImportTraceReport,
     RedactionRule,
     ReplayOptions,
     ReplayProtocolAdapter,
     TrafficRecorder,
+    import_tshark_json,
     load_replay_pairs,
 )
 from virtrig.registry import ComponentRegistry, DeviceRegistry
@@ -67,6 +69,7 @@ __all__ = [
     "FaultRuleConfig",
     "FramingConfig",
     "GenericTcpAdapter",
+    "ImportTraceReport",
     "ManualClock",
     "ModbusRtuAdapter",
     "ModbusTcpAdapter",
@@ -97,6 +100,7 @@ __all__ = [
     "build_mt_sics_scale_config",
     "decode_modbus_registers",
     "encode_modbus_registers",
+    "import_tshark_json",
     "load_replay_pairs",
     "verify_adapter_contract",
 ]

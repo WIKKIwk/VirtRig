@@ -22,6 +22,7 @@ from virtrig.recording import (
     DEFAULT_MAX_RECORDS,
     RedactionRule,
     TrafficRecorder,
+    import_tshark_json,
 )
 from virtrig.registry import ComponentRegistry
 from virtrig.templates import STARTER_PROFILES
@@ -147,6 +148,42 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_MAX_FILE_BYTES,
         help=f"Maximum trace size in bytes for --record (default: {DEFAULT_MAX_FILE_BYTES})",
+    )
+
+    # virtrig import-trace <tshark.json> --device-port <port> -o <trace.jsonl>
+    p_import = subparsers.add_parser(
+        "import-trace",
+        help="Convert an authorized tshark -T json TCP capture into VirtRig JSONL format",
+    )
+    p_import.add_argument("input", help="Path to authorized tshark -T json capture file")
+    p_import.add_argument(
+        "--device-port",
+        type=int,
+        required=True,
+        help="TCP port of the captured device (classifies client->device vs device->client)",
+    )
+    p_import.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="Output VirtRig JSON Lines (.jsonl) trace file path",
+    )
+    p_import.add_argument(
+        "--device-id",
+        default="imported-device",
+        help="Device identifier to assign in imported JSONL records",
+    )
+    p_import.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        help="Regex pattern to redact from imported frame payloads (repeatable)",
+    )
+    p_import.add_argument(
+        "--max-records",
+        type=int,
+        default=DEFAULT_MAX_RECORDS,
+        help=f"Maximum JSONL records to write (default: {DEFAULT_MAX_RECORDS})",
     )
 
     return parser
@@ -284,6 +321,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_validate(args.config)
     if args.command == "plugins":
         return _cmd_plugins(as_json=args.as_json)
+    if args.command == "import-trace":
+        try:
+            rules = [RedactionRule(pattern=pat) for pat in args.redact]
+            report = import_tshark_json(
+                args.input,
+                args.output,
+                device_port=args.device_port,
+                device_id=args.device_id,
+                redaction_rules=rules,
+                max_records=args.max_records,
+            )
+        except (OSError, ValueError, ValidationError) as exc:
+            print(f"Import failed: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"IMPORTED {report.records_written} record(s) to {report.output_path} "
+            f"(redacted={report.redacted_count}, skipped={report.skipped_packets})"
+        )
+        return 0
     if args.command == "run":
         try:
             return asyncio.run(

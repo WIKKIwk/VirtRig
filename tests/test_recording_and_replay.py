@@ -18,6 +18,7 @@ from virtrig import (
     SimulationHarness,
     TrafficRecorder,
     TransportConfig,
+    import_tshark_json,
     load_replay_pairs,
 )
 from virtrig.cli import main as cli_main
@@ -429,3 +430,127 @@ async def test_recorder_and_replay_resource_limits(tmp_path: Path) -> None:
         load_replay_pairs(full_trace, max_trace_bytes=10)
     with pytest.raises(ValueError, match="max_pairs"):
         load_replay_pairs(full_trace, max_pairs=2)
+
+
+async def test_import_tshark_json_and_replay_with_independent_modbus_client(
+    tmp_path: Path,
+) -> None:
+    """Import an authorized tshark -T json Modbus TCP capture and replay over real TCP."""
+    # Realistic tshark -T json -e ... export (colon-separated hex + empty-payload ACK skipped)
+    tshark_packets = [
+        # SYN/ACK packet without tcp.payload -> skipped cleanly
+        {
+            "_source": {
+                "layers": {
+                    "frame.time_epoch": ["1700000000.000"],
+                    "tcp.stream": ["0"],
+                    "tcp.srcport": ["54321"],
+                    "tcp.dstport": ["502"],
+                }
+            }
+        },
+        # Client -> Device: Modbus TCP Read Holding Registers (addr=0, count=2, unit=1, TID=0x0007)
+        {
+            "_source": {
+                "layers": {
+                    "frame.time_epoch": ["1700000000.010"],
+                    "tcp.stream": ["0"],
+                    "tcp.srcport": ["54321"],
+                    "tcp.dstport": ["502"],
+                    "tcp.payload": ["00:07:00:00:00:06:01:03:00:00:00:02"],
+                }
+            }
+        },
+        # Device -> Client: Response [300, 400] (0x012c, 0x0190)
+        {
+            "_source": {
+                "layers": {
+                    "frame.time_epoch": ["1700000000.025"],
+                    "tcp.stream": ["0"],
+                    "tcp.srcport": ["502"],
+                    "tcp.dstport": ["54321"],
+                    "tcp.payload": ["00:07:00:00:00:07:01:03:04:01:2c:01:90"],
+                }
+            }
+        },
+    ]
+    capture_file = tmp_path / "authorized_lab.json"
+    out_trace = tmp_path / "imported.jsonl"
+    capture_file.write_text(json.dumps(tshark_packets), encoding="utf-8")
+
+    # Verify CLI `virtrig import-trace` works end-to-end
+    rc = cli_main(
+        [
+            "import-trace",
+            str(capture_file),
+            "--device-port",
+            "502",
+            "-o",
+            str(out_trace),
+            "--device-id",
+            "lab-plc",
+        ]
+    )
+    assert rc == 0
+    assert len(load_replay_pairs(out_trace, device_id="lab-plc")) == 1
+
+    # Replay imported capture against an independent AsyncModbusTcpClient (different TID)
+    replay_cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="replayed-lab",
+                protocol="replay",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={
+                    "trace_path": str(out_trace),
+                    "source_device_id": "lab-plc",
+                    "modbus_mbap_echo_tid": True,
+                },
+            )
+        ]
+    )
+    async with SimulationHarness(replay_cfg) as h:
+        host, port = h.get_address("replayed-lab")
+        cli = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+        assert await cli.connect()
+        try:
+            rd = await cli.read_holding_registers(0, count=2, device_id=1)
+            assert not rd.isError()
+            assert rd.registers == [300, 400]
+        finally:
+            cli.close()
+
+    # Verify redaction and input size cap on import_tshark_json
+    secret_pkt = [
+        {
+            "_source": {
+                "layers": {
+                    "tcp": {
+                        "tcp.stream": "1",
+                        "tcp.srcport": "55555",
+                        "tcp.dstport": "9000",
+                        "tcp.payload": b"AUTH TOKEN=LAB_SECRET_99\n".hex(),
+                    }
+                }
+            }
+        }
+    ]
+    sec_in = tmp_path / "sec.json"
+    sec_out = tmp_path / "sec.jsonl"
+    sec_in.write_text(json.dumps(secret_pkt), encoding="utf-8")
+    rep = import_tshark_json(
+        sec_in,
+        sec_out,
+        device_port=9000,
+        redaction_rules=[
+            RedactionRule(pattern=r"TOKEN=[A-Z0-9_]+", replacement="TOKEN=[REDACTED]")
+        ],
+    )
+    assert rep.records_written == 1
+    assert rep.redacted_count == 1
+    raw_out = sec_out.read_text(encoding="utf-8")
+    assert "LAB_SECRET_99" not in raw_out
+    assert b"LAB_SECRET_99".hex() not in raw_out
+
+    with pytest.raises(ValueError, match="max_input_bytes"):
+        import_tshark_json(sec_in, sec_out, device_port=9000, max_input_bytes=10)

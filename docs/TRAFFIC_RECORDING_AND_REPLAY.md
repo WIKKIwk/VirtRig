@@ -38,7 +38,15 @@ virtrig run device.yaml \
 
 # Record a scenario execution
 virtrig scenario factory.yaml --name outage_test --record outage.jsonl
+
+# Convert an AUTHORIZED external tshark -T json capture into VirtRig JSONL (zero extra deps)
+tshark -r authorized_lab.pcap -Y "tcp.payload && tcp.port == 502" \
+  -T json -e frame.time_epoch -e tcp.stream -e tcp.srcport -e tcp.dstport -e tcp.payload \
+  > authorized_lab.json
+virtrig import-trace authorized_lab.json --device-port 502 -o lab_plc.jsonl --redact "TOKEN=[A-Za-z0-9_]+"
 ```
+
+> **Authorization & safety notice:** Only capture and import traffic from lab or test devices you are explicitly authorized to monitor. Never capture production OT/ICS networks or sensitive credentials without authorization, and always review imported traces before sharing them.
 
 ---
 
