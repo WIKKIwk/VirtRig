@@ -1,55 +1,52 @@
 # Project Status (`STATUS.md`)
 
-> **Source of truth** for VirtRig (`virtrig`) implementation progress, stability audits, real-world research, CI verification results, and published releases.
+> **Source of truth** for VirtRig (`virtrig`) implementation progress, stability benchmarks, real-world research, CI verification, and release readiness.
 >
 > **Last updated:** 2026-12-07
 
 ---
 
-## 1. Current State: Milestone 5 Completed on `main` (Published PyPI Baseline: `0.4.0rc1`)
+## 1. Current State: Milestone 6 Completed on `main` — `v0.5.0rc1` Prepared (Awaiting Release Approval)
 
-> **Publication Gate:** Milestone 5 changes are verified and pushed to `origin/main`. No new Git tag, GitHub release, or PyPI publication has been created pending explicit maintainer approval. Current live PyPI release remains `virtrig==0.4.0rc1`.
+> **Publication Gate:** `v0.5.0rc1` is prepared and verified on `origin/main`. **No `v0.5.0-rc.1` Git tag, no GitHub release, no PyPI publication, and no remote GitHub issues** have been created pending explicit maintainer approval. Current live PyPI release remains `virtrig==0.4.0rc1`.
 
-| # | Milestone 5 Deliverable | Status | Reference |
+| # | Milestone 6 Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
-| 1 | Phase 1: Deep stability audit, stress/soak/backpressure/fuzz benchmarks, and 4 surgical defect fixes (`STAB-1`–`STAB-4`) | **Completed & Verified** | `docs/audits/STABILITY_REPORT.md`, `tests/test_stability_and_stress.py` |
-| 2 | Phase 2–3: 23 verified real-world GitHub issues across 7 ecosystems & proven solution mapping | **Completed** | `docs/research/REAL_WORLD_ISSUES.md`, `docs/research/VERIFIED_SOLUTIONS.md` |
-| 3 | Phase 4: Real-world regression scenario library (8 YAML scenarios across 9 failure categories + independent-client suite) | **Completed & Verified** | `examples/regression_scenarios/`, `docs/REGRESSION_SCENARIOS.md`, `tests/test_real_world_regressions.py` |
-| 4 | Phase 5: RFC 2217 feasibility evaluation (deferred core server; documented localhost-only `ser2net` + PTY composition & security boundaries) | **Evaluated & Documented** | `docs/research/VERIFIED_SOLUTIONS.md`, `docs/protocols/MODBUS_RTU_AND_SERIAL.md` |
-| 5 | Phase 6: Authorized physical-device capture import (`import_tshark_json` / `virtrig import-trace`, zero new deps, bounded & redactable) | **Completed & Verified** | `src/virtrig/recording.py`, `src/virtrig/cli.py`, `docs/TRAFFIC_RECORDING_AND_REPLAY.md`, `tests/test_recording_and_replay.py` |
-| 6 | Phase 7: Refreshed community contribution opportunities (obsolete tasks removed; 7 evidence-backed beginner/intermediate tasks) | **Completed** | `docs/CONTRIBUTION_OPPORTUNITIES.md` |
+| 1 | Extended stress ramp (`50/100/250/500` clients) + **genuine 60-minute continuous soak** (`3,286,620` ops, `0` errors) | **Completed & Verified** | `scripts/soak_benchmark.py`, `docs/audits/EXTENDED_STABILITY_REPORT.md` |
+| 2 | Independent manufacturing batching/dosing integration example (zero VirtRig imports, retries, dedup, 6 business invariants) | **Completed & Tested** | `examples/manufacturing_batcher/`, `tests/test_manufacturing_batcher.py` |
+| 3 | Community contribution audit & 7 ready-to-review local GitHub issue drafts (not opened remotely) | **Completed** | `docs/CONTRIBUTION_OPPORTUNITIES.md`, `docs/issues/` |
+| 4 | Evidence-based language-independent Control API architecture proposal (`virtrig[api]`, `starlette`+`uvicorn`, localhost-only, OpenAPI 3.1) | **Proposed** | `docs/CONTROL_API_PROPOSAL.md`, `docs/decisions/ADR-0004-control-api-architecture.md` |
+| 5 | `v0.5.0rc1` release preparation, clean wheel/sdist build tests, example verification & readiness report | **Prepared** | `docs/releases/v0.5.0-rc.1.md`, `docs/audits/RELEASE_READINESS_V0_5_0_RC1.md`, `CHANGELOG.md` |
 
 ---
 
-## 2. Verified Local Quality & Benchmark Summary (`main`)
+## 2. Verified Quality & Extended Reliability Metrics (`0.5.0rc1` on `main`)
 
-- **Lint & Format:** `ruff check .` (`0` issues), `ruff format --check .` (`107` files clean).
-- **Static Typing:** `mypy src tests examples scripts` (`0` issues across `65` source files).
-- **Test Suite (Python 3.12.13, macOS arm64):** **85 / 85 passed** in `4.82s`.
-- **Test Suite (Python 3.11.15, isolated venv, macOS arm64):** **85 / 85 passed** in `5.35s`.
-- **Phase 1 Measured Reliability Benchmarks:**
-  - Concurrency stress (40 simultaneous TCP clients, 1,500 real Modbus TCP + MT-SICS ops): `0.082 s` (`18,189 ops/s`), `0` errors.
-  - 25× repeated start/stop soak: `0.192 s`, FD delta `0`, heap delta `+40.1 KiB`, `0` lingering asyncio tasks.
-  - Backpressure isolation (stalled unread 10 ms `SIR` stream): sibling client latency `0.65 ms`, TCP `stop()` latency `0.28 ms`, PTY `stop()` latency `0.5 ms`.
-  - Seeded framer fuzzing (1,000 random malformed streams across all 5 framers): `0` hangs, `0` crashes.
-- **Dependencies & Security:** **0 new runtime dependencies** (remains 6 permissive packages: `pydantic`, `pydantic-core`, `annotated-types`, `typing-extensions`, `PyYAML`, `pymodbus`); `0` OSV vulnerabilities; `0` private paths/credentials.
-
----
-
-## 3. Published Pre-Release Baseline (`v0.4.0-rc.1` / `virtrig==0.4.0rc1`)
-
-- **GitHub Pre-Release:** `https://github.com/WIKKIwk/VirtRig/releases/tag/v0.4.0-rc.1` (Release ID `470243034`)
-- **PyPI:** `https://pypi.org/project/virtrig/0.4.0rc1/` (Trusted Publishing Run `47511818287`)
-- **Verified Checksums (PyPI == GitHub Release == Local Build):**
-  - `virtrig-0.4.0rc1-py3-none-any.whl` (`83,262` bytes): `2cb2d254865ac903d8e159d2baaa56f845a3c03fd25843d1d65d3838b8cbe3e6`
-  - `virtrig-0.4.0rc1.tar.gz` (`150,971` bytes): `b080ea7b3315fe1a80af421ce78d104e5f83b3e3aa744c99707dd694ad987b47`
+- **Lint, Format & Typing:** `ruff` clean (`125` files), `mypy` clean (`70` source files).
+- **Test Suite:** **`87 / 87` passed** on Python `3.12.13` (`5.78s`) and Python `3.11.15` (`6.26s`).
+- **Concurrency Ramp (Apple M4, 16 GiB RAM, macOS arm64, Python 3.12.13):**
+  - `50` clients: `8,122 ops/s`, `p99=2.88 ms`, `0` errors, `fd_delta=0`
+  - `100` clients: `11,066 ops/s`, `p99=4.73 ms`, `0` errors, `fd_delta=0`
+  - `250` clients: `9,306 ops/s`, `p99=24.17 ms`, `0` errors, `fd_delta=0`
+  - `500` clients: `10,522 ops/s`, `p99=27.32 ms`, `0` errors, `fd_delta=0`
+- **60-Minute Continuous Multi-Device Soak (`3,600.34 s`):** `3,286,620` real ops (`912.9 ops/s`), `14,140` fault/RST/bad-CRC cycles, **`0` unexpected errors**, `p50=2.46 ms`, `p99=5.32 ms`, steady-state Python heap `8.66 -> 9.02 MiB`, live RSS end `43.1 MiB`, `fd_delta=0`, `lingering_tasks=0`.
+- **Clean Packaging Verification (`0.5.0rc1`):** Both wheel (`Mode.STRICT` `pytest 9.2.0` + `pytest-asyncio 1.5.0`) and sdist (plain `pytest 9.2.0`) installed and passed outside the repository.
+- **Dependencies & Security:** **0 new runtime dependencies** (6 permissive packages); `0` OSV vulnerabilities; `0` private paths/credentials.
 
 ---
 
-## 4. Explicit Platform & Protocol Boundaries
+## 3. Published PyPI Baseline (`v0.4.0-rc.1` / `virtrig==0.4.0rc1`)
 
-- **Windows Virtual COM (`COMx`):** Explicitly unsupported (`UNSOLVED` without WHQL-signed kernel drivers). Use `modbus_rtu` over `tcp` or Linux/WSL containers on Windows.
-- **Electrical RS-232/RS-485 Physics:** POSIX PTYs do not emulate baud-rate bit timing, parity errors, RTS/CTS/DTR control lines, bus collisions, or Modbus RTU `t3.5` silence windows.
-- **RFC 2217:** Deferred from core (no stale `pyserial` runtime dependency); external `ser2net` on `127.0.0.1` + VirtRig PTY is documented as an unauthenticated, unencrypted localhost-only workaround.
-- **Simulated-Device Recording vs. Physical-Device Capture:** `TrafficRecorder` records simulated-device `EventBus` traffic; physical hardware captures must be collected externally with explicit authorization (e.g., `tshark`) and imported via `virtrig import-trace`.
-- **Redaction & Replay Boundaries:** `RedactionRule` is best-effort for configured patterns on recorded frames and event metadata strings; `protocol: replay` reproduces bounded exchanges and does not replace stateful protocol adapters for TLS, dynamic auth nonces, or arbitrary write-then-read state machines.
+- **GitHub Pre-Release:** `https://github.com/WIKKIwk/VirtRig/releases/tag/v0.4.0-rc.1`
+- **PyPI:** `https://pypi.org/project/virtrig/0.4.0rc1/`
+- **Checksums:** wheel `2cb2d254865ac903d8e159d2baaa56f845a3c03fd25843d1d65d3838b8cbe3e6`, sdist `b080ea7b3315fe1a80af421ce78d104e5f83b3e3aa744c99707dd694ad987b47`.
+
+---
+
+## 4. Explicit Platform & Operational Boundaries
+
+- **Windows Virtual COM (`COMx`):** Explicitly unsupported (WHQL kernel driver signing constraint); use `modbus_rtu` over `tcp` or Linux/WSL.
+- **Electrical RS-232/RS-485 & USB Hotplug:** Not emulated by POSIX PTYs.
+- **RFC 2217:** Deferred from core; external localhost-only `ser2net` composition is documented with plaintext/no-auth warnings.
+- **Control API (`virtrig[api]`):** Architecture proposal (`ADR-0004`) only; implementation awaits ADR acceptance.
+- **Single-Process Scope:** Soak and 500-client benchmarks validate local integration-test reliability on Apple M4/macOS; not a distributed WAN load generator.

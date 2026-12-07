@@ -52,8 +52,18 @@
 
 ---
 
-## 6. Milestone 6 — Polyglot Control API & Stable `v0.4.0` Release (Next Recommended)
+## 6. Milestone 6 — Production Reliability & Community Adoption (Completed on `main` — `v0.5.0rc1` Prepared)
 
-- [ ] Promote verified `v0.4.0` stable release after maintainer review and approval.
-- [ ] Lightweight optional local HTTP/JSON Control & Event Stream API (`virtrig[api]`, localhost-only) so Go/C#/Java/Node.js test runners can inject faults and assert events dynamically.
-- [ ] Additional community-contributed protocol adapters reusing proven parsers (e.g., SCPI instruments, `socat -v -x` trace importer, optional `asyncua` OPC UA extra).
+- [x] Extended stress ramp (`50/100/250/500` clients) + **genuine 60-minute continuous soak** (`3,286,620` ops, `0` errors, `fd_delta=0`, flat steady-state heap) in `scripts/soak_benchmark.py` and `docs/audits/EXTENDED_STABILITY_REPORT.md`.
+- [x] Independent manufacturing batching & dosing integration example (`examples/manufacturing_batcher/`, zero VirtRig imports, retries, commit-drop duplicate prevention, 6 business invariants).
+- [x] Community contribution audit & 7 ready-to-review local GitHub issue drafts (`docs/issues/`).
+- [x] Evidence-based language-independent Control API architecture proposal (`docs/CONTROL_API_PROPOSAL.md`, `ADR-0004`) for optional `virtrig[api]` (`starlette` + `uvicorn`, localhost-only, OpenAPI 3.1, bounded SSE).
+- [x] Prepared `v0.5.0rc1` release notes, clean wheel/sdist build checks, and `docs/audits/RELEASE_READINESS_V0_5_0_RC1.md` (awaiting explicit release approval).
+
+---
+
+## 7. Milestone 7 — Control API Implementation & Stable Release (Next Recommended)
+
+- [ ] Publish `v0.5.0-rc.1` (and subsequent stable `v0.5.0`) upon explicit maintainer approval.
+- [ ] Implement optional `virtrig[api]` Control API per accepted `ADR-0004` with polyglot client smoke tests (curl / Go / Node.js).
+- [ ] Review & selectively publish approved community GitHub issues from `docs/issues/`.
