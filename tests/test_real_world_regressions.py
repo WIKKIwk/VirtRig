@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import os
 import select
-import socket
 import struct
 import sys
 import time
@@ -67,12 +66,18 @@ async def test_scenario_1_modbus_outage_and_same_port_reconnect() -> None:
         finally:
             cli.close()
 
-        # Run outage scenario concurrently while verifying true OS ConnectionRefusedError
-        scen_task = asyncio.create_task(h.run_scenario("temporary_outage_and_recovery"))
-        await h.wait_for_event("device.connection_refused", device_id="tcp-plc", timeout=2.0)
+        # Verify true OS-level ConnectionRefusedError (non-blocking async connect with
+        # Windows-safe timeout, as Winsock retries loopback SYN for ~2s before ECONNREFUSED)
+        await h.set_refusing_connections("tcp-plc", True)
         with pytest.raises(ConnectionRefusedError):
-            socket.create_connection((host, port), timeout=1.0)
-        await scen_task
+            await asyncio.wait_for(asyncio.open_connection(host, port), timeout=5.0)
+        await h.set_refusing_connections("tcp-plc", False)
+
+        # Execute the declarative outage & same-port recovery scenario end-to-end
+        report = await h.run_scenario("temporary_outage_and_recovery")
+        assert report.steps_executed == 3
+        assert len(h.events(kind="device.connection_refused", device_id="tcp-plc")) >= 2
+        assert len(h.events(kind="device.connection_refused_cleared", device_id="tcp-plc")) >= 2
 
         # Reconnect on exact same (host, port) succeeds
         cli2 = AsyncModbusTcpClient(host=host, port=port, timeout=1.0)
