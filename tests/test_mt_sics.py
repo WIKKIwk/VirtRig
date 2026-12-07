@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from virtrig.config import EngineConfig, FaultRuleConfig
 from virtrig.devices.mt_sics import build_mt_sics_scale_config
 from virtrig.protocols.mt_sics import MT_SICS_COMMANDS
@@ -123,6 +125,55 @@ async def test_mt_sics_weighing_gross_net_tare_zero_and_limits() -> None:
 
             harness.set_state("bench-scale", {"gross_weight": -25.0})
             assert await _send_sics(reader, writer, "S") == "S -"
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+@pytest.mark.parametrize(
+    ("precision", "unit", "gross", "net", "expected_gross", "expected_net"),
+    [
+        (0, "mg", 12.0, 7.0, b"S S         12 mg\r\n", b"S S         -5 mg\r\n"),
+        (4, "kg", 12.3456, 7.1234, b"S S    12.3456 kg\r\n", b"S S    -5.2222 kg\r\n"),
+    ],
+)
+async def test_mt_sics_weight_field_edges(
+    precision: int,
+    unit: str,
+    gross: float,
+    net: float,
+    expected_gross: bytes,
+    expected_net: bytes,
+) -> None:
+    scale_cfg = build_mt_sics_scale_config(
+        "edge-scale",
+        unit=unit,
+        precision=precision,
+        max_capacity=20.0,
+        min_capacity=-2.0,
+        initial_gross_weight=gross,
+        initial_stable=True,
+    )
+
+    async with SimulationHarness(EngineConfig(devices=[scale_cfg])) as harness:
+        host, port = harness.get_address("edge-scale")
+        reader, writer = await asyncio.open_connection(host, port)
+        try:
+
+            async def weigh() -> bytes:
+                writer.write(b"S\r\n")
+                await writer.drain()
+                return await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=2.0)
+
+            assert await weigh() == expected_gross
+            assert (await _send_sics(reader, writer, "T")).startswith("T S ")
+            harness.set_state("edge-scale", {"gross_weight": net})
+            assert await weigh() == expected_net
+
+            harness.set_state("edge-scale", {"gross_weight": 21.0})
+            assert await weigh() == b"S +\r\n"
+            harness.set_state("edge-scale", {"gross_weight": -3.0})
+            assert await weigh() == b"S -\r\n"
         finally:
             writer.close()
             await writer.wait_closed()
