@@ -35,12 +35,14 @@ VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>`, `/dev/pts/
 ### From PyPI (`pip` or `uv`)
 
 ```bash
+# Latest stable release (v0.5.0)
 pip install virtrig
-# or pin the current published stable release:
-pip install "virtrig==0.5.0"
+
+# Pre-release candidate v0.6.0rc1 (adds virtrig hardware CLI/catalog, transport.type: serial, and transport.type: socketcan)
+pip install --pre "virtrig==0.6.0rc1"
 ```
 
-> **Release note (`v0.5.0` vs. `v0.6.0rc1` / `main`):** The current stable PyPI package is **`virtrig==0.5.0`** (covering `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, recording/redaction, and `pytest11`). Capabilities added in Milestones 9–11 (`virtrig hardware list|doctor|show`, `transport.type: serial`, and `transport.type: socketcan`) are staged for **`v0.6.0rc1`** on `main` (install from GitHub below until `0.6.0rc1` is published on PyPI).
+> **Stable (`v0.5.0`) vs. Pre-Release (`v0.6.0rc1`):** `pip install virtrig` installs the stable **`v0.5.0`** package (`tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, recording/redaction, and `pytest11`). Capabilities added in Milestones 9–11 (`virtrig hardware list|doctor|show`, `transport.type: serial`, and `transport.type: socketcan`) are available now via `pip install --pre "virtrig==0.6.0rc1"` (and on `main`).
 
 ### From GitHub (latest `main`)
 
@@ -236,7 +238,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 - **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
 - **Virtual Hardware Knowledge Base (`docs/hardware/`):** [`docs/hardware/README.md`](docs/hardware/README.md), [`COMPATIBILITY_MATRIX.md`](docs/hardware/COMPATIBILITY_MATRIX.md), [`SOLUTION_REGISTRY.md`](docs/hardware/SOLUTION_REGISTRY.md), [`SECURITY_AND_PRIVILEGES.md`](docs/hardware/SECURITY_AND_PRIVILEGES.md), [`SERIAL.md`](docs/hardware/SERIAL.md), [`USB.md`](docs/hardware/USB.md), [`NETWORK.md`](docs/hardware/NETWORK.md), [`BLUETOOTH.md`](docs/hardware/BLUETOOTH.md), [`HID.md`](docs/hardware/HID.md), [`CAN.md`](docs/hardware/CAN.md), [`GPIO_I2C_SPI.md`](docs/hardware/GPIO_I2C_SPI.md), [`INDUSTRIAL.md`](docs/hardware/INDUSTRIAL.md)
 - **Protocols & Recording:** [`docs/protocols/MODBUS_TCP.md`](docs/protocols/MODBUS_TCP.md), [`docs/protocols/MODBUS_RTU_AND_SERIAL.md`](docs/protocols/MODBUS_RTU_AND_SERIAL.md), [`docs/protocols/MT_SICS.md`](docs/protocols/MT_SICS.md), [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md)
-- **Reliability, Interoperability & Evidence:** [`docs/audits/STABLE_RELEASE_READINESS.md`](docs/audits/STABLE_RELEASE_READINESS.md), [`docs/audits/CROSS_PLATFORM_RELIABILITY.md`](docs/audits/CROSS_PLATFORM_RELIABILITY.md), [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
+- **Reliability, Interoperability & Evidence:** [`docs/audits/STABLE_RELEASE_READINESS.md`](docs/audits/STABLE_RELEASE_READINESS.md), [`docs/audits/CROSS_PLATFORM_RELIABILITY.md`](docs/audits/CROSS_PLATFORM_RELIABILITY.md), [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md), [`docs/audits/RELEASE_VERIFICATION_V0_6_0_RC1.md`](docs/audits/RELEASE_VERIFICATION_V0_6_0_RC1.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
 - **Write your first adapter:** [`docs/TUTORIAL_FIRST_ADAPTER.md`](docs/TUTORIAL_FIRST_ADAPTER.md) & [`docs/PLUGIN_DEVELOPMENT.md`](docs/PLUGIN_DEVELOPMENT.md)
 - **Contributor & release guides:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`good first issue` tracker](https://github.com/WIKKIwk/VirtRig/labels/good%20first%20issue), [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md), [`docs/CONTRIBUTION_OPPORTUNITIES.md`](docs/CONTRIBUTION_OPPORTUNITIES.md), [`docs/RELEASING.md`](docs/RELEASING.md), [`SECURITY.md`](SECURITY.md), [`STATUS.md`](STATUS.md)
 

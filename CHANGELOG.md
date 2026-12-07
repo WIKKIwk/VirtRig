@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.6.0-rc.1] - 2026-12-07 (Release Candidate — Staged on `main`)
+## [0.6.0-rc.1] - 2026-12-07 (Public Release Candidate)
 
-Release candidate consolidating Milestones 9–11: Virtual Hardware Ecosystem knowledge base & schema 2.0 catalog (`35` providers), 6-state `virtrig hardware doctor`, stdlib `SerialPortTransport` (`transport.type: serial`) and `SocketCanTransport` (`transport.type: socketcan`), 7-language transparent serial and Linux `vcan0` interoperability, 3 verified technical tutorials, and community onboarding improvements.
+Published on [PyPI (`virtrig==0.6.0rc1`)](https://pypi.org/project/virtrig/0.6.0rc1/) and [GitHub Pre-Release (`v0.6.0-rc.1`)](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.6.0-rc.1) via OIDC Trusted Publishing while preserving `v0.5.0` as the stable release. Consolidates Milestones 9–11: Virtual Hardware Ecosystem knowledge base & schema 2.0 catalog (`35` providers), 6-state `virtrig hardware doctor`, stdlib `SerialPortTransport` (`transport.type: serial`) and `SocketCanTransport` (`transport.type: socketcan`), 7-language transparent serial and Linux `vcan0` interoperability, 3 verified technical tutorials, and community onboarding improvements.
 
 ### Added
 - **Community Growth, Discovery Research & Verified Practical Tutorials (`docs/tutorials/`, `examples/tutorials/`, `docs/issues/08`–`19`, `docs/research/`, `docs/submissions/`):** Added 3 independently verified technical tutorials (Modbus TCP without a physical PLC, serial MT-SICS weighing scale over POSIX PTY, and Linux SocketCAN `vcan0` integration testing with `tests/test_tutorials.py`), 12 reviewed multi-language contributor issues published on GitHub (`#10`–`#21`), an Up For Grabs submission (`up-for-grabs/up-for-grabs.net#6604`), developer demand & discovery platform audits, an explicit 5-tier Capability Maturity Matrix in `README.md`, zero-core-edit contributor tracks in `CONTRIBUTING.md`, and `.github/ISSUE_TEMPLATE/hardware_catalog_entry.yml`.

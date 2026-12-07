@@ -3,7 +3,7 @@
 **Snapshot Date:** 2026-12-07 (UTC, updated during Milestone 12)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
-**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable non-prerelease published `2026-12-07T10:32:12Z`; `v0.6.0rc1` staged locally pending approval)
+**Latest Published Releases:** Stable **`v0.5.0`** (`pip install virtrig`, published `2026-12-07T10:32:12Z`) + Pre-Release **`v0.6.0-rc.1`** (`pip install --pre "virtrig==0.6.0rc1"`, published `2026-12-07` via OIDC Run `#47846360027`)
 
 ---
 
@@ -30,7 +30,7 @@ VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 
 | External Merged PRs | `2` (`#8`, `#9`) | Both independently verified through CI and merged cleanly |
 | Open Community Issues | `17` (`#3`–`#7`, `#10`–`#21`) | All preserved open for external contributors (`6` labeled `good first issue`, `17` labeled `help wanted`); `2` issues closed (`#1`, `#2`) |
 | Repository Topics | `18 / 20` | Updated in Milestone 12 (`+serial-port`, `+virtual-serial-port`, `+socketcan`, `+can-bus`, `+plc`, `+pytest`) |
-| Contributor Discovery Submissions | Up For Grabs [PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604) (`open`, all CI checks green); CodeTriage pending maintainer OAuth | First external discovery platform listing submitted; `goodfirstissue.dev` deferred until `>= 10` contributors |
+| Contributor Discovery Submissions | **CodeTriage:** **LIVE** (<https://www.codetriage.com/wikkiwk/virtrig>, verified `HTTP 200`); **Up For Grabs:** [PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604) (`open`, `mergeable=True`, all CI checks green, awaiting upstream review) | Active discovery channels established; `goodfirstissue.dev` remains deferred until `>= 10` contributors |
 | Traffic Views (14-day window) | `27` total / `23` unique | Recorded on `2026-12-05`; `2026-12-06`/`07` daily rollups pending GitHub aggregation |
 | Traffic Clones (14-day window) | `189` total / `53` unique (`2026-12-05`: `178`/`46`; `2026-12-06`: `11`/`7`) | **Predominantly automated CI runners** (13-job GitHub Actions CI matrix + interop workflows across pushes) and maintainer runs—**not 53 external developers** |
 | Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, aggregator, or forum referrals yet |
@@ -40,7 +40,8 @@ VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 
 
 | Release Tag | Pre-Release | Published (UTC) | Asset Downloads (`whl` / `tar.gz` / `SHA256SUMS.txt`) | Attribution |
 | :--- | :---: | :--- | :---: | :--- |
-| `v0.5.0` | **No (Stable)** | `2026-12-07T10:32:12Z` | `3` / `4` / `2` | Maintainer checksum/acceptance verification + automated release indexers |
+| `v0.6.0-rc.1` | Yes (RC) | `2026-12-07` | Newly published (`GitHub == PyPI == SHA256SUMS.txt` verified) | Post-publish verification |
+| `v0.5.0` | **No (Stable / Latest)** | `2026-12-07T10:32:12Z` | `3` / `4` / `2` | Maintainer checksum/acceptance verification + automated release indexers |
 | `v0.5.0-rc.1` | Yes | `2026-12-07T07:32:05Z` | `2` / `2` / `1` | Automated/maintainer verification |
 | `v0.4.0-rc.1` | Yes | `2026-12-05T10:57:14Z` | `3` / `3` / `2` | Automated/maintainer verification |
 | `v0.3.0-rc.1` | Yes | `2026-12-05T08:59:47Z` | `2` / `2` / `1` | Automated/maintainer verification |

@@ -13,8 +13,8 @@
 | Platform / Directory | Official URL | VirtRig Qualifies Today? | External PR / App Needed? | Primary Blocker (If Any) | Priority |
 | :--- | :--- | :---: | :---: | :--- | :---: |
 | **GitHub Explore / Topics / `/contribute`** | <https://github.com/WIKKIwk/VirtRig/contribute> | **Yes (Active)** | No (automatic) | Open additional approved `good first issue` tasks & optional 6 new repo topics | **P0** |
-| **Up For Grabs** | <https://up-for-grabs.net/> | **Yes** | Yes (PR to `up-for-grabs/up-for-grabs.net`) | Maintainer approval to open PR (recommended after publishing 2–4 more beginner issues so `good first issue` count >= 4) | **P0** |
-| **CodeTriage** | <https://www.codetriage.com/> | **Yes** | Yes (OAuth signup + add repo) | Maintainer manual login with GitHub OAuth | **P1** |
+| **Up For Grabs** | <https://up-for-grabs.net/> | **Submitted ([PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604))** | Yes (PR open, all CI checks green) | Awaiting upstream maintainer review | **P0** |
+| **CodeTriage** | <https://www.codetriage.com/wikkiwk/virtrig> | **Live (Registered)** | Completed via maintainer OAuth | None — publicly listed (`HTTP 200`) | **P1** |
 | **GoodFirstIssues.com** | <https://goodfirstissues.com/> | **Automatic (Indexing)** | No (crawls GitHub `good first issue`) | Maintain >= 3–5 fresh, well-scoped `good first issue` tickets | **P1** |
 | **Good First Issue (`goodfirstissue.dev`)** | <https://goodfirstissue.dev/> | **No (Not Yet)** | Yes (Google Form via `DeepSourceCorp/good-first-issue`) | **Hard blockers:** Requires **>= 10 contributors** (VirtRig currently has `3`) and **>= 3 open `good first issue` tickets** (VirtRig currently has `2`: `#3`, `#4`) | **P2 (Deferred)** |
 | **`awesome-canbus` (`iDoka/awesome-canbus`)** | <https://github.com/iDoka/awesome-canbus> | **Partial** | Yes (PR) | Best submitted after `SocketCanTransport` is released in PyPI (`v0.6.0+`) alongside the verified `vcan0` tutorial | **P2** |

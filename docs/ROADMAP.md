@@ -114,18 +114,17 @@
 
 ---
 
-## 12. Milestone 12 — Community Launch & `v0.6.0-rc.1` Preparation (Completed on `main`)
+## 12. Milestone 12 — Community Launch & `v0.6.0-rc.1` Publication (Completed)
 
 - [x] Published all 12 reviewed multi-language contribution opportunities on GitHub as Issues `#10`–`#21` (`17` total open issues including `6` `good first issue` tickets; `#3`–`#7` preserved untouched).
 - [x] Updated GitHub repository topics (`18 / 20`, adding `serial-port`, `virtual-serial-port`, `socketcan`, `can-bus`, `plc`, `pytest`).
-- [x] Submitted legitimate Up For Grabs project listing PR ([`up-for-grabs/up-for-grabs.net#6604`](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604), all CI checks passing) and verified CodeTriage manual GitHub OAuth registration flow.
-- [x] Audited and prepared `v0.6.0rc1` release candidate: fixed Win32 64-bit `CreateFileW` prototypes (`V06-1`) and `CancelIoEx` teardown (`V06-2`) in `SerialPortTransport`, verified `catalog.json` inclusion in wheel/sdist, verified clean installs and `0.5.0` → `0.6.0rc1` upgrade, and published `docs/audits/RELEASE_READINESS_V0_6_0_RC1.md` & `docs/releases/v0.6.0-rc.1.md` (awaiting maintainer approval to tag and publish).
+- [x] Submitted Up For Grabs project listing PR ([`up-for-grabs/up-for-grabs.net#6604`](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604), `open`, all CI checks green) and verified live **CodeTriage** listing (<https://www.codetriage.com/wikkiwk/virtrig>, `HTTP 200`).
+- [x] Hardened `SerialPortTransport` (`V06-1` 64-bit `CreateFileW` prototypes & `V06-2` `CancelIoEx` teardown), aligned `release.yml` `mypy` scope (`05fdc54`), published **`v0.6.0-rc.1`** on PyPI (`virtrig==0.6.0rc1`) and GitHub Pre-Release while preserving `v0.5.0` as stable, and passed isolated post-publish install/upgrade verification (`docs/audits/RELEASE_VERIFICATION_V0_6_0_RC1.md`).
 
 ---
 
-## 13. Next Recommended Steps (Maintainer-Approved Publication & `v0.6.0`)
+## 13. Next Recommended Steps (`v0.6.0` Stable & Community Growth)
 
-- [ ] **Publish `v0.6.0-rc.1` (After Maintainer Approval):** Push Git tag `v0.6.0-rc.1` to trigger `.github/workflows/release.yml` (PyPI Trusted Publishing OIDC + GitHub Pre-Release), then verify `pip install --pre virtrig==0.6.0rc1`.
-- [ ] **CodeTriage Registration (Maintainer OAuth):** Sign into `https://www.codetriage.com/repos/new?name=virtrig&user_name=wikkiwk` with GitHub OAuth and add `WIKKIwk/VirtRig`.
+- [ ] **Monitor `v0.6.0-rc.1` Feedback & Prepare `v0.6.0` Stable:** Gather pre-release feedback and promote `v0.6.0` stable once maintainer approves.
 - [ ] **Community Support:** Respond to Up For Grabs PR `#6604` reviewer feedback (if any) and review external contributor PRs on Issues `#3`–`#7` and `#10`–`#21`.
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
