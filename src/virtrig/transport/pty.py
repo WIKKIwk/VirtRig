@@ -174,11 +174,30 @@ class PosixPtyTransport(Transport):
             self._loop = asyncio.get_running_loop()
 
             master_fd, slave_fd = pty.openpty()
+            created_symlink = False
             try:
                 tty.setraw(slave_fd)
                 os.set_blocking(master_fd, False)
                 slave_path = os.ttyname(slave_fd)
+
+                display_path = slave_path
+                if self._symlink_target is not None:
+                    self._symlink_target.parent.mkdir(parents=True, exist_ok=True)
+                    if self._symlink_target.is_symlink():
+                        self._symlink_target.unlink()
+                    elif self._symlink_target.exists():
+                        raise FileExistsError(
+                            f"Refusing to overwrite existing non-symlink path "
+                            f"{self._symlink_target} for PTY device {self._device_id!r}"
+                        )
+                    os.symlink(slave_path, self._symlink_target)
+                    created_symlink = True
+                    display_path = str(self._symlink_target)
             except Exception:
+                if created_symlink and self._symlink_target is not None:
+                    with contextlib.suppress(OSError):
+                        if self._symlink_target.is_symlink():
+                            self._symlink_target.unlink()
                 with contextlib.suppress(OSError):
                     os.close(master_fd)
                 with contextlib.suppress(OSError):
@@ -188,15 +207,7 @@ class PosixPtyTransport(Transport):
             self._master_fd = master_fd
             self._slave_fd = slave_fd
             self._slave_path = slave_path
-
-            display_path = slave_path
-            if self._symlink_target is not None:
-                self._symlink_target.parent.mkdir(parents=True, exist_ok=True)
-                if self._symlink_target.is_symlink() or self._symlink_target.exists():
-                    self._symlink_target.unlink()
-                os.symlink(slave_path, self._symlink_target)
-                self._created_symlink = True
-                display_path = str(self._symlink_target)
+            self._created_symlink = created_symlink
 
             self._bound_address = TransportAddress(host=display_path, port=0)
             self._loop.add_reader(master_fd, self._on_master_readable)

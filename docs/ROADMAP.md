@@ -82,8 +82,18 @@
 
 ---
 
-## 9. Next Recommended Steps (`v0.6.0` Planning)
+## 9. Milestone 9 — Universal Virtual Hardware Ecosystem Foundation (Completed on `main`)
 
-- [ ] Review and support external community contributions on open Issues `#1`, `#3`–`#7` (including optional `virtrig[api]` per `ADR-0004`).
-- [ ] Optionally extend independent interoperability suite to C# (`NModbus`) and Java (`digitalpetri/modbus`) for `v0.6.0+`.
-- [ ] Gather real external developer feedback on stable `v0.5.0` before planning `v0.6.0` or `v1.0.0`.
+- [x] Conducted live solution archaeology across Serial, USB, Network, Bluetooth, HID, CAN, GPIO/I2C/SPI, and Industrial virtualization ecosystems (verifying upstream repos, versions, licenses, privileges, driver-signing constraints, and EOL status).
+- [x] Created the structured **Virtual Hardware Knowledge Base** (`docs/hardware/`) with cross-platform `COMPATIBILITY_MATRIX.md`, `SOLUTION_REGISTRY.md`, `SECURITY_AND_PRIVILEGES.md`, category guides, and bundled machine-readable `src/virtrig/hardware/catalog.json`.
+- [x] Evaluated unified Virtual Hardware Provider architecture and prioritized implementation roadmap in `docs/decisions/ADR-0005-virtual-hardware-provider-architecture.md`.
+- [x] Audited transparent virtual serial communication with unmodified `pyserial`, `pymodbus` `ModbusSerialClient`, C11 `termios`, and Node.js clients; fixed `PosixPtyTransport` non-symlink overwrite and startup FD-leak defects with real-OS regression tests (`tests/test_transparent_serial.py`).
+- [x] Implemented read-only, zero-dependency `virtrig hardware list`, `virtrig hardware doctor`, and `virtrig hardware show <id>` diagnostics (`src/virtrig/hardware/`).
+
+---
+
+## 10. Next Recommended Steps (`v0.6.0` Planning)
+
+- [ ] **P1 — Linux SocketCAN `vcan` Transport:** Zero-dependency `socket.AF_CAN` transport attaching unprivileged to user/CI-provisioned `vcan0` interfaces with real Linux CI verification.
+- [ ] **Community Contributions:** Review and support external contributor PRs on open Issues `#1`, `#3`–`#7` (including optional `virtrig[api]` per `ADR-0004`, `virtrig init modbus_rtu`, `socat` importer, SCPI adapter) and new `docs/hardware/` recipes.
+- [ ] **P2 — Optional Linux / Cross-Platform Provider Extras:** Evaluate optional `virtrig[bluetooth]` reusing Google `Bumble` (`Apache-2.0`), opt-in Linux `/dev/uhid` raw HID-POS (excluding security tokens), and C# (`NModbus`) / Java (`digitalpetri/modbus`) interop.

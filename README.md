@@ -71,9 +71,11 @@ docker run --rm -p 9100:9100 virtrig:local run examples/profiles/generic_tcp.yam
 Works anywhere after `pip install` — no repository checkout required:
 
 ```bash
-# Check installed version and available components
+# Check installed version, available components, and host virtual hardware capabilities
 virtrig --version
 virtrig plugins
+virtrig hardware doctor
+virtrig hardware list --category serial
 
 # Scaffold a starter YAML device profile (generic_tcp, modbus_tcp, or mt_sics)
 virtrig init generic_tcp -o my_sensor.yaml
@@ -216,6 +218,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 ## Documentation & Contributing
 
 - **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
+- **Virtual Hardware Knowledge Base (`docs/hardware/`):** [`docs/hardware/README.md`](docs/hardware/README.md), [`COMPATIBILITY_MATRIX.md`](docs/hardware/COMPATIBILITY_MATRIX.md), [`SOLUTION_REGISTRY.md`](docs/hardware/SOLUTION_REGISTRY.md), [`SECURITY_AND_PRIVILEGES.md`](docs/hardware/SECURITY_AND_PRIVILEGES.md), [`SERIAL.md`](docs/hardware/SERIAL.md), [`USB.md`](docs/hardware/USB.md), [`NETWORK.md`](docs/hardware/NETWORK.md), [`BLUETOOTH.md`](docs/hardware/BLUETOOTH.md), [`HID.md`](docs/hardware/HID.md), [`CAN.md`](docs/hardware/CAN.md), [`GPIO_I2C_SPI.md`](docs/hardware/GPIO_I2C_SPI.md), [`INDUSTRIAL.md`](docs/hardware/INDUSTRIAL.md)
 - **Protocols & Recording:** [`docs/protocols/MODBUS_TCP.md`](docs/protocols/MODBUS_TCP.md), [`docs/protocols/MODBUS_RTU_AND_SERIAL.md`](docs/protocols/MODBUS_RTU_AND_SERIAL.md), [`docs/protocols/MT_SICS.md`](docs/protocols/MT_SICS.md), [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md)
 - **Reliability, Interoperability & Evidence:** [`docs/audits/STABLE_RELEASE_READINESS.md`](docs/audits/STABLE_RELEASE_READINESS.md), [`docs/audits/CROSS_PLATFORM_RELIABILITY.md`](docs/audits/CROSS_PLATFORM_RELIABILITY.md), [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
 - **Write your first adapter:** [`docs/TUTORIAL_FIRST_ADAPTER.md`](docs/TUTORIAL_FIRST_ADAPTER.md) & [`docs/PLUGIN_DEVELOPMENT.md`](docs/PLUGIN_DEVELOPMENT.md)

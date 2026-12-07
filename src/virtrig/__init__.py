@@ -21,6 +21,14 @@ from virtrig.devices import (
 from virtrig.engine import SimulationEngine
 from virtrig.events import Event, EventBus
 from virtrig.faults import FaultInjectionEngine, FaultModel, FaultPlan
+from virtrig.hardware import (
+    HardwareCatalog,
+    HardwareSolutionEntry,
+    HostHardwareReport,
+    ProviderDiagnostic,
+    diagnose_host_hardware,
+    load_hardware_catalog,
+)
 from virtrig.protocols import (
     GenericTcpAdapter,
     ModbusRtuAdapter,
@@ -69,6 +77,9 @@ __all__ = [
     "FaultRuleConfig",
     "FramingConfig",
     "GenericTcpAdapter",
+    "HardwareCatalog",
+    "HardwareSolutionEntry",
+    "HostHardwareReport",
     "ImportTraceReport",
     "ManualClock",
     "ModbusRtuAdapter",
@@ -76,6 +87,7 @@ __all__ = [
     "MtSicsScaleAdapter",
     "ProtocolAdapter",
     "ProtocolResponse",
+    "ProviderDiagnostic",
     "RedactionRule",
     "ReplayOptions",
     "ReplayProtocolAdapter",
@@ -99,8 +111,10 @@ __all__ = [
     "build_modbus_tcp_device_config",
     "build_mt_sics_scale_config",
     "decode_modbus_registers",
+    "diagnose_host_hardware",
     "encode_modbus_registers",
     "import_tshark_json",
+    "load_hardware_catalog",
     "load_replay_pairs",
     "verify_adapter_contract",
 ]

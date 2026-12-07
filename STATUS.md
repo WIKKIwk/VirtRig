@@ -22,9 +22,16 @@
   - Fixed 5 independently reproduced defects (`REL-1`–`REL-5`: deep `virtrig validate` & strict `extra="forbid"` with documented RC upgrade note, piped `READY` flushing, clean CLI diagnostics, and `SyncSimulationHarness` thread-safe reads/parity) with regression coverage (`93 / 93` pytest tests).
   - Closed both Milestone 7 cross-platform reliability open items in Run [`#47791616532`](https://github.com/WIKKIwk/VirtRig/actions/runs/47791616532): observed flat Linux `VmRSS` (`+4 KiB` net over min 4–10 without `tracemalloc`) and flat Windows Working Set (`33.1–34.2 MiB`) with `handle_delta = 0` on stress ramps and `-1` post-soak (`2.44M` ops). *(Finite soak tests do not prove the absolute absence of leaks under unseen multi-day workloads.)*
 
-| # | Milestone 7–8 Deliverable | Status | Reference |
+- **Milestone 9 Virtual Hardware Ecosystem (`docs/hardware/`, `ADR-0005`):**
+  - Published the structured **Virtual Hardware Knowledge Base** (`docs/hardware/README.md`, `SERIAL.md`, `USB.md`, `NETWORK.md`, `BLUETOOTH.md`, `HID.md`, `CAN.md`, `GPIO_I2C_SPI.md`, `INDUSTRIAL.md`, `COMPATIBILITY_MATRIX.md`, `SECURITY_AND_PRIVILEGES.md`, `SOLUTION_REGISTRY.md`) plus bundled machine-readable `src/virtrig/hardware/catalog.json` (`30` audited solutions across 8 categories, zero new runtime dependencies).
+  - Added read-only `virtrig hardware list`, `virtrig hardware doctor`, and `virtrig hardware show <id>` CLI/SDK diagnostics (`src/virtrig/hardware/`).
+  - Completed the **transparent virtual serial audit** (`docs/hardware/SERIAL.md`) with unmodified `pyserial`, `pymodbus` `ModbusSerialClient`, compiled C11 POSIX `termios` (`scripts/interop/c_posix_serial/termios_client.c`), and Node.js `node:fs` clients; fixed two confirmed `PosixPtyTransport` ownership/FD-rollback defects with regression tests (`99 / 99` pytest tests).
+  - Preserved all 6 open community issues (`#1`, `#3`–`#7`) untouched for external contributors.
+
+| # | Milestone 7–9 Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
 | 1 | Published first stable `v0.5.0` via PyPI Trusted Publishing + GitHub Release (`Latest`) + isolated `pip install virtrig` (no `--pre`) acceptance & upgrade verification | **Completed & Verified** | `docs/audits/RELEASE_VERIFICATION_V0_5_0.md`, `docs/releases/v0.5.0.md` |
+| 2 | Virtual Hardware Knowledge Base (`docs/hardware/`), `catalog.json`, `ADR-0005`, read-only `virtrig hardware` CLI, and transparent virtual serial hardening + C11 `termios` interop | **Completed & Verified** | `docs/hardware/README.md`, `docs/decisions/ADR-0005-virtual-hardware-provider-architecture.md`, `tests/test_transparent_serial.py` |
 | 2 | Reviewed & published 7 genuine contributor GitHub issues (`#1`–`#7`); merged first external PR `#8` closing `#2`; `#1`, `#3`–`#7` preserved open | **Active** | `docs/issues/README.md`, <https://github.com/WIKKIwk/VirtRig/issues> |
 | 3 | External contributor onboarding dry run + Troubleshooting & single-test reproduction documentation | **Completed & Verified** | `README.md`, `CONTRIBUTING.md`, `docs/TUTORIAL_FIRST_ADAPTER.md`, `docs/CONTRIBUTING_PROFILES.md` |
 | 4 | Cross-platform reliability: 50/100/250/500 clients + 60m soaks + Linux `--no-tracemalloc` flat `VmRSS` & Windows 64-bit RSS/handle verification | **Completed & Closed** | `docs/audits/CROSS_PLATFORM_RELIABILITY.md`, Runs [`#47773916633`](https://github.com/WIKKIwk/VirtRig/actions/runs/47773916633), [`#47791616532`](https://github.com/WIKKIwk/VirtRig/actions/runs/47791616532) |

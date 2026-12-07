@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Virtual Hardware Knowledge Base & Machine-Readable Catalog (`docs/hardware/`, `src/virtrig/hardware/catalog.json`):** Added an evidence-audited catalog of 30 virtual hardware solutions across Serial, USB, Network, Bluetooth, HID, CAN, GPIO/I2C/SPI, and Industrial categories, along with `COMPATIBILITY_MATRIX.md`, `SOLUTION_REGISTRY.md`, `SECURITY_AND_PRIVILEGES.md`, and `docs/decisions/ADR-0005-virtual-hardware-provider-architecture.md`.
+- **Read-Only Hardware Capability Diagnostics CLI & SDK (`virtrig hardware list|doctor|show`, `virtrig.hardware`):** Zero-dependency read-only catalog inspection and OS capability detection reporting built-in and optional external provider readiness with explicit least-privilege hints (no privilege escalation or binary downloads).
+- **Independent Transparent Virtual Serial Verification (`scripts/interop/c_posix_serial/termios_client.c`, `tests/test_transparent_serial.py`):** Verified VirtRig's `PosixPtyTransport` with unmodified C11 POSIX `termios`, `pyserial`, `pymodbus` `ModbusSerialClient`, and Node.js `node:fs` clients, and documented the `serial.tools.list_ports.comports()` OS enumeration boundary honestly.
+
+### Fixed
+- **`PosixPtyTransport` Symlink Ownership Safety & Atomic FD Rollback (`src/virtrig/transport/pty.py`):** Refused to unlink existing non-symlink files/device paths (`FileExistsError`) and rolled back `master_fd`/`slave_fd` cleanly if symlink creation fails (`PermissionError`/`FileExistsError`), preventing FD leaks and accidental deletion of user-owned paths.
+
 ## [0.5.0] - 2026-12-07 (First Stable Release)
 
 First non-prerelease version on PyPI (`pip install virtrig`). Consolidates everything from `v0.5.0-rc.1` plus external contributor testing, cross-platform reliability verification, and strict configuration/CLI hardening.

@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from virtrig import __version__
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
+from virtrig.hardware import diagnose_host_hardware, load_hardware_catalog
 from virtrig.observability import attach_event_logger, configure_logging
 from virtrig.recording import (
     DEFAULT_MAX_FILE_BYTES,
@@ -74,6 +75,53 @@ def build_parser() -> argparse.ArgumentParser:
         help="List registered built-in and plugin components",
     )
     p_plugins.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
+
+    # virtrig hardware {list,doctor,show}
+    p_hw = subparsers.add_parser(
+        "hardware",
+        help="Discover virtual hardware solutions and inspect host OS capabilities (read-only)",
+    )
+    hw_sub = p_hw.add_subparsers(dest="hw_command", required=True)
+
+    p_hw_list = hw_sub.add_parser(
+        "list",
+        help="List cataloged virtual hardware solutions from VirtRig's Knowledge Base",
+    )
+    p_hw_list.add_argument(
+        "--category",
+        default=None,
+        choices=[
+            "serial",
+            "usb",
+            "network",
+            "bluetooth",
+            "hid",
+            "can",
+            "gpio_i2c_spi",
+            "industrial",
+        ],
+        help="Filter by hardware category",
+    )
+    p_hw_list.add_argument(
+        "--platform",
+        default=None,
+        choices=["linux", "macos", "windows"],
+        help="Filter by supported operating system",
+    )
+    p_hw_list.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
+
+    p_hw_doctor = hw_sub.add_parser(
+        "doctor",
+        help="Run read-only OS capability checks for built-in and optional hardware providers",
+    )
+    p_hw_doctor.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
+
+    p_hw_show = hw_sub.add_parser(
+        "show",
+        help="Show verified details, privileges, and test procedure for a cataloged solution",
+    )
+    p_hw_show.add_argument("solution_id", help="Solution ID from `virtrig hardware list`")
+    p_hw_show.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
 
     # virtrig run <config>
     p_run = subparsers.add_parser("run", help="Start virtual devices and listen for connections")
@@ -273,6 +321,81 @@ def _cmd_plugins(*, as_json: bool) -> int:
     return 0
 
 
+def _cmd_hardware_list(
+    *,
+    category: str | None,
+    platform_name: str | None,
+    as_json: bool,
+) -> int:
+    catalog = load_hardware_catalog()
+    entries = catalog.filter(category=category, platform=platform_name)
+    if as_json:
+        print(json.dumps([e.model_dump() for e in entries], indent=2))
+        return 0
+    if not entries:
+        print("No matching virtual hardware solutions found.")
+        return 0
+    print(
+        f"VirtRig Virtual Hardware Catalog ({len(entries)} solution(s), "
+        f"audited {catalog.last_verified}):"
+    )
+    for entry in entries:
+        plats = ",".join(entry.platforms)
+        print(
+            f"  - {entry.id:22s} [{entry.verification_status:18s}] "
+            f"cat={entry.category:12s} os={plats:20s} priv={entry.privileges}"
+        )
+    return 0
+
+
+def _cmd_hardware_doctor(*, as_json: bool) -> int:
+    report = diagnose_host_hardware()
+    if as_json:
+        print(json.dumps(report.model_dump(), indent=2))
+        return 0
+    print(
+        f"VirtRig Hardware Doctor — platform={report.platform} "
+        f"python={report.python_version} ({report.os_release})"
+    )
+    for prov in report.providers:
+        kind = "built-in" if prov.built_in else "external"
+        print(f"  [{prov.status:20s}] {prov.id:20s} ({kind}, {prov.category}): {prov.summary}")
+        if prov.setup_hint:
+            print(f"      hint: {prov.setup_hint}")
+    return 0
+
+
+def _cmd_hardware_show(solution_id: str, *, as_json: bool) -> int:
+    catalog = load_hardware_catalog()
+    try:
+        entry = catalog.by_id(solution_id)
+    except KeyError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(entry.model_dump(), indent=2))
+        return 0
+    print(f"{entry.name} ({entry.id})")
+    print(f"  Category:    {entry.category}")
+    print(f"  Status:      {entry.verification_status} (verified {entry.last_verified})")
+    print(f"  Platforms:   {', '.join(entry.platforms)}")
+    print(f"  Interfaces:  {', '.join(entry.interfaces)}")
+    print(f"  Version:     {entry.latest_version}")
+    print(f"  License:     {entry.license}")
+    print(f"  Privileges:  {entry.privileges} (signing: {entry.driver_signing})")
+    print(f"  OS Enum:     {'yes' if entry.os_enumeration else 'no'}")
+    print(f"  Source:      {entry.source_url}")
+    print(f"  Integration: {entry.virtrig_integration}")
+    print("  Capabilities:")
+    for cap in entry.capabilities:
+        print(f"    - {cap}")
+    print("  Limitations:")
+    for lim in entry.limitations:
+        print(f"    - {lim}")
+    print(f"  Test:        {entry.test_procedure}")
+    return 0
+
+
 async def _run_engine_async(
     config_path: str,
     *,
@@ -363,6 +486,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_validate(args.config)
     if args.command == "plugins":
         return _cmd_plugins(as_json=args.as_json)
+    if args.command == "hardware":
+        if args.hw_command == "list":
+            return _cmd_hardware_list(
+                category=args.category,
+                platform_name=args.platform,
+                as_json=args.as_json,
+            )
+        if args.hw_command == "doctor":
+            return _cmd_hardware_doctor(as_json=args.as_json)
+        if args.hw_command == "show":
+            return _cmd_hardware_show(args.solution_id, as_json=args.as_json)
+        return 1
     if args.command == "import-trace":
         try:
             rules = [RedactionRule(pattern=pat) for pat in args.redact]
