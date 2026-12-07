@@ -30,7 +30,7 @@ from virtrig.plugins import (
    - Return optional greeting/banner bytes sent when a client opens a TCP connection.
 3. **`async def handle_frame(self, frame, state, context) -> ProtocolResponse`** *(required)*
    - Receives one complete frame decoded by `FrameCodec`.
-   - Store all mutable device state in `state: DeviceStateStore` so YAML scenarios, request triggers, faults, and test assertions stay synchronized.
+   - Store all mutable device state in `state: DeviceStateStore` so YAML scenarios, request triggers, faults, and test assertions stay synchronized. If your adapter caches structured defaults in `state`, lazily re-initialize missing keys if `state.reset()` is invoked between tests.
    - Return:
      - `ProtocolResponse(payload=b"...")` for a single response frame.
      - `ProtocolResponse(payloads=(b"line1", b"line2"))` for multi-frame responses (e.g., MT-SICS `I0`).
@@ -79,14 +79,16 @@ VirtRig ships a reusable real-network contract test helper in `virtrig.testing`:
 
 ```python
 import asyncio
+
 import pytest
+from my_plugin import create_my_device_adapter
+
 from virtrig import (
     AdapterContractCase,
     ComponentRegistry,
     DeviceConfig,
     verify_adapter_contract,
 )
-from my_plugin import create_my_device_adapter
 
 
 @pytest.mark.asyncio

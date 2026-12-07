@@ -93,8 +93,10 @@ Create `test_barcode_adapter.py`:
 
 ```python
 import asyncio
+
 import pytest
 from my_barcode_adapter import create_barcode_scanner
+
 from virtrig import (
     AdapterContractCase,
     ComponentRegistry,
@@ -138,7 +140,9 @@ def _assert_barcode(raw: bytes) -> None:
     assert raw == b"BARCODE 0123456789012\r\n"
 ```
 
-Run `pytest test_barcode_adapter.py` — `verify_adapter_contract` verifies real TCP communication, `delay`, `disconnect` + reconnect, true OS-level `connection_refused` + same-port recovery, and leak-free shutdown.
+Run `uv run pytest test_barcode_adapter.py` (or `pytest test_barcode_adapter.py` inside an activated `.venv`) — `verify_adapter_contract` verifies real TCP communication, `delay`, `disconnect` + reconnect, true OS-level `connection_refused` + same-port recovery, and leak-free shutdown.
+
+> **Tip (`state.reset()` safety):** If your adapter stores structured tables or default keys inside `state: DeviceStateStore`, re-initialize missing defaults lazily inside `handle_frame` so calling `state.reset()` between test cases leaves the device usable.
 
 ---
 

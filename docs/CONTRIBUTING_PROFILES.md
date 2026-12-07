@@ -1,6 +1,6 @@
 # Contributing Device Profiles (No Core Changes Required)
 
-Many industrial devices—label printers, barcode scanners, temperature controllers, simple PLCs, and ASCII sensors—can be simulated purely with a declarative YAML profile using VirtRig's built-in `generic_tcp`, `modbus_tcp`, or `mt_sics` adapters.
+Many industrial devices—label printers, barcode scanners, temperature controllers, simple PLCs, and ASCII sensors—can be simulated purely with a declarative YAML profile using VirtRig's built-in `generic_tcp`, `modbus_tcp`, `modbus_rtu`, or `mt_sics` adapters.
 
 ---
 
@@ -46,14 +46,26 @@ devices:
 ## 2. Validate & Test Against a Real Client
 
 ```bash
-# 1. Validate schema & references
-virtrig validate examples/profiles/<device_name>.yaml
+# 1. Validate schema & references (drop `uv run` if your .venv is activated)
+uv run virtrig validate examples/profiles/<device_name>.yaml
 
 # 2. Start locally and test with an independent TCP/Modbus client
-virtrig run examples/profiles/<device_name>.yaml
+uv run virtrig run examples/profiles/<device_name>.yaml
 ```
 
-Add a short `pytest` test using `virtrig_sync` or `virtrig_harness` verifying at least one happy-path request and one error/edge-case request over a real loopback socket.
+Add a short `pytest` test using `virtrig_sync` or `virtrig_harness` verifying at least one happy-path request and one error/edge-case request over a real loopback socket:
+
+```python
+import socket
+
+
+def test_my_profile(virtrig_sync) -> None:
+    harness = virtrig_sync("examples/profiles/generic_tcp.yaml")
+    host, port = harness.get_address("temp-sensor")
+    with socket.create_connection((host, port), timeout=2.0) as sock:
+        sock.sendall(b"PING\r\n")
+        assert sock.recv(64) == b"PONG\r\n"
+```
 
 ---
 
