@@ -1,9 +1,9 @@
 # Honest Public Adoption Baseline
 
-**Snapshot Date:** 2026-12-07 (UTC, updated during Milestone 11)  
+**Snapshot Date:** 2026-12-07 (UTC, updated during Milestone 12)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
-**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable non-prerelease published `2026-12-07T10:32:12Z`)
+**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable non-prerelease published `2026-12-07T10:32:12Z`; `v0.6.0rc1` staged locally pending approval)
 
 ---
 
@@ -28,7 +28,9 @@ VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 
 | Watchers (`subscribers_count`) | `1` | Maintainer subscription (`WIKKIwk`) |
 | Total Contributors | `3` (`WIKKIwk`, `qorud02`, `suirindo`) | **2 confirmed unique external contributors** |
 | External Merged PRs | `2` (`#8`, `#9`) | Both independently verified through CI and merged cleanly |
-| Open Community Issues | `5` (`#3`–`#7`) | Preserved open for external contributors (`2` labeled `good first issue`, `5` labeled `help wanted`); `2` issues closed (`#1`, `#2`) |
+| Open Community Issues | `17` (`#3`–`#7`, `#10`–`#21`) | All preserved open for external contributors (`6` labeled `good first issue`, `17` labeled `help wanted`); `2` issues closed (`#1`, `#2`) |
+| Repository Topics | `18 / 20` | Updated in Milestone 12 (`+serial-port`, `+virtual-serial-port`, `+socketcan`, `+can-bus`, `+plc`, `+pytest`) |
+| Contributor Discovery Submissions | Up For Grabs [PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604) (`open`, all CI checks green); CodeTriage pending maintainer OAuth | First external discovery platform listing submitted; `goodfirstissue.dev` deferred until `>= 10` contributors |
 | Traffic Views (14-day window) | `27` total / `23` unique | Recorded on `2026-12-05`; `2026-12-06`/`07` daily rollups pending GitHub aggregation |
 | Traffic Clones (14-day window) | `189` total / `53` unique (`2026-12-05`: `178`/`46`; `2026-12-06`: `11`/`7`) | **Predominantly automated CI runners** (13-job GitHub Actions CI matrix + interop workflows across pushes) and maintainer runs—**not 53 external developers** |
 | Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, aggregator, or forum referrals yet |

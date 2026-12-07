@@ -1,8 +1,8 @@
-# GitHub Repository Discoverability Metadata (Prepared — Pending Maintainer Approval)
+# GitHub Repository Discoverability Metadata (Applied 2026-12-07)
 
 Repository: `https://github.com/WIKKIwk/VirtRig`
 
-> **Note:** No remote repository settings have been modified automatically. Apply the optional topic additions below once approved by the maintainer.
+> **Status:** All 18 topics below are live on `WIKKIwk/VirtRig` as of `2026-12-07` (Milestone 12).
 
 ## Description (Already Active)
 
@@ -15,7 +15,7 @@ Open-source hardware simulation and integration testing platform. Test real prot
 ### Active (12)
 - `hardware-simulation`, `hardware-testing`, `integration-testing`, `virtual-devices`, `modbus`, `fault-injection`, `python`, `asyncio`, `industrial-automation`, `developer-tools`, `simulator`, `testing-framework`
 
-### Suggested Accurate Additions (6 — Pending Maintainer Approval)
+### Added in Milestone 12 (6 — Now Live)
 - `serial-port`
 - `virtual-serial-port`
 - `socketcan`
