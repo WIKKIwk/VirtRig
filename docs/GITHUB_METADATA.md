@@ -2,44 +2,35 @@
 
 Repository: `https://github.com/WIKKIwk/VirtRig`
 
-> **Note:** No remote repository settings have been modified automatically. Apply the metadata below once approved.
+> **Note:** No remote repository settings have been modified automatically. Apply the optional topic additions below once approved by the maintainer.
 
-## Description
+## Description (Already Active)
 
 ```text
 Open-source hardware simulation and integration testing platform. Test real protocols without physical devices.
 ```
 
-## Topics (12)
+## Topics (12 Currently Active + 6 Suggested Additions = 18 / 20 GitHub Max)
 
-- `hardware-simulation`
-- `hardware-testing`
-- `integration-testing`
-- `virtual-devices`
-- `modbus`
-- `fault-injection`
-- `python`
-- `asyncio`
-- `industrial-automation`
-- `developer-tools`
-- `simulator`
-- `testing-framework`
+### Active (12)
+- `hardware-simulation`, `hardware-testing`, `integration-testing`, `virtual-devices`, `modbus`, `fault-injection`, `python`, `asyncio`, `industrial-automation`, `developer-tools`, `simulator`, `testing-framework`
 
-## Ready-to-Run Command (After Approval)
+### Suggested Accurate Additions (6 — Pending Maintainer Approval)
+- `serial-port`
+- `virtual-serial-port`
+- `socketcan`
+- `can-bus`
+- `plc`
+- `pytest`
+
+## Ready-to-Run Command (After Maintainer Approval)
 
 ```bash
 gh repo edit WIKKIwk/VirtRig \
-  --description "Open-source hardware simulation and integration testing platform. Test real protocols without physical devices." \
-  --add-topic hardware-simulation \
-  --add-topic hardware-testing \
-  --add-topic integration-testing \
-  --add-topic virtual-devices \
-  --add-topic modbus \
-  --add-topic fault-injection \
-  --add-topic python \
-  --add-topic asyncio \
-  --add-topic industrial-automation \
-  --add-topic developer-tools \
-  --add-topic simulator \
-  --add-topic testing-framework
+  --add-topic serial-port \
+  --add-topic virtual-serial-port \
+  --add-topic socketcan \
+  --add-topic can-bus \
+  --add-topic plc \
+  --add-topic pytest
 ```

@@ -17,6 +17,7 @@ body:
       options:
         - generic_tcp
         - modbus_tcp
+        - modbus_rtu
         - mt_sics
     validations:
       required: true

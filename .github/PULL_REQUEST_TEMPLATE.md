@@ -1,13 +1,19 @@
 ## Summary
 
-Briefly describe what this PR changes and why.
+Briefly describe what this PR changes, why it helps, and link any related issue (e.g., `Closes #3`).
 
-## Checklist
+## Contribution Type
 
-- [ ] Code follows VirtRig's modular boundaries (transport / framing / protocol / state / faults).
-- [ ] Type annotations added and `mypy` passes cleanly.
-- [ ] `ruff check` and `ruff format --check` pass cleanly.
-- [ ] Unit tests added/updated.
-- [ ] Real local network integration tests added/updated for any transport, framing, protocol, or fault behavior (no mock-only interoperability claims).
-- [ ] Documentation and unsupported functionality boundaries updated if applicable.
-- [ ] `STATUS.md` / `CHANGELOG.md` updated if milestone-relevant.
+- [ ] Device profile / Hardware catalog entry / Documentation / Compatibility evidence *(no core engine changes)*
+- [ ] Tests / Independent client example
+- [ ] Bug fix / Feature / Protocol adapter
+
+## Lightweight Checklist
+
+*(Check only the items that apply to your change.)*
+
+- [ ] Local verification passed (`uv run pytest -v`, `uv run ruff check .`, `uv run ruff format --check .`).
+- [ ] Type checks pass (`uv run mypy src tests`) — *if editing Python code*.
+- [ ] Real OS endpoint tests included (loopback TCP, POSIX PTY, or Linux `vcan0`) — *if changing transport, framing, protocol, or faults*.
+- [ ] Documentation & explicit unsupported boundaries updated honestly.
+- [ ] No elevated privileges, disabled OS security (Secure Boot/HVCI/SIP), or incompatible dependencies introduced.

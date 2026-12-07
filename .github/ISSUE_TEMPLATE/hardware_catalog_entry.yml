@@ -1,0 +1,41 @@
+name: Hardware Catalog Entry / Verification Report
+description: Submit a verified virtual hardware provider entry or OS platform compatibility evidence (no core engine changes needed)
+title: "[Hardware]: "
+labels: ["documentation", "help wanted"]
+body:
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider / Tool Name & Upstream URL
+      placeholder: "e.g., escpresso (https://github.com/jflaflamme/escpresso)"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Hardware Category
+      options:
+        - serial
+        - usb
+        - network
+        - bluetooth
+        - hid
+        - can
+        - gpio_i2c_spi
+        - industrial
+    validations:
+      required: true
+  - type: input
+    id: license_and_os
+    attributes:
+      label: License, Platforms & Privilege Requirements
+      placeholder: "e.g., MIT | Linux, macOS, Windows | unprivileged user-space"
+    validations:
+      required: true
+  - type: textarea
+    id: verification_evidence
+    attributes:
+      label: Verification Evidence & Limitations
+      description: Share observed OS/version, exact test commands, pass/fail output, and explicit limitations (never disable Secure Boot, HVCI, or SIP).
+    validations:
+      required: true

@@ -7,7 +7,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
 
-VirtRig is an open-source, headless hardware simulation and integration testing platform for Python. Define stateful virtual PLCs, weighing scales, and custom devices in YAML or Python, expose them over **real local TCP sockets** (all platforms) or **POSIX pseudo-terminals** (Linux/macOS), record/redact traffic as standard JSON Lines, and inject deterministic transport- and protocol-layer failures in local development and CI—without physical hardware.
+VirtRig is an open-source, headless **hardware simulation and integration testing platform** for **hardware testing without physical devices**. Define stateful virtual PLCs (**Modbus simulator**), weighing scales, serial devices (**serial device emulator**), and Linux virtual CAN nodes in YAML or Python, expose them over **real local TCP sockets** (all platforms), **POSIX pseudo-terminals** (Linux/macOS), **user-provisioned OS serial / COM ports** (`transport.type: serial`), or **Linux SocketCAN (`vcan`)** (`transport.type: socketcan`), perform **hardware traffic recording and replay** as redacted JSON Lines, and inject deterministic transport- and protocol-layer failures in local development and CI—without physical hardware.
 
 ---
 
@@ -17,15 +17,16 @@ Testing software that communicates with physical hardware usually breaks down in
 - **Physical test benches** bottleneck parallel CI pipelines, require fragile cabling, and make rare failure modes (abrupt disconnects, partial frames, connection refusals, CRC corruption, unstable scale readings) nearly impossible to reproduce on demand.
 - **In-process mocks or Layer-4 proxies** either hide real wire-framing bugs or cannot simulate stateful devices and protocol-specific errors.
 
-VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/pts/N` / `/dev/ttysNNN` on POSIX), so unmodified client applications in **any language** (verified over real loopback TCP with Python `pymodbus`, Rust `tokio-modbus`, Go `simonvetter/modbus`, Node.js `modbus-serial`, and C `libmodbus`) connect over real OS endpoints and experience reproducible failures and recoveries.
+VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>`, `/dev/pts/N` / `/dev/ttysNNN` (POSIX PTY), user-provisioned OS serial ports, or Linux `socketcan://vcan0`, so unmodified client applications in **any language** (verified over real TCP with Python `pymodbus`, Rust `tokio-modbus`, Go `simonvetter/modbus`, Node.js `modbus-serial`, and C `libmodbus`; over POSIX PTY across **7 languages**; and over Linux `vcan0` with `can-utils` and `python-can`) connect over real OS endpoints and experience reproducible failures and recoveries.
 
 ### Common Use Cases
 
-- **Modbus TCP & Modbus RTU simulation for `pytest` and CI:** Test PLC/gateway polling, word-swapped `FLOAT32` (`CDAB`/`ABCD`) decoding, read-only register protection, timeouts, and reconnection without a physical PLC.
-- **Virtual serial port testing on Linux & macOS:** Expose stateful ASCII, MT-SICS, or Modbus RTU devices on real POSIX PTYs (`transport.type: pty`) for `pyserial` / `pyserial-asyncio` integration suites without `socat` or root privileges.
+- **PLC simulation & Modbus simulator for `pytest` and CI:** Test Modbus TCP and Modbus RTU polling, word-swapped `FLOAT32` (`CDAB`/`ABCD`) decoding, read-only register protection, timeouts, and reconnection without a physical PLC ([Tutorial 1](docs/tutorials/01_modbus_without_physical_plc.md)).
+- **Virtual serial port testing on Linux & macOS:** Expose stateful ASCII, MT-SICS weighing scale, or Modbus RTU devices on real POSIX PTYs (`transport.type: pty`) for `pyserial`, Rust `serialport-rs`, Go, Node.js, C#, Java, or C11 `termios` integration suites without `socat` or root privileges ([Tutorial 2](docs/tutorials/02_serial_weighing_scale_without_hardware.md)).
+- **Virtual CAN bus integration testing on Linux (`SocketCAN` / `vcan`):** Attach unprivileged virtual CAN nodes to user-provisioned Linux `vcan0` interfaces (`transport.type: socketcan`, currently on `main`) and verify `AF_CAN`, `can-utils`, or `python-can` clients under dropped or delayed frames ([Tutorial 3](docs/tutorials/03_virtual_can_socketcan_vcan.md)).
 - **Weighing scale & industrial line simulation:** Test multi-device workflows combining METTLER TOLEDO MT-SICS scales, Modbus PLCs, and TCP peripherals with deterministic fault injection and duplicate-operation prevention ([`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md)).
-- **Reproducing wire-level hardware failures:** Inject silent timeouts (`drop_response`), chunked/truncated frames (`partial_response`), corrupted payloads/CRCs (`malformed_payload`), abrupt TCP disconnects, and OS-level `ECONNREFUSED` outages ([`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)).
-- **Authorized traffic capture import & replay:** Convert authorized `tshark -T json` TCP captures into redacted JSONL traces (`virtrig import-trace`) and replay them locally.
+- **Reproducing wire-level hardware failures in CI:** Inject silent timeouts (`drop_response`), chunked/truncated frames (`partial_response`), corrupted payloads/CRCs (`malformed_payload`), abrupt TCP disconnects, and OS-level `ECONNREFUSED` outages ([`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)).
+- **Authorized hardware traffic recording and replay:** Record simulated-device traffic to bounded, redacted JSONL traces (`--record` / `--redact`) or convert authorized `tshark -T json` TCP captures (`virtrig import-trace`) for deterministic local replay.
 
 ---
 
@@ -141,12 +142,22 @@ def test_sensor_profile(virtrig_sync):
 
 ### Transports & Honest Platform Boundaries
 
-| Transport | Type ID | Platforms | Notes & Explicit Boundaries |
-| :--- | :--- | :--- | :--- |
-| **Local TCP** | `tcp` | Linux, macOS, Windows | Real OS loopback sockets (`127.0.0.1:<port>`), ephemeral `port: 0`, OS-level `connection_refused` |
-| **POSIX PTY** | `pty` | Linux, macOS only | Stdlib `pty.openpty()` + raw mode + optional symlink; **not supported on Windows** (WHQL kernel driver signing constraint) and **does not emulate electrical RS-232/RS-485 physics** (baud timing, parity errors, `t3.5` silence). See [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md). |
+| Transport | Type ID | Availability | Platforms | Notes & Explicit Boundaries |
+| :--- | :--- | :--- | :--- | :--- |
+| **Local TCP** | `tcp` | `v0.5.0` & `main` | Linux, macOS, Windows | Real OS loopback sockets (`127.0.0.1:<port>`), ephemeral `port: 0`, OS-level `connection_refused` |
+| **POSIX PTY** | `pty` | `v0.5.0` & `main` | Linux, macOS only | Stdlib `pty.openpty()` + raw mode + optional symlink (Level 1 explicit path; not auto-discovered by `list_ports`); **not supported on Windows** and **does not emulate electrical RS-232/RS-485 physics** |
+| **External Serial Port** | `serial` | `main` *(post-`v0.5.0`)* | Linux, macOS, Windows | Attaches unprivileged to an already-provisioned OS serial path (`/dev/ttyGS*`, `/dev/tnt*`, `\\.\COMx`) created by an external provider; VirtRig never installs kernel drivers |
+| **Linux SocketCAN** | `socketcan` | `main` *(post-`v0.5.0`)* | Linux only | Pure stdlib `AF_CAN` (`vcan` / `vxcan`), Classical CAN & CAN FD, `CAN_RAW_FILTER`; refuses physical CAN (`can0`) by default (`allow_physical: false`) and never runs `modprobe` |
 
-> **Explicitly out of scope:** Windows virtual COM ports (`COMx`), electrical serial/RS-485 physics, UDP, TLS/mTLS, USB, Bluetooth, RFID, OPC UA, Modbus ASCII, Modbus file/FIFO/MEI codes, MT-SICS Level 2/3 vendor extensions, and graphical UI.
+### Capability Maturity Matrix
+
+| Maturity Tier | Capabilities |
+| :--- | :--- |
+| **Fully Implemented** | `tcp`, `pty`, `serial` (`main`), `socketcan` (`main`); `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`; deterministic transport/protocol/state fault injection; JSONL recording & redaction; `tshark -T json` importer; `pytest11` plugin; `virtrig hardware` schema `2.0` catalog (`35` providers) & 6-state `doctor` |
+| **Independently Verified** | Zero-VirtRig-import clients over real OS endpoints: **5 languages over TCP** (`pymodbus`, C `libmodbus`, Rust `tokio-modbus`, Go `simonvetter/modbus`, Node.js `modbus-serial`), **7 languages over POSIX PTY** (`pyserial`, C11 `termios`, Rust `serialport-rs`, Go `go.bug.st/serial`, Node.js `serialport`, C# `.NET System.IO.Ports`, Java `jSerialComm`), and **Linux `vcan0`** (`can-utils`, `python-can 4.6.1`) |
+| **External Provider Integrations** | Pair `transport.type: serial`, `socketcan`, or `tcp` with user-managed OS/third-party providers (`vcan`/`vxcan`, Linux `dummy_hcd` USB CDC ACM, `tty0tty`, signed Windows 11 VSP / `SerialLoom`, `ser2net`, `ippsample`, `toxiproxy`, `containerlab`). Live Windows 11 Secure Boot COM and local Linux `dummy_hcd` benches remain community verification tasks (`docs/issues/17`, `docs/issues/18`). |
+| **Research-Only** | Audited ecosystem providers documented in [`docs/hardware/`](docs/hardware/README.md) without built-in VirtRig adapters yet: Google `Bumble` / `RootCanal` BLE (`docs/issues/19`), Linux `USB/IP` & `/dev/uhid`, `gpio-sim`, `i2c-stub`, `open62541`, `pyllrp` |
+| **Explicitly Unsupported** | Unsigned Windows kernel drivers (`com0com` under Secure Boot/HVCI), macOS arbitrary synthetic USB via DriverKit, archived `ViGEmBus`, electrical RS-232/RS-485/CAN bus physics, physical-wire MITM proxying, Modbus ASCII/file/FIFO/MEI codes, MT-SICS Level 2/3 extensions, and graphical UI |
 
 ---
 
@@ -217,6 +228,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ## Documentation & Contributing
 
+- **Step-by-step practical tutorials:** [`docs/tutorials/`](docs/tutorials/README.md) ([Modbus without a physical PLC](docs/tutorials/01_modbus_without_physical_plc.md), [Serial weighing scale over POSIX PTY](docs/tutorials/02_serial_weighing_scale_without_hardware.md), [Linux SocketCAN `vcan0` integration tests](docs/tutorials/03_virtual_can_socketcan_vcan.md))
 - **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
 - **Virtual Hardware Knowledge Base (`docs/hardware/`):** [`docs/hardware/README.md`](docs/hardware/README.md), [`COMPATIBILITY_MATRIX.md`](docs/hardware/COMPATIBILITY_MATRIX.md), [`SOLUTION_REGISTRY.md`](docs/hardware/SOLUTION_REGISTRY.md), [`SECURITY_AND_PRIVILEGES.md`](docs/hardware/SECURITY_AND_PRIVILEGES.md), [`SERIAL.md`](docs/hardware/SERIAL.md), [`USB.md`](docs/hardware/USB.md), [`NETWORK.md`](docs/hardware/NETWORK.md), [`BLUETOOTH.md`](docs/hardware/BLUETOOTH.md), [`HID.md`](docs/hardware/HID.md), [`CAN.md`](docs/hardware/CAN.md), [`GPIO_I2C_SPI.md`](docs/hardware/GPIO_I2C_SPI.md), [`INDUSTRIAL.md`](docs/hardware/INDUSTRIAL.md)
 - **Protocols & Recording:** [`docs/protocols/MODBUS_TCP.md`](docs/protocols/MODBUS_TCP.md), [`docs/protocols/MODBUS_RTU_AND_SERIAL.md`](docs/protocols/MODBUS_RTU_AND_SERIAL.md), [`docs/protocols/MT_SICS.md`](docs/protocols/MT_SICS.md), [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md)

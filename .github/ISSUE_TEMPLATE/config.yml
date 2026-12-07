@@ -3,6 +3,12 @@ contact_links:
   - name: Security Vulnerability Report (Private)
     url: https://github.com/WIKKIwk/VirtRig/security/advisories/new
     about: Report security issues privately via GitHub Security Advisories
+  - name: Practical Tutorials & Examples
+    url: https://github.com/WIKKIwk/VirtRig/tree/main/docs/tutorials
+    about: Verified tutorials for Modbus PLC, serial weighing scales, and Linux SocketCAN
+  - name: Curated Contribution Opportunities
+    url: https://github.com/WIKKIwk/VirtRig/blob/main/docs/CONTRIBUTION_OPPORTUNITIES.md
+    about: Beginner, intermediate, and advanced tasks across multiple languages
   - name: Adapter Development Guide
     url: https://github.com/WIKKIwk/VirtRig/blob/main/docs/TUTORIAL_FIRST_ADAPTER.md
     about: Step-by-step guide to creating a new VirtRig protocol adapter

@@ -104,8 +104,19 @@
 
 ---
 
-## 11. Next Recommended Steps (`v0.6.0` Planning)
+## 11. Milestone 11 — Community Growth & Developer Adoption (Completed on `main`)
 
-- [ ] **Community Contributions:** Review and support external contributor PRs on open Issues `#3`–`#7` (optional `virtrig[api]`, `virtrig init modbus_rtu`, energy meter profile, `socat` importer, SCPI adapter) and publish approved Milestone 10 verification drafts (`D1`–`D4`).
-- [ ] **Windows 11 Secure Boot & Linux `dummy_hcd` Hardware Benches:** Independently verify live `SerialLoom` / signed VSP COM pairs on Windows 11 (`D1`) and Linux `dummy_hcd` Level 3 CDC ACM hotplug (`D2`).
-- [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`) virtual device server, optional `virtrig[bluetooth]` reusing Google `Bumble` (`Apache-2.0`), and opt-in Linux `/dev/uhid` raw HID-POS (strictly excluding security tokens).
+- [x] Audited developer search demand, primary-source hardware testing pain points, and contributor discovery platforms (`docs/research/DEVELOPER_DEMAND_RESEARCH.md`, `CONTRIBUTOR_DISCOVERY_PLATFORMS.md`, `COMMUNITY_GROWTH_STRATEGY.md`, refreshed `ADOPTION_BASELINE.md`).
+- [x] Prepared submission-ready Up For Grabs listing draft (`docs/submissions/up-for-grabs-virtrig.yml` & `UP_FOR_GRABS_PR_DRAFT.md`, awaiting maintainer approval; honestly documented `goodfirstissue.dev` `>= 10` contributors prerequisite).
+- [x] Authored **12 reviewed contribution issue drafts** (`docs/issues/08`–`19`: 4 Beginner, 5 Intermediate, 3 Advanced) across 12+ language/domain tracks while preserving open GitHub Issues `#3`–`#7` and `@suirindo`/`@qorud02` attributions.
+- [x] Created and verified **3 practical technical tutorials** (`docs/tutorials/`, `examples/tutorials/`, `tests/test_tutorials.py`, wired into `.github/workflows/interop.yml` for live Linux `vcan0` verification) with concise maintainer-reviewable community summaries.
+- [x] Upgraded `README.md` (5-tier Capability Maturity Matrix + accurate search terminology), `CONTRIBUTING.md` (zero-core-edit tracks, hardware catalog instructions, review SLA), `pyproject.toml` keywords, `docs/GITHUB_METADATA.md`, and `.github/` templates.
+
+---
+
+## 12. Next Recommended Steps (`v0.6.0` Planning & Maintainer-Approved Outreach)
+
+- [ ] **Maintainer-Approved Issue & Discovery Launch:** Publish selected drafts from `docs/issues/08`–`19` on GitHub, apply 6 suggested repository topics (`docs/GITHUB_METADATA.md`), submit prepared Up For Grabs PR (`docs/submissions/UP_FOR_GRABS_PR_DRAFT.md`), and register on CodeTriage.
+- [ ] **Community Contributions:** Review and support external contributor PRs on open Issues `#3`–`#7` and newly published issues (`08`–`19`).
+- [ ] **Windows 11 Secure Boot & Linux `dummy_hcd` Hardware Benches:** Support community verification of live `SerialLoom` / signed VSP COM pairs on Windows 11 (`docs/issues/17`) and Linux `dummy_hcd` Level 3 CDC ACM hotplug (`docs/issues/18`).
+- [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`docs/issues/19`), and opt-in Linux `/dev/uhid` raw HID-POS.
