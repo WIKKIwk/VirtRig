@@ -21,19 +21,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import ctypes
 import gc
 import json
 import os
 import platform
 import random
-import resource
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tracemalloc
 from pathlib import Path
 from typing import Any
+
+if sys.platform != "win32":
+    import resource
+else:
+    resource = None  # type: ignore[assignment]
 
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.framer import FramerRTU, FramerType
@@ -64,7 +70,45 @@ from virtrig.transport.framing import (
 
 
 def _live_rss_kib() -> int:
-    """Return current live resident set size (KiB) via `ps` (fallback: ru_maxrss)."""
+    """Return current live resident set size (KiB) across Linux, macOS, and Windows."""
+    if sys.platform == "win32":
+        try:
+
+            class _ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+            handle = kernel32.GetCurrentProcess()
+            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize // 1024)
+        except Exception:
+            return -1
+        return -1
+
+    if sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        return int(parts[1])
+        except Exception:
+            pass
+
     try:
         out = subprocess.check_output(
             ["ps", "-o", "rss=", "-p", str(os.getpid())],
@@ -75,12 +119,25 @@ def _live_rss_kib() -> int:
             return int(out)
     except Exception:
         pass
-    ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(ru // 1024) if sys.platform == "darwin" else int(ru)
+    if resource is not None:
+        ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(ru // 1024) if sys.platform == "darwin" else int(ru)
+    return -1
 
 
 def _open_fd_count() -> int:
-    for fd_dir in ("/dev/fd", "/proc/self/fd"):
+    """Return open file descriptors (POSIX) or kernel handles (Windows)."""
+    if sys.platform == "win32":
+        try:
+            count = ctypes.c_ulong(0)
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            handle = kernel32.GetCurrentProcess()
+            if kernel32.GetProcessHandleCount(handle, ctypes.byref(count)):
+                return int(count.value)
+        except Exception:
+            return -1
+        return -1
+    for fd_dir in ("/proc/self/fd", "/dev/fd"):
         if os.path.isdir(fd_dir):
             return len(os.listdir(fd_dir))
     return -1
@@ -101,11 +158,14 @@ def _write_json_file(path: Path, payload: dict[str, Any]) -> None:
 def _collect_hardware_specs() -> dict[str, Any]:
     specs: dict[str, Any] = {
         "os": platform.platform(),
+        "platform": sys.platform,
         "machine": platform.machine(),
         "python_version": platform.python_version(),
         "cpu_count": os.cpu_count(),
-        "rlimit_nofile": list(resource.getrlimit(resource.RLIMIT_NOFILE)),
+        "fd_metric": "windows_handles" if sys.platform == "win32" else "open_fds",
     }
+    if resource is not None:
+        specs["rlimit_nofile"] = list(resource.getrlimit(resource.RLIMIT_NOFILE))
     if sys.platform == "darwin":
         for key, prop in (("cpu_model", "machdep.cpu.brand_string"), ("ram_bytes", "hw.memsize")):
             try:
@@ -113,6 +173,47 @@ def _collect_hardware_specs() -> dict[str, Any]:
                 specs[key] = int(val) if key == "ram_bytes" else val
             except Exception:
                 pass
+    elif sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    specs["cpu_model"] = line.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        specs["ram_bytes"] = int(parts[1]) * 1024
+                    break
+        except Exception:
+            pass
+    elif sys.platform == "win32":
+        specs["cpu_model"] = os.environ.get("PROCESSOR_IDENTIFIER") or platform.processor()
+        try:
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MemoryStatusEx()
+            stat.dwLength = ctypes.sizeof(stat)
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            if kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                specs["ram_bytes"] = int(stat.ullTotalPhys)
+        except Exception:
+            pass
     return specs
 
 
@@ -586,6 +687,10 @@ async def run_stress_benchmarks() -> dict[str, Any]:
 
         await asyncio.gather(*[_iso_mb(i) for i in range(5)], *[_iso_sc(i) for i in range(5)])
     results["device_state_isolation"] = {"devices": 10, "cross_device_bleed": 0, "passed": True}
+    results["post_shutdown"] = {
+        "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+        "active_threads": threading.active_count(),
+    }
     return results
 
 
@@ -886,6 +991,7 @@ async def run_continuous_soak(
         "fds_end": end_fds,
         "fd_delta": end_fds - start_fds,
         "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+        "active_threads": threading.active_count(),
         "snapshots": snapshots,
     }
     if output_path is not None:

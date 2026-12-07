@@ -1,0 +1,52 @@
+name: Cross-Platform Extended Stress & 60-Minute Soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: "Continuous soak duration in seconds (default 3600 = 60 minutes)"
+        required: true
+        default: "3600"
+        type: string
+      interval_seconds:
+        description: "Telemetry snapshot interval in seconds"
+        required: true
+        default: "60"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Extended Stress & Soak (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --dev --python 3.12
+
+      - name: Run full stress suite (50/100/250/500 clients + fault/fuzz/isolation)
+        run: uv run python scripts/soak_benchmark.py --mode stress -o artifacts/stress_${{ matrix.os }}.json
+
+      - name: Run continuous soak test
+        run: uv run python scripts/soak_benchmark.py --mode soak --duration-seconds ${{ inputs.duration_seconds }} --interval-seconds ${{ inputs.interval_seconds }} -o artifacts/soak_${{ matrix.os }}.json
+
+      - name: Upload benchmark telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-telemetry-${{ matrix.os }}
+          path: artifacts/
+          retention-days: 14
