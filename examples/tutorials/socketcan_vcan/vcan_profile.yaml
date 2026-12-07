@@ -1,0 +1,26 @@
+# Tutorial 3: Minimal Virtual CAN Node over Linux SocketCAN (vcan0)
+# Platform: Linux only (requires user-provisioned vcan0:
+#   sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0)
+# Validate: virtrig validate examples/tutorials/socketcan_vcan/vcan_profile.yaml
+# Run:      virtrig run examples/tutorials/socketcan_vcan/vcan_profile.yaml
+#
+# Classical Linux struct can_frame (16 bytes, little-endian x86_64/arm64):
+#   Request  ID 0x120, DLC 4, data 01 02 03 04 -> 20010000040000000102030400000000
+#   Response ID 0x121, DLC 4, data 0a 0b 0c 0d -> 21010000040000000a0b0c0d00000000
+seed: 42
+devices:
+  - id: can-sensor-ecu
+    protocol: generic_tcp
+    transport:
+      type: socketcan
+      options:
+        interface: vcan0
+        filters:
+          - can_id: 0x120
+            can_mask: 0x7FF
+    framing:
+      mode: raw
+    protocol_options:
+      rules:
+        - match_hex: "20010000040000000102030400000000"
+          response_hex: "21010000040000000a0b0c0d00000000"

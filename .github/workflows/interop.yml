@@ -155,7 +155,7 @@ jobs:
             sudo ip link set up vcan0
             ip -details link show vcan0
             uv run virtrig hardware doctor
-            uv run pytest tests/test_socketcan_transport.py -v
+            uv run pytest tests/test_socketcan_transport.py tests/test_tutorials.py -v
             uv run python scripts/interop/socketcan/verify_vcan.py vcan0
             uv venv /tmp/virtrig-python-can-venv --python 3.12
             uv pip install --python /tmp/virtrig-python-can-venv/bin/python python-can

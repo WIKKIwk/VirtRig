@@ -1,0 +1,21 @@
+# Tutorial 1: Minimal Modbus TCP Virtual PLC Profile
+# Validate: virtrig validate examples/tutorials/modbus_plc/plc_profile.yaml
+# Run:      virtrig run examples/tutorials/modbus_plc/plc_profile.yaml
+seed: 42
+devices:
+  - id: pump-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 15020
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 1200   # Pump setpoint RPM (read/write)
+        1: 45     # Discharge temperature C (read/write)
+      input_registers:
+        0: 1195   # Measured RPM (read-only)
+      coils:
+        0: true   # Pump enabled
+      read_only_holding_registers: [1]

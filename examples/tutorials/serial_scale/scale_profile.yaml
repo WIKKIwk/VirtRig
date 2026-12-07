@@ -1,0 +1,17 @@
+# Tutorial 2: Minimal MT-SICS Virtual Weighing Scale over POSIX PTY
+# Platform: Linux and macOS only (POSIX PTYs are not supported on Windows).
+# Validate: virtrig validate examples/tutorials/serial_scale/scale_profile.yaml
+# Run:      virtrig run examples/tutorials/serial_scale/scale_profile.yaml
+seed: 42
+devices:
+  - id: bench-scale
+    protocol: mt_sics
+    transport:
+      type: pty
+    protocol_options:
+      initial_gross_weight: 12.345
+      unit: kg
+      precision: 3
+      initial_stable: true
+      max_capacity: 50.0
+      serial_number: "VR-SCALE-001"
