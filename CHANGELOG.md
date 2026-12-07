@@ -6,13 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07 (First Stable Release)
+
+First non-prerelease version on PyPI (`pip install virtrig`). Consolidates everything from `v0.5.0-rc.1` plus external contributor testing, cross-platform reliability verification, and strict configuration/CLI hardening.
+
 ### Added
 - **MT-SICS Edge-Case Wire Formatting Tests (`tests/test_mt_sics.py`):** Added real loopback wire-byte tests covering `precision: 0` (`mg`), `precision: 4` (`kg`), negative net weights after taring, overload (`S +`), underload (`S -`), and exact `CRLF` termination (contributed by [@suirindo](https://github.com/suirindo) in [#8](https://github.com/WIKKIwk/VirtRig/pull/8), closing [#2](https://github.com/WIKKIwk/VirtRig/issues/2)).
-- **Stable Release Readiness Audit & Troubleshooting Docs (`docs/audits/STABLE_RELEASE_READINESS.md`, `README.md`, `CONTRIBUTING.md`):** Documented full `v0.5.0` readiness evaluation, resolved Linux `--no-tracemalloc` `VmRSS` and Windows 64-bit RSS/handle verification (`#47791616532`), added practical README troubleshooting guidance, and added single-test reproduction tips for contributors.
+- **Cross-Platform Reliability & Interoperability Evidence (`docs/audits/CROSS_PLATFORM_RELIABILITY.md`, `docs/audits/INDEPENDENT_INTEROPERABILITY.md`, `docs/audits/STABLE_RELEASE_READINESS.md`):** Executed 60-minute continuous multi-device soaks on Linux, Windows, and macOS, isolated Linux `--no-tracemalloc` `VmRSS` and Windows 64-bit Working Set / kernel handle verification, and verified real-TCP interoperability with 5 independent non-Python clients (C `libmodbus 3.1.11`, Node.js `modbus-serial 8.0.25`, Go `simonvetter/modbus v1.6.4`, Rust `tokio-modbus 0.17.0`, and C11 POSIX).
+- **Troubleshooting & Contributor Documentation (`README.md`, `CONTRIBUTING.md`, `docs/releases/v0.5.0.md`):** Added practical README troubleshooting guidance, single-test reproduction tips, and `v0.5.0` release notes.
 - **`SyncSimulationHarness` Parity (`src/virtrig/testing/sync_harness.py`):** Added `disconnect_clients()` and `assert_event_occurred()` methods matching `SimulationHarness`.
 
+### Changed
+- **Strict Configuration Schema Validation (`extra="forbid"`):** Enabled `ConfigDict(extra="forbid")` on VirtRig's declarative configuration and built-in protocol option models (`EngineConfig`, `DeviceConfig`, `TransportConfig`, `FramingConfig`, `FaultRuleConfig`, `Scenario*`, `ModbusTcpOptions`, `MtSicsOptions`, `GenericTcpOptions`, `ReplayOptions`, `RedactionRule`).
+  - **Backward-compatibility note for pre-release users (`0.3.0rc1`–`0.5.0rc1`):** Unrecognized or misspelled keys (e.g., `protocol_config` instead of `protocol_options`, or `unit_id` instead of `unit_ids`) were previously silently ignored and now raise a `ValidationError`. Open extension maps (`DeviceConfig.protocol_options`, `DeviceConfig.initial_state`, `TransportConfig.options`, `FaultRuleConfig.state_updates`) remain unrestricted for plugins and custom device state. Run `virtrig validate <profile.yaml>` to check existing profiles before upgrading.
+
 ### Fixed
-- **Deep `virtrig validate` & Strict Schema Typo Detection (`REL-1`):** Wrapped `yaml.YAMLError` in `EngineConfig.from_file()`, enabled `ConfigDict(extra="forbid")` on configuration and built-in protocol option models to reject YAML typos, added `greeting_hex`/`default_response_hex`/regex validation to `GenericTcpOptions`/`GenericTcpRule`, upgraded `virtrig validate` to verify protocol/framer/transport registration and `protocol_options`, and formatted PTY endpoints cleanly (`transport=pty (auto)`).
+- **Deep `virtrig validate` & Config Parsing Diagnostics (`REL-1`):** Wrapped `yaml.YAMLError` in `EngineConfig.from_file()`, added `greeting_hex`/`default_response_hex`/regex validation to `GenericTcpOptions`/`GenericTcpRule`, upgraded `virtrig validate` to verify protocol/framer/transport registration and `protocol_options`, and formatted PTY endpoints cleanly (`transport=pty (auto)`).
 - **Piped Subprocess `READY` Flushing (`REL-2`):** Flushed `READY`, `SCENARIO COMPLETED`, and `RECORDED` output lines in `virtrig.cli` so non-Python harnesses reading stdout pipes receive readiness signals immediately.
 - **Clean CLI Error Handling (`REL-3`, `REL-4`):** Wrapped invalid `RedactionRule` regex errors into `ValueError` for Pydantic, rejected negative `--duration`, and handled `ScenarioAssertionError`, `TimeoutError`, and `RuntimeError` cleanly with exit code `1` instead of raw tracebacks.
 - **`SyncSimulationHarness` Thread Safety (`REL-5`):** Routed active `get_state()`, `events()`, and assertion reads onto the background asyncio loop to prevent cross-thread container mutation races.

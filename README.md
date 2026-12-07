@@ -3,7 +3,7 @@
 **Real protocols. Virtual devices.**
 
 [![CI](https://github.com/WIKKIwk/VirtRig/actions/workflows/ci.yml/badge.svg)](https://github.com/WIKKIwk/VirtRig/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/virtrig?include_prereleases)](https://pypi.org/project/virtrig/)
+[![PyPI](https://img.shields.io/pypi/v/virtrig)](https://pypi.org/project/virtrig/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
 
@@ -34,9 +34,9 @@ VirtRig runs stateful virtual devices directly on `127.0.0.1:<port>` (or `/dev/p
 ### From PyPI (`pip` or `uv`)
 
 ```bash
-pip install --pre virtrig
-# or pin the latest release candidate:
-pip install "virtrig==0.5.0rc1"
+pip install virtrig
+# or pin a specific release:
+pip install "virtrig==0.5.0"
 ```
 
 ### From GitHub (latest `main`)
@@ -204,7 +204,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ## Troubleshooting
 
-- **`pip install virtrig` says no matching distribution found:** VirtRig is currently published as a release candidate (`0.5.0rc1`). Use `pip install --pre virtrig` or pin `pip install "virtrig==0.5.0rc1"`.
+- **Upgrading from release candidates (`0.3.0rc1`–`0.5.0rc1`):** Run `pip install --upgrade virtrig` to install stable `0.5.0+` (no `--pre` flag required). Note that `0.5.0` enables strict config validation (`extra="forbid"`), so previously ignored YAML key typos now fail fast during `virtrig validate` / load.
 - **`Address already in use` (`OSError` / `EADDRINUSE`) in tests or CI:** Set `transport.port: 0` in your YAML profile (or use `SimulationHarness(..., ephemeral_ports=True)` / `virtrig_sync`, which assigns free OS ports automatically) and read the bound endpoint via `sim.get_address("<device_id>")`.
 - **Configuration key typos (`Extra inputs are not permitted`):** Run `virtrig validate <profile.yaml>` before `virtrig run` to verify YAML syntax, registered protocols/transports, and `protocol_options` fields (e.g., `protocol_options`, not `protocol_config`; `unit_ids: [1]`, not `unit_id: 1`).
 - **Windows `PosixPtyTransport` `RuntimeError`:** Virtual `COMx` serial ports on Windows require WHQL-signed kernel drivers and are intentionally unsupported. Use `transport.type: tcp` with `protocol: modbus_rtu` (Modbus RTU-over-TCP) on Windows, or run PTY suites on Linux/macOS/WSL.
