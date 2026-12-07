@@ -63,3 +63,104 @@ jobs:
           grep -A2 'name = "tokio-modbus"' Cargo.lock | head -n 3
           cd "$GITHUB_WORKSPACE"
           uv run python scripts/interop/run_interop.py /tmp/virtrig_rust_interop/target/debug/virtrig-interop-rust
+
+  transparent-serial-and-socketcan:
+    name: Transparent Virtual Serial (7 Languages) & SocketCAN (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12 & VirtRig
+        run: |
+          uv python install 3.12
+          uv sync --dev --python 3.12
+
+      - name: Install system prerequisites (libudev-dev, can-utils)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev pkg-config can-utils
+
+      - name: Run Python (pyserial) transparent serial interop
+        run: |
+          uv venv /tmp/virtrig-pyserial-venv --python 3.12
+          uv pip install --python /tmp/virtrig-pyserial-venv/bin/python pyserial
+          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-pyserial-venv/bin/python scripts/interop/serial/python_pyserial/client.py
+
+      - name: Run C11 POSIX termios transparent serial interop
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror scripts/interop/c_posix_serial/termios_client.c -o /tmp/virtrig_termios_client
+          uv run pytest tests/test_transparent_serial.py -v
+
+      - name: Run Rust (serialport-rs) transparent serial interop
+        run: |
+          mkdir -p /tmp/virtrig-rust-serial/src
+          cp scripts/interop/serial/rust_serialport/Cargo.toml /tmp/virtrig-rust-serial/
+          cp scripts/interop/serial/rust_serialport/src/main.rs /tmp/virtrig-rust-serial/src/
+          cd /tmp/virtrig-rust-serial
+          cargo build --quiet
+          grep -A2 'name = "serialport"' Cargo.lock | head -n 3
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-rust-serial/target/debug/virtrig-interop-serial-rust
+
+      - name: Run Go (go.bug.st/serial) transparent serial interop
+        run: |
+          mkdir -p /tmp/virtrig-go-serial
+          cp scripts/interop/serial/go_serial/main.go /tmp/virtrig-go-serial/
+          cd /tmp/virtrig-go-serial
+          go mod init virtrig-go-serial
+          go get go.bug.st/serial@latest
+          go list -m go.bug.st/serial
+          go build -o /tmp/virtrig_go_serial_bin .
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig_go_serial_bin
+
+      - name: Run Node.js (serialport) transparent serial interop
+        run: |
+          mkdir -p /tmp/virtrig-node-serial
+          cp scripts/interop/serial/node_serialport/client.mjs /tmp/virtrig-node-serial/
+          cd /tmp/virtrig-node-serial
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund serialport @serialport/parser-readline >/dev/null
+          node -p "'serialport ' + require('./node_modules/serialport/package.json').version"
+          cd "$GITHUB_WORKSPACE"
+          uv run python scripts/interop/serial/run_serial_interop.py node /tmp/virtrig-node-serial/client.mjs
+
+      - name: Run C# (.NET System.IO.Ports) transparent serial interop
+        run: |
+          mkdir -p /tmp/virtrig-csharp-serial
+          cp scripts/interop/serial/csharp_serial/CSharpSerialInterop.csproj /tmp/virtrig-csharp-serial/
+          cp scripts/interop/serial/csharp_serial/Program.cs /tmp/virtrig-csharp-serial/
+          dotnet --version
+          dotnet build /tmp/virtrig-csharp-serial/CSharpSerialInterop.csproj -c Release -o /tmp/virtrig-csharp-serial/out --nologo
+          uv run python scripts/interop/serial/run_serial_interop.py dotnet /tmp/virtrig-csharp-serial/out/CSharpSerialInterop.dll
+
+      - name: Run Java (Fazecast/jSerialComm) transparent serial interop
+        run: |
+          mkdir -p /tmp/virtrig-java-serial
+          curl -sSL "https://repo1.maven.org/maven2/com/fazecast/jSerialComm/2.11.0/jSerialComm-2.11.0.jar" -o /tmp/virtrig-java-serial/jSerialComm.jar
+          javac -cp /tmp/virtrig-java-serial/jSerialComm.jar scripts/interop/serial/java_jserialcomm/SerialInterop.java -d /tmp/virtrig-java-serial
+          java -version
+          uv run python scripts/interop/serial/run_serial_interop.py java -cp /tmp/virtrig-java-serial:/tmp/virtrig-java-serial/jSerialComm.jar SerialInterop
+
+      - name: Check Linux SocketCAN vcan0 availability and verify can-utils + python-can
+        run: |
+          if ! sudo modprobe vcan 2>/dev/null; then
+            echo "vcan not loaded directly; attempting linux-modules-extra-$(uname -r)..."
+            sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
+            sudo modprobe vcan || true
+          fi
+          if lsmod | grep -q '^vcan'; then
+            sudo ip link add dev vcan0 type vcan || true
+            sudo ip link set up vcan0
+            ip -details link show vcan0
+            uv run virtrig hardware doctor
+            uv run pytest tests/test_socketcan_transport.py -v
+            uv run python scripts/interop/socketcan/verify_vcan.py vcan0
+            uv venv /tmp/virtrig-python-can-venv --python 3.12
+            uv pip install --python /tmp/virtrig-python-can-venv/bin/python python-can
+            /tmp/virtrig-python-can-venv/bin/python -c "import can; print('python-can', can.__version__); b = can.Bus(interface='socketcan', channel='vcan0'); b.shutdown(); print('PYTHON_CAN_VCAN_BIND_OK')"
+          else
+            echo "VCAN_KERNEL_MODULE_UNAVAILABLE_ON_RUNNER kernel=$(uname -r)"
+            uv run virtrig hardware doctor
+          fi
