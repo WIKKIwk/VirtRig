@@ -33,8 +33,8 @@
 | **Bluetooth** | Google `Bumble` + `rootcanal` | External | External (`rootcanal`) | External (Python) | `L1` (TCP) · `L3` (Linux `vhci`) | Unprivileged (TCP/`rootcanal`) | None | **`PARTIALLY VERIFIED`** |
 | **HID** | Linux `/dev/uhid` / `uinput` | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` or udev group | None | **`PARTIALLY VERIFIED`** |
 | **HID (Mac/Win)** | Karabiner DriverKit / Windows VHF | N/A | External (kbd/ptr) | Restricted | `L2`–`L3` | Consent / Admin | Notarized DriverKit / WHQL | **`PARTIALLY VERIFIED`** |
-| **CAN Bus** | VirtRig `socketcan` + Linux `vcan` / `vxcan` | **Built-in** *(attaches to user `vcan0`)* | Unsupported | Unsupported | **`L1`, `L2`** | `CAP_NET_ADMIN` setup; **unpriv use** | None | **`VERIFIED`** *(when `vcan0` active)* / **`PARTIALLY VERIFIED`** |
-| **CAN (Utils/Lib)** | `can-utils` (`candump`/`cansend`) & `python-can` | External | External (`python-can` virtual) | External (`python-can` virtual) | `L1`–`L2` (`socketcan`) | Unprivileged | None | **`PARTIALLY VERIFIED`** |
+| **CAN Bus** | VirtRig `socketcan` + Linux `vcan` / `vxcan` | **Built-in** *(attaches to user `vcan0`)* | Unsupported | Unsupported | **`L1`, `L2`** | `CAP_NET_ADMIN` setup; **unpriv use** | None | **`VERIFIED`** |
+| **CAN (Utils/Lib)** | `can-utils` (`candump`/`cansend`) & `python-can` | External | External (`python-can` virtual) | External (`python-can` virtual) | `L1`–`L2` (`socketcan`) | Unprivileged | None | **`VERIFIED`** |
 | **GPIO** | Linux `gpio-sim` + `libgpiod` v2 | OS-Native (Priv) | Unsupported | Unsupported | **`L1`, `L2`, `L3`** | `root` for `configfs` | None | **`PARTIALLY VERIFIED`** |
 | **I2C / SPI** | Linux `i2c-stub` / `spidev` | OS-Native (Priv) | Unsupported | Unsupported | `L1`, `L2` | `root` + kernel module | None | **`PARTIALLY VERIFIED`** |
 | **Embedded SoC** | `Antmicro Renode` | External | External | External | `L1` (board-internal) | Unprivileged | None | **`PARTIALLY VERIFIED`** |

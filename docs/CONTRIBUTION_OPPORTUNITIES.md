@@ -58,3 +58,25 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 - **Implementation constraints:** Must follow SCPI-1999 command subset documentation explicitly, avoid claiming full vendor instrument compliance, and pass `verify_adapter_contract`.
 - **Acceptance criteria:** Implements documented core IEEE 488.2 common commands (`*IDN?`, `*RST`, `*OPC?`, `*ESR?`, `SYST:ERR?`) + configurable SCPI command tree, error queue, and protocol-layer fault hook (`build_protocol_fault`).
 - **Test requirements:** Passes `verify_adapter_contract(...)` plus independent client tests (e.g., raw TCP socket or `pyvisa-py` `TCPIP::127.0.0.1::...::SOCKET`) over real local TCP.
+
+---
+
+## Milestone 10 Hardware Ecosystem & Platform Verification Drafts *(Local Drafts — Not Yet Opened on GitHub)*
+
+> **Note:** Open GitHub Issues `#3`–`#7` remain preserved untouched for external contributors. The evidence-backed drafts below are staged locally for maintainer review before opening new GitHub issues.
+
+### D1. Windows 11 Secure Boot + HVCI Virtual COM Verification Bench (`SerialLoom` / Signed VSP + `transport.type: serial`)
+- **Problem statement:** VirtRig's `SerialPortTransport` (`transport.type: serial`) and `docs/research/WINDOWS_VIRTUAL_COM_PROVIDERS.md` document how to pair VirtRig with user-installed, Microsoft-signed Windows virtual COM providers (`RahulP5/SerialLoom` via WHLK-signed `usbip-win2` + `usbser.sys`, or commercial WHQL-signed VSPs) without disabling Secure Boot or HVCI, but GitHub-hosted `windows-latest` runners do not pre-install third-party drivers.
+- **Scope:** Independently test `COM20` ↔ `COM21` on a real Windows 11 machine (Secure Boot + HVCI enabled) with unmodified `pyserial`, `.NET System.IO.Ports`, and `Node.js serialport` clients; verify SetupAPI/`SERIALCOMM` Level 2/3 discovery, `usbser.sys` timeout behavior, and clean uninstall; submit an audit report PR updating `win-serialloom` and `virtrig-serial` evidence in `src/virtrig/hardware/catalog.json`.
+
+### D2. Linux Level 3 USB CDC ACM (`dummy_hcd` + `configfs` `f_acm`) Discovery & Hotplug Recipe
+- **Problem statement:** Upstream source audits (`docs/research/TRANSPARENT_PORT_DISCOVERY.md`) show Linux `dummy_hcd` + `configfs` `acm.gs0` (`/dev/ttyGS0` ↔ `/dev/ttyACM0`) is the cleanest open-source Level 3 virtual serial path discovered by all 5 major serial libraries with custom VID/PID/serial and `udev` hotplug events, but cloud Azure CI kernels omit `dummy_hcd.ko`.
+- **Scope:** Reproduce on a local Linux host with `dummy_hcd` enabled, attach VirtRig `transport.type: serial` to `/dev/ttyGS0`, verify automatic `/dev/ttyACM0` + `/dev/serial/by-id/*` discovery and `UDC` unbind/rebind hotplug recovery across `pyserial`, `serialport-rs`, and `Node.js serialport`, and contribute a reproducible guide under `docs/hardware/`.
+
+### D3. SocketCAN CAN FD (64-Byte Payload) & `vxcan` Cross-Namespace Interoperability Tests
+- **Problem statement:** VirtRig's `SocketCanTransport` supports `can_fd: true` (72-byte `struct canfd_frame`) and `vxcan` virtual tunnels, and Classical CAN (`16`-byte frames) is verified live on `vcan0` (CI Run `#47833091933`). Adding live CAN FD 64-byte BRS/ESI round-trip and `vxcan` container-to-host tests will strengthen automotive/robotics coverage.
+- **Scope:** Extend `tests/test_socketcan_transport.py` and `scripts/interop/socketcan/verify_vcan.py` with live CAN FD (`cansend vcan0 123##1...` / `python-can` `is_fd=True`) and multi-node broadcast verification.
+
+### D4. Additional Independent Serial Client Examples & Hardware Catalog Entries
+- **Problem statement:** Developers in embedded C++, Qt (`QSerialPort`), LabVIEW, and SCADA ecosystems benefit from minimal, zero-VirtRig-import example clients demonstrating `transport.type: serial` / `pty` configuration plus new audited entries in `src/virtrig/hardware/catalog.json` (with all 14 required metadata fields and independent test evidence).
+- **Scope:** Add reproducible client examples under `scripts/interop/serial/` or verified provider entries in `catalog.json` validated by `tests/test_hardware_catalog.py`.

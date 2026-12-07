@@ -92,8 +92,20 @@
 
 ---
 
-## 10. Next Recommended Steps (`v0.6.0` Planning)
+## 10. Milestone 10 — Transparent Port Virtualization & Hardware Discovery (Completed on `main`)
 
-- [ ] **P1 — Linux SocketCAN `vcan` Transport:** Zero-dependency `socket.AF_CAN` transport attaching unprivileged to user/CI-provisioned `vcan0` interfaces with real Linux CI verification.
-- [ ] **Community Contributions:** Review and support external contributor PRs on open Issues `#1`, `#3`–`#7` (including optional `virtrig[api]` per `ADR-0004`, `virtrig init modbus_rtu`, `socat` importer, SCPI adapter) and new `docs/hardware/` recipes.
-- [ ] **P2 — Optional Linux / Cross-Platform Provider Extras:** Evaluate optional `virtrig[bluetooth]` reusing Google `Bumble` (`Apache-2.0`), opt-in Linux `/dev/uhid` raw HID-POS (excluding security tokens), and C# (`NModbus`) / Java (`digitalpetri/modbus`) interop.
+- [x] **P0 — Automatic Virtual Serial Port Discovery (`docs/research/TRANSPARENT_PORT_DISCOVERY.md`):** Audited upstream source code of `pyserial`, Node.js `@serialport/bindings-cpp`, Rust `serialport-rs`, `.NET System.IO.Ports`, and Java `jSerialComm`, establishing explicit Level 1 / Level 2 / Level 3 capability classifications without monkey-patching enumeration APIs.
+- [x] **P0 — Windows Native Virtual COM Archaeology (`docs/research/WINDOWS_VIRTUAL_COM_PROVIDERS.md`):** Audited `com0com` and GitHub forks, Microsoft `VirtualSerial2` (`UMDF 2`), WHLK-signed `vadimgrn/usbip-win2` (`v.0.9.8.1`), emerging `RahulP5/SerialLoom` (`v0.5.0` MIT via `usbip-win2` + `usbser.sys`), and commercial VSPs; implemented zero-dependency `SerialPortTransport` (`transport.type: serial`) to attach safely to existing user-configured OS serial / Windows COM ports.
+- [x] **P1 — Linux SocketCAN `vcan` Integration (`docs/research/SOCKETCAN_INTEGRATION.md`, `src/virtrig/transport/socketcan.py`):** Implemented zero-dependency `SocketCanTransport` (`socket.AF_CAN`, Classical CAN + CAN FD + `CAN_RAW_FILTER`, physical CAN refusal guardrail) and verified live on Linux `vcan0` against `can-utils` (`cansend`/`candump`) and `python-can 4.6.1` (CI Run `#47833091933`).
+- [x] **P2 — USB & Bluetooth Feasibility Proposals:** Updated `docs/hardware/USB.md` and `docs/hardware/BLUETOOTH.md` with unmodified-app discovery analysis (`dummy_hcd`, `FunctionFS`, `USB/IP`, `umockdev`, `usbip-win2`, `Bumble`, BlueZ `/dev/vhci`, `bluez-peripheral`) without implementing custom drivers or stacks.
+- [x] **Unified Provider Catalog v2 & 6-State `hardware doctor`:** Extended `src/virtrig/hardware/catalog.json` to schema `2.0` (`35` providers, all 14 structured metadata fields, `--level` filter) and upgraded `virtrig hardware doctor` to distinguish `verified_in_environment`, `available`, `installed`, `missing_prerequisite`, `documented`, and `unsupported`.
+- [x] **7-Language Transparent Serial Interoperability (`docs/audits/TRANSPARENT_SERIAL_AND_SOCKETCAN_INTEROP.md`):** Verified independent zero-VirtRig-import clients in Python (`pyserial 3.5`), C11 (`termios`), Rust (`serialport 4.10.1`), Go (`go.bug.st/serial v1.8.0`), Node.js (`serialport 13.0.0`), C# (`.NET System.IO.Ports 8.0.0`), and Java (`jSerialComm 2.11.0`) across Linux CI (`#47833091933`) and macOS `arm64`.
+- [x] **Community Boundaries Preserved:** Kept open GitHub Issues `#3`–`#7` untouched and staged 4 evidence-backed Milestone 10 contributor drafts (`D1`–`D4`) locally in `docs/CONTRIBUTION_OPPORTUNITIES.md`.
+
+---
+
+## 11. Next Recommended Steps (`v0.6.0` Planning)
+
+- [ ] **Community Contributions:** Review and support external contributor PRs on open Issues `#3`–`#7` (optional `virtrig[api]`, `virtrig init modbus_rtu`, energy meter profile, `socat` importer, SCPI adapter) and publish approved Milestone 10 verification drafts (`D1`–`D4`).
+- [ ] **Windows 11 Secure Boot & Linux `dummy_hcd` Hardware Benches:** Independently verify live `SerialLoom` / signed VSP COM pairs on Windows 11 (`D1`) and Linux `dummy_hcd` Level 3 CDC ACM hotplug (`D2`).
+- [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`) virtual device server, optional `virtrig[bluetooth]` reusing Google `Bumble` (`Apache-2.0`), and opt-in Linux `/dev/uhid` raw HID-POS (strictly excluding security tokens).

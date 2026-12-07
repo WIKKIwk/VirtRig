@@ -88,7 +88,7 @@
       "redistribution_restrictions": "Permissive Apache-2.0 / PSF-2.0; freely redistributable.",
       "install_instructions": "pip install virtrig (Linux/macOS only)",
       "detection_procedure": "Live non-mutating pty.openpty() + tty.setraw() + close probe via `virtrig hardware doctor`.",
-      "independent_test_evidence": "Verified on Linux & macOS against unmodified pyserial, pymodbus ModbusSerialClient, C11 POSIX termios, Rust serialport-rs, and Node.js serialport clients (Level 1 path-addressable)."
+      "independent_test_evidence": "Verified on Linux (ubuntu-latest Run #47833091933) across 7 languages (Python pyserial 3.5, C11 termios, Rust serialport 4.10.1, Go go.bug.st/serial v1.8.0, Node.js serialport 13.0.0, C# System.IO.Ports 8.0.0, Java jSerialComm 2.11.0) and on macOS arm64; 0/7 auto-discovered PTY (Level 1 confirmed), 0 FD leaks."
     },
     {
       "id": "virtrig-serial",
@@ -168,8 +168,8 @@
       "install_instructions": "Built into VirtRig; create vcan0 first (`sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0`).",
       "detection_procedure": "Read-only /sys/class/net/*/type == 280 + virtual check + IFF_UP + live non-mutating AF_CAN socket bind probe.",
       "os_enumeration": true,
-      "verification_status": "PARTIALLY VERIFIED",
-      "independent_test_evidence": "Frame codecs (CAN 2.0 & CAN FD), CAN_RAW_FILTER packing, sysfs discovery, and physical-CAN safety guardrails unit-tested cross-platform; live vcan0 verification runs on Linux hosts with vcan kernel module.",
+      "verification_status": "VERIFIED",
+      "independent_test_evidence": "Verified live on Linux 7.0.0 vcan0 (Run #47833091933): virtrig hardware doctor reported verified_in_environment, tests/test_socketcan_transport.py passed 6/6, can-utils (cansend/candump) passed CAN_UTILS_VCAN_OK, and python-can 4.6.1 passed bind check.",
       "virtrig_integration": "built-in (transport.type: socketcan)",
       "capabilities": [
         "Preserves discrete 16-byte Classical CAN and 72-byte CAN FD frames with optional kernel CAN_RAW_FILTER",
@@ -1118,7 +1118,7 @@
       "privileges": "cap_net_admin-setup-unprivileged-use",
       "driver_signing": "none",
       "os_enumeration": true,
-      "verification_status": "PARTIALLY VERIFIED",
+      "verification_status": "VERIFIED",
       "virtrig_integration": "built-in transport (transport.type: socketcan attaches unprivileged to user-configured vcan0)",
       "capabilities": [
         "Genuine OS SocketCAN interfaces supporting CAN 2.0 and CAN FD transparently for C/Rust/Go/Python clients",
@@ -1141,7 +1141,7 @@
       "redistribution_restrictions": "GPL-2.0 kernel subsystem; user-space AF_CAN socket usage has zero copyleft propagation.",
       "install_instructions": "sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0",
       "detection_procedure": "Read-only /sys/class/net/*/type == 280 + IFF_UP + non-mutating AF_CAN bind probe via `virtrig hardware doctor`.",
-      "independent_test_evidence": "Mainline kernel docs & python-can constants audited; VirtRig SocketCanTransport (transport.type: socketcan) implemented in Milestone 10."
+      "independent_test_evidence": "Verified live on Linux 7.0.0 vcan0 (mtu=2060) in CI Run #47833091933 with VirtRig SocketCanTransport, can-utils (cansend/candump), and python-can 4.6.1."
     },
     {
       "id": "linux-can-utils",
@@ -1170,8 +1170,8 @@
       "install_instructions": "sudo apt install can-utils",
       "detection_procedure": "Check shutil.which('cansend') via `virtrig hardware doctor` (reports 'installed').",
       "os_enumeration": true,
-      "verification_status": "PARTIALLY VERIFIED",
-      "independent_test_evidence": "Standard reference CLI suite for independently verifying SocketCAN vcan0 frames.",
+      "verification_status": "VERIFIED",
+      "independent_test_evidence": "Verified live on Linux vcan0 in CI Run #47833091933 (CAN_UTILS_VCAN_OK against VirtRig SocketCanTransport).",
       "virtrig_integration": "independent external CLI verifier for VirtRig SocketCanTransport",
       "capabilities": [
         "Sends, dumps, replays, and generates Classical CAN and CAN FD frames on vcan0"
@@ -1204,7 +1204,7 @@
       "privileges": "unprivileged",
       "driver_signing": "none",
       "os_enumeration": false,
-      "verification_status": "PARTIALLY VERIFIED",
+      "verification_status": "VERIFIED",
       "virtrig_integration": "independent CAN test client (LGPL-3.0, not a core dependency)",
       "capabilities": [
         "Cross-platform CAN client supporting Linux socketcan (vcan0), in-process virtual, and udp_multicast buses"
@@ -1225,7 +1225,7 @@
       "redistribution_restrictions": "LGPL-3.0 weak copyleft; use strictly as independent external test client, never a VirtRig core dependency.",
       "install_instructions": "pip install python-can (in independent client test environment).",
       "detection_procedure": "Check Python importability of `can` in client environment.",
-      "independent_test_evidence": "Upstream v4.6.1 socketcan.py & constants.py inspected directly 2026-12-07."
+      "independent_test_evidence": "Upstream v4.6.1 socketcan.py & constants.py audited and verified live on Linux vcan0 in CI Run #47833091933 (PYTHON_CAN_VCAN_BIND_OK)."
     },
     {
       "id": "linux-gpio-sim",

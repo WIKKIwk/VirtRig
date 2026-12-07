@@ -138,7 +138,7 @@ await runCase("modbus_tcp_malformed_and_recovery", async () => {
       id: "mb-bad",
       device_id: "plc-tcp",
       kind: "malformed_payload",
-      malformed_hex: "deadbeef0102",
+      malformed_payload_hex: "deadbeef0102",
       max_triggers: 1,
     },
   });

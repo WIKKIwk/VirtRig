@@ -105,7 +105,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         ctrl_cmd(
             ctrl_port,
-            r#"{"cmd":"inject_fault","rule":{"id":"rust-bad","device_id":"plc-tcp","kind":"malformed_payload","malformed_hex":"deadbeef0102","max_triggers":1}}"#,
+            r#"{"cmd":"inject_fault","rule":{"id":"rust-bad","device_id":"plc-tcp","kind":"malformed_payload","malformed_payload_hex":"deadbeef0102","max_triggers":1}}"#,
         )
         .await?;
         let mut ctx = tcp::connect_slave(plc_addr, Slave(1)).await?;

@@ -160,7 +160,7 @@ func main() {
 	_ = client.Close()
 
 	// 3. Malformed payload + recovery
-	ctrlCmd(ep.CtrlPort, `{"cmd":"inject_fault","rule":{"id":"go-bad","device_id":"plc-tcp","kind":"malformed_payload","malformed_hex":"deadbeef0102","max_triggers":1}}`)
+	ctrlCmd(ep.CtrlPort, `{"cmd":"inject_fault","rule":{"id":"go-bad","device_id":"plc-tcp","kind":"malformed_payload","malformed_payload_hex":"deadbeef0102","max_triggers":1}}`)
 	cBad, _ := modbus.NewClient(&modbus.ClientConfiguration{URL: fmt.Sprintf("tcp://127.0.0.1:%d", ep.PlcTcpPort), Timeout: 400 * time.Millisecond})
 	_ = cBad.Open()
 	_ = cBad.SetUnitId(1)
