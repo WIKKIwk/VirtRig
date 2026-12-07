@@ -271,7 +271,7 @@ class ModbusTcpAdapter(ProtocolAdapter):
 
     def _ensure_state_initialized(self, state: DeviceStateStore) -> None:
         store_key = id(state)
-        if store_key in self._initialized_store_ids:
+        if store_key in self._initialized_store_ids and state.get("holding_registers") is not None:
             return
         self._initialized_store_ids.add(store_key)
 

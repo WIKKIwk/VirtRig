@@ -206,7 +206,7 @@ class PosixPtyTransport(Transport):
     def _spawn_session(self) -> None:
         if self._master_fd is None or self._bound_address is None or self._handler is None:
             return
-        stream_limit = max(65536, self._framer.max_frame_bytes + 1024)
+        stream_limit = max(64, self._framer.max_frame_bytes + 64)
         self._reader = asyncio.StreamReader(limit=stream_limit)
         conn_id = f"{self._device_id}-pty-{next(self._conn_seq)}"
         conn = PtyClientConnection(

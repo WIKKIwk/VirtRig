@@ -154,7 +154,7 @@ class ScenarioEngine:
                     if regex.search(preview) is None:
                         continue
                 if hex_needle is not None:
-                    frame_hex = str(event.data.get("hex", ""))
+                    frame_hex = str(event.data.get("payload_hex") or event.data.get("hex") or "")
                     if hex_needle not in frame_hex:
                         continue
 
@@ -221,7 +221,7 @@ class ScenarioEngine:
                     return False
                 if preview_re is not None:
                     preview = str(ev.data.get("preview", ""))
-                    hex_str = str(ev.data.get("hex", ""))
+                    hex_str = str(ev.data.get("payload_hex") or ev.data.get("hex") or "")
                     if preview_re.search(preview) is None and preview_re.search(hex_str) is None:
                         return False
                 return True
@@ -332,7 +332,8 @@ class ScenarioEngine:
                 for ev in events
                 if (
                     pattern.search(str(ev.data.get("preview", ""))) is not None
-                    or pattern.search(str(ev.data.get("hex", ""))) is not None
+                    or pattern.search(str(ev.data.get("payload_hex") or ev.data.get("hex") or ""))
+                    is not None
                 )
             ]
         count = len(events)

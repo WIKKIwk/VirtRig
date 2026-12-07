@@ -131,7 +131,7 @@ class AsyncioTcpTransport(Transport):
             return addr
 
     async def _bind_listener(self, host: str, port: int) -> TransportAddress:
-        stream_limit = max(65536, self._framer.max_frame_bytes + 1024)
+        stream_limit = max(64, self._framer.max_frame_bytes + 64)
         reuse_address = sys.platform != "win32"
         self._server = await asyncio.start_server(
             self._handle_client,
