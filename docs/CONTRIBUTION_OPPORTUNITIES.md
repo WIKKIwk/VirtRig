@@ -9,13 +9,8 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 
 ## Beginner Contributions
 
-### B1. Additional Modbus Boundary & Bit-Packing Conformance Tests
-- **Problem statement:** Modbus V1.1b3 specifies strict boundary quantities (e.g., `125` holding registers on FC `0x03`/`0x04`, `123` holding registers on FC `0x10`, `2000` coils on FC `0x01`/`0x02`, and multi-byte coil bit-packing across 8/9/16/17-bit boundaries) that frequently cause off-by-one client/server bugs.
-- **Source evidence:** `MODBUS Application Protocol Specification V1.1b3` §6.1–§6.12; [`pymodbus-dev/pymodbus#2706`](https://github.com/pymodbus-dev/pymodbus/issues/2706).
-- **Relevant files:** `tests/test_modbus_tcp.py`, `tests/test_modbus_rtu_and_pty.py`, `src/virtrig/protocols/modbus_tcp.py`.
-- **Implementation constraints:** Test both `modbus_tcp` and `modbus_rtu` without weakening existing assertions or adding dependencies.
-- **Acceptance criteria:** Boundary reads/writes at exact spec limits (`125`, `123`, `1968`, `2000`) succeed; limit + 1 (`126`, `124`, `1969`, `2001`) returns `ExceptionResponse(0x03 ILLEGAL_VALUE)`.
-- **Test requirements:** Independent `AsyncModbusTcpClient` over real TCP (both MBAP and RTU framing); passes `ruff`, `mypy`, and `pytest` on Linux, macOS, and Windows.
+### B1. ~~Additional Modbus Boundary & Bit-Packing Conformance Tests~~ *(Completed)*
+- **Status:** Completed by [@qorud02](https://github.com/qorud02) in [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) (closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1)).
 
 ### B2. ~~Additional MT-SICS Precision, Unit & Negative-Weight Edge Tests~~ *(Completed)*
 - **Status:** Completed by [@suirindo](https://github.com/suirindo) in [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) (closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)).
