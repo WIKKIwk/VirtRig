@@ -1,17 +1,21 @@
 # Honest Public Adoption Baseline
 
-**Snapshot Date:** 2026-12-07 (UTC)  
+**Snapshot Date:** 2026-12-07 (UTC, updated during Milestone 11)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
-**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable release published `2026-12-07`)
+**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable non-prerelease published `2026-12-07T10:32:12Z`)
 
 ---
 
 ## 1. Executive Summary
 
-VirtRig is a newly published public repository (created `2026-12-05`, 2 days old as of this baseline). As of `2026-12-07`, VirtRig has published its first stable release (`v0.5.0`) and received and merged **two confirmed external contributor pull requests**: [@suirindo](https://github.com/suirindo) ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8), closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)) and [@qorud02](https://github.com/qorud02) ([PR #9](https://github.com/WIKKIwk/VirtRig/pull/9), closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1)). There are still zero confirmed external production integrations, and recorded download/clone numbers remain predominantly attributable to PyPI mirrors, package indexers/bots, GitHub Actions CI matrix runs, and maintainer acceptance verification.
-
-This document establishes an honest, uninflated baseline for tracking future genuine community adoption.
+VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 2 days old as of this baseline). As of `2026-12-07`:
+- Stable release **`v0.5.0`** is live on PyPI (`pip install virtrig` without `--pre`) and GitHub Releases.
+- VirtRig has received and merged **two confirmed external contributor pull requests** from **two unique external contributors**:
+  - [@suirindo](https://github.com/suirindo) — [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) (closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2), MT-SICS formatting boundary tests)
+  - [@qorud02](https://github.com/qorud02) — [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) (closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1), Modbus V1.1b3 quantity & bit-packing boundary tests)
+- **Confirmed independent external production/CI integrations:** **`0`** as of `2026-12-07`.
+- Recorded PyPI downloads and GitHub clones remain predominantly attributable to PyPI mirrors, package scanners/indexers, GitHub Actions CI matrix runs, and maintainer acceptance verification—**not** unique human users.
 
 ---
 
@@ -19,47 +23,51 @@ This document establishes an honest, uninflated baseline for tracking future gen
 
 | Metric | Observed Value | Interpretation / Attribution |
 | :--- | :---: | :--- |
-| Stars | `1` | Early baseline (not an indicator of external adoption) |
-| Forks | `2` (`suirindo/VirtRig`, `qorud02/VirtRig`) | **2 confirmed external forks** created for [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) and [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) |
+| Stars | `1` (`WIKKIwk`) | Maintainer star only (`0` external stars so far) |
+| Forks | `2` (`suirindo/VirtRig`, `qorud02/VirtRig`) | **2 confirmed external contributor forks** created for PR `#8` and PR `#9` |
 | Watchers (`subscribers_count`) | `1` | Maintainer subscription (`WIKKIwk`) |
-| Total Contributors | `3` (`WIKKIwk`, `qorud02`, `suirindo`) | **2 confirmed external contributors** ([@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8); [@qorud02](https://github.com/qorud02), [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9)) |
-| Issues (Open / Closed) | `5` open / `2` closed | `#3`–`#7` open for contributors; `#1` closed by PR `#9` and `#2` closed by PR `#8` |
-| Pull Requests (Open / Merged) | `0` / `2` | **2 merged external PRs** ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) by `@suirindo`, [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) by `@qorud02`) |
-| Traffic Views (14-day window) | `27` total / `23` unique | Mostly initial post-launch indexing and repo checks (`2026-12-05`; `2026-12-06/07` daily rollups pending) |
-| Traffic Clones (14-day window) | `178` total / `46` unique | **Predominantly automated CI runners** (13-job GitHub Actions matrix × multiple pushes) and maintainer dry runs—**not 46 external developers** |
-| Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, forum, or aggregator referrals yet |
+| Total Contributors | `3` (`WIKKIwk`, `qorud02`, `suirindo`) | **2 confirmed unique external contributors** |
+| External Merged PRs | `2` (`#8`, `#9`) | Both independently verified through CI and merged cleanly |
+| Open Community Issues | `5` (`#3`–`#7`) | Preserved open for external contributors (`2` labeled `good first issue`, `5` labeled `help wanted`); `2` issues closed (`#1`, `#2`) |
+| Traffic Views (14-day window) | `27` total / `23` unique | Recorded on `2026-12-05`; `2026-12-06`/`07` daily rollups pending GitHub aggregation |
+| Traffic Clones (14-day window) | `189` total / `53` unique (`2026-12-05`: `178`/`46`; `2026-12-06`: `11`/`7`) | **Predominantly automated CI runners** (13-job GitHub Actions CI matrix + interop workflows across pushes) and maintainer runs—**not 53 external developers** |
+| Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, aggregator, or forum referrals yet |
+| Top Paths | Overview (`8`), `ci.yml` (`5`), `/issues` (`4`), `/docs` (`4`), `CHANGELOG.md` (`3`) | Shows visitors checking CI health and open issues first |
 
-### GitHub Release Asset Downloads
+### GitHub Release Asset Downloads (Observed 2026-12-07)
 
-| Release Tag | Pre-Release | Asset Downloads (`whl` / `tar.gz` / `SHA256SUMS.txt`) | Attribution |
-| :--- | :---: | :---: | :--- |
-| `v0.3.0-rc.1` | Yes | `1` / `1` / `1` | Automated/maintainer verification |
-| `v0.4.0-rc.1` | Yes | `2` / `2` / `2` | Automated/maintainer verification |
-| `v0.5.0-rc.1` | Yes | `1` / `1` / `1` | Newly published (`2026-12-07`) |
+| Release Tag | Pre-Release | Published (UTC) | Asset Downloads (`whl` / `tar.gz` / `SHA256SUMS.txt`) | Attribution |
+| :--- | :---: | :--- | :---: | :--- |
+| `v0.5.0` | **No (Stable)** | `2026-12-07T10:32:12Z` | `3` / `4` / `2` | Maintainer checksum/acceptance verification + automated release indexers |
+| `v0.5.0-rc.1` | Yes | `2026-12-07T07:32:05Z` | `2` / `2` / `1` | Automated/maintainer verification |
+| `v0.4.0-rc.1` | Yes | `2026-12-05T10:57:14Z` | `3` / `3` / `2` | Automated/maintainer verification |
+| `v0.3.0-rc.1` | Yes | `2026-12-05T08:59:47Z` | `2` / `2` / `1` | Automated/maintainer verification |
 
 ---
 
 ## 3. PyPI Download Metrics (`pypistats.org` API, 2026-12-07)
 
-*(Note: `api.pepy.tech` requires an API key (`HTTP 401`) and was not queried; public `pypistats.org` data covers `2026-12-05` through `2026-12-06`, with `2026-12-07` (`0.5.0rc1`) not yet rolled up into daily aggregates.)*
+*(Public `pypistats.org` aggregates currently cover `2026-12-05` through `2026-12-06`; `2026-12-07` `v0.5.0` installs are not yet reflected in daily rollups.)*
 
-| Date (UTC) | Total Downloads (`with_mirrors`) | Downloads (`without_mirrors`) | Notes |
+| Date (UTC) | Total Downloads (`with_mirrors`) | Downloads (`without_mirrors`) | Attribution Notes |
 | :--- | :---: | :---: | :--- |
-| `2026-12-05` | `713` | `238` | Initial `0.3.0rc1` & `0.4.0rc1` release day: PyPI mirrors (`bandersnatch`/CDNs), security scanners, dependency indexers, and maintainer clean-venv acceptance runs |
-| `2026-12-06` | `65` | `25` | Post-release tail (automated scanners/mirrors + potential exploratory installs) |
-| **Cumulative (`last_week`)** | **`778`** | **`263`** | **Downloads != unique users** |
+| `2026-12-05` | `713` | `238` | Launch day (`0.3.0rc1` & `0.4.0rc1`): PyPI mirrors (`bandersnatch`/CDNs), automated malware/metadata scanners, and maintainer clean-venv acceptance runs |
+| `2026-12-06` | `65` | `25` | Post-release tail (automated scanners/mirrors + possible exploratory installs) |
+| **Cumulative (`last_week` / `last_month`)** | **`778`** | **`263`** | **Downloads != unique human users** |
 
-### Why Raw PyPI Counts Must Not Be Treated as User Adoption
-- **Mirrors & scanners:** Over 66% of downloads (`515 / 778`) came from known mirrors (`with_mirrors - without_mirrors`), and newly published PyPI packages routinely receive 100–250 automated downloads on day 1 from malware scanners, package-analysis pipelines, and metadata crawlers even with zero human users.
-- **Maintainer & CI runs:** Isolated PyPI acceptance testing (`uv pip install --no-cache virtrig==...`) directly accounts for a portion of `without_mirrors` installs.
-- **Confirmed independent external integrations:** **`0`** as of `2026-12-07`.
+### Separating Automated Activity from Genuine Adoption
+- **Mirrors & automated indexers:** `66.2%` (`515 / 778`) of total downloads came from PyPI mirrors, and new PyPI packages routinely observe `100–250` automated `without_mirrors` downloads on release days from security scanners, dependency graph bots, and archival crawlers.
+- **CI & maintainer runs:** GitHub Actions matrix checkouts (`13` CI jobs + `2` interop jobs per commit) directly inflate GitHub clone counts (`189` clones / `53` unique runner IPs).
+- **Confirmed external human signals to date:** `2` external GitHub accounts (`@suirindo`, `@qorud02`) forked the repo, solved real conformance issues (`#2`, `#1`), and merged verified PRs (`#8`, `#9`).
+- **Confirmed independent external user integrations:** **`0`**.
 
 ---
 
-## 4. What Genuine External Adoption Looks Like Going Forward
+## 4. Verification Criteria for Future Adoption Updates
 
-Future progress will be measured by **verifiable human engineering signals**, not raw download counts:
-1. External issues or bug reports opened by non-maintainer GitHub accounts.
-2. External pull requests closing any of issues `#1`–`#7` or adding real device profiles/adapters.
-3. Public external repositories declaring `virtrig` in `pyproject.toml`, `requirements-dev.txt`, or CI workflows.
-4. Independent technical feedback from industrial automation, embedded, or Python testing engineers.
+Subsequent baseline snapshots will explicitly track:
+1. Unique external contributors and merged PRs (excluding maintainer commits).
+2. External user-opened issues (bugs, feature requests, hardware verification audits).
+3. External stars, forks, and non-`github.com` traffic referrers (e.g., `up-for-grabs.net`, `codetriage.com`, technical forums).
+4. Public external repositories depending on `virtrig` in `pyproject.toml`, `requirements*.txt`, or CI workflows.
+5. `pypistats.org` `without_mirrors` trend lines *only* as secondary telemetry, always caveated against bots and CI caches.
