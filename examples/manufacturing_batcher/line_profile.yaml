@@ -1,0 +1,52 @@
+# Synthetic industrial batching line profile (MT-SICS scale + Modbus TCP PLC + Modbus RTU mixer)
+seed: 2026
+devices:
+  - id: batch-scale
+    protocol: mt_sics
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      model: IND570-BATCH
+      serial_number: SYN-SCALE-001
+      unit: g
+      precision: 2
+      max_capacity: 5000.0
+      initial_gross_weight: 0.0
+      initial_stable: true
+
+  - id: hopper-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [1]
+      coils:
+        0: false   # VALVE_OPEN
+        1: false   # ALARM_LIGHT
+      holding_registers:
+        0: 0       # BATCH_STATE (0=IDLE, 1=TARED, 2=DOSING, 3=COMPLETE, 9=FAULT)
+        1: 0       # LAST_COMMITTED_SEQ (idempotency fence)
+        4: 0       # TOTAL_COMPLETED_BATCHES
+      typed_holding_registers:
+        - address: 2
+          data_type: float32
+          value: 0.0
+          order: CDAB   # LAST_DISPENSED_G (word-swapped float32)
+
+  - id: mixer-rtu
+    protocol: modbus_rtu
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 0
+    protocol_options:
+      unit_ids: [2]
+      coils:
+        0: false   # MIXER_RUNNING
+      holding_registers:
+        0: 0       # MIXER_RPM_SETPOINT
+        1: 0       # MIXER_BATCH_SEQ (idempotency fence)
