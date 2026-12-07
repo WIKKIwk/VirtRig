@@ -164,3 +164,149 @@ async def test_lifecycle_rollback_when_second_device_fails_to_bind() -> None:
 
         assert engine.devices.get("dev-ok").is_running is False
         assert engine.devices.get("dev-ok").address is None
+
+
+def test_cli_validate_deep_checks_and_pty_formatting(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression tests: validate catches YAML syntax errors, typos, and bad protocol_options."""
+    # 1. Malformed YAML syntax -> clean Validation failed (no raw traceback)
+    bad_yaml = tmp_path / "bad_yaml.yaml"
+    bad_yaml.write_text("devices:\n  - id: [unclosed\n", encoding="utf-8")
+    assert cli_main(["validate", str(bad_yaml)]) == 1
+    assert "Validation failed" in capsys.readouterr().err
+
+    # 2. Unknown protocol typo
+    bad_proto = tmp_path / "bad_proto.yaml"
+    bad_proto.write_text("devices:\n  - id: plc\n    protocol: modbus\n", encoding="utf-8")
+    assert cli_main(["validate", str(bad_proto)]) == 1
+    err_proto = capsys.readouterr().err
+    assert "Unknown protocol 'modbus'" in err_proto
+
+    # 3. Unknown transport typo
+    bad_transport = tmp_path / "bad_transport.yaml"
+    bad_transport.write_text(
+        "devices:\n  - id: ser\n    protocol: modbus_rtu\n    transport:\n      type: serial\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(bad_transport)]) == 1
+    assert "Unknown transport 'serial'" in capsys.readouterr().err
+
+    # 4. Invalid protocol_options (mt_sics precision > 6 & generic_tcp bad greeting_hex/regex)
+    bad_opts = tmp_path / "bad_opts.yaml"
+    bad_opts.write_text(
+        "devices:\n  - id: s\n    protocol: mt_sics\n    protocol_options:\n      precision: 99\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(bad_opts)]) == 1
+    assert "Validation failed" in capsys.readouterr().err
+
+    bad_greet = tmp_path / "bad_greet.yaml"
+    bad_greet.write_text(
+        "devices:\n  - id: g\n    protocol: generic_tcp\n"
+        "    protocol_options:\n      greeting_hex: 'ZZZZ'\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(bad_greet)]) == 1
+    assert "greeting_hex" in capsys.readouterr().err
+
+    # 5. Unknown extra YAML key typo (extra='forbid')
+    typo_key = tmp_path / "typo_key.yaml"
+    typo_key.write_text(
+        "devices:\n  - id: plc\n    protocol: modbus_tcp\n"
+        "    protocol_config:\n      unit_ids: [1]\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(typo_key)]) == 1
+    assert "Extra inputs are not permitted" in capsys.readouterr().err
+
+    # 6. PTY transport formatting does not print fake TCP host:port
+    pty_cfg = tmp_path / "pty.yaml"
+    pty_cfg.write_text(
+        "devices:\n  - id: ser\n    protocol: modbus_rtu\n    transport:\n      type: pty\n",
+        encoding="utf-8",
+    )
+    assert cli_main(["validate", str(pty_cfg)]) == 0
+    out_pty = capsys.readouterr().out
+    assert "transport=pty (auto)" in out_pty
+    assert "pty://127.0.0.1:0" not in out_pty
+
+
+def test_cli_ready_flushes_immediately_and_handles_errors_cleanly(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression tests: piped READY flushes immediately; bad --redact and scenario fail cleanly."""
+    profile = tmp_path / "sensor.yaml"
+    assert cli_main(["init", "generic_tcp", "-o", str(profile)]) == 0
+    capsys.readouterr()
+    profile.write_text(
+        profile.read_text(encoding="utf-8").replace("port: 9100", "port: 0"),
+        encoding="utf-8",
+    )
+
+    # 1. Piped subprocess receives READY line well before --duration expires
+    import time
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "virtrig.cli", "run", str(profile), "--duration", "4.0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        t0 = time.monotonic()
+        line = proc.stdout.readline()
+        elapsed = time.monotonic() - t0
+        assert line.startswith("READY temp-sensor -> 127.0.0.1:")
+        assert elapsed < 3.0, f"READY line was buffered until exit ({elapsed:.2f}s)"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+    # 2. Invalid --redact regex fails cleanly without unhandled re.error traceback
+    rc_redact = cli_main(
+        [
+            "run",
+            str(profile),
+            "--duration",
+            "0.1",
+            "--record",
+            str(tmp_path / "rec.jsonl"),
+            "--redact",
+            "[unclosed",
+        ]
+    )
+    assert rc_redact == 1
+    assert "Invalid redaction regex" in capsys.readouterr().err
+
+    # 3. Negative --duration fails cleanly
+    assert cli_main(["run", str(profile), "--duration", "-1"]) == 1
+    assert "--duration must be >= 0" in capsys.readouterr().err
+
+    # 4. Failing scenario assertion prints clean message instead of raw traceback
+    fail_scen = tmp_path / "fail_scen.yaml"
+    fail_scen.write_text(
+        "devices:\n"
+        "  - id: dev1\n"
+        "    protocol: generic_tcp\n"
+        "    transport:\n"
+        "      type: tcp\n"
+        "      host: 127.0.0.1\n"
+        "      port: 0\n"
+        "    initial_state:\n"
+        "      val: 1\n"
+        "scenarios:\n"
+        "  - name: fail_check\n"
+        "    assertions:\n"
+        "      - kind: state\n"
+        "        device_id: dev1\n"
+        "        expected_state:\n"
+        "          val: 999\n",
+        encoding="utf-8",
+    )
+    rc_fail = cli_main(["scenario", str(fail_scen), "--name", "fail_check"])
+    assert rc_fail == 1
+    assert "Scenario assertion failed:" in capsys.readouterr().err

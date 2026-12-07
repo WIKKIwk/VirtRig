@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
@@ -21,6 +21,8 @@ class _SafeFormatDict(dict[str, Any]):
 
 class GenericTcpRule(BaseModel):
     """Declarative request-response rule for ``GenericTcpAdapter``."""
+
+    model_config = ConfigDict(extra="forbid")
 
     match: str | None = None
     match_hex: str | None = None
@@ -41,6 +43,11 @@ class GenericTcpRule(BaseModel):
             bytes.fromhex(self.match_hex)
             if self.match_type == "regex":
                 raise ValueError("match_type='regex' is not supported with 'match_hex'")
+        if self.match is not None and self.match_type == "regex":
+            try:
+                re.compile(self.match)
+            except re.error as exc:
+                raise ValueError(f"Invalid rule regex {self.match!r}: {exc}") from exc
         if self.response_hex is not None:
             bytes.fromhex(self.response_hex)
         return self
@@ -49,6 +56,8 @@ class GenericTcpRule(BaseModel):
 class GenericTcpOptions(BaseModel):
     """Validated options for ``GenericTcpAdapter``."""
 
+    model_config = ConfigDict(extra="forbid")
+
     encoding: str = "utf-8"
     strip_whitespace: bool = False
     greeting: str | None = None
@@ -56,6 +65,20 @@ class GenericTcpOptions(BaseModel):
     default_response: str | None = None
     default_response_hex: str | None = None
     rules: list[GenericTcpRule] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_hex_fields(self) -> GenericTcpOptions:
+        if self.greeting_hex is not None:
+            try:
+                bytes.fromhex(self.greeting_hex)
+            except ValueError as exc:
+                raise ValueError(f"Invalid greeting_hex: {exc}") from exc
+        if self.default_response_hex is not None:
+            try:
+                bytes.fromhex(self.default_response_hex)
+            except ValueError as exc:
+                raise ValueError(f"Invalid default_response_hex: {exc}") from exc
+        return self
 
 
 def _coerce_captured_value(raw: str) -> Any:

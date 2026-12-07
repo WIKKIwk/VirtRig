@@ -93,6 +93,12 @@ class SyncSimulationHarness:
         return self._harness.get_address(device_id)
 
     def get_state(self, device_id: str) -> dict[str, Any]:
+        if self._started and self._loop is not None:
+
+            async def _read() -> dict[str, Any]:
+                return self._harness.get_state(device_id)
+
+            return self._run_coro(_read())
         return self._harness.get_state(device_id)
 
     def set_state(self, device_id: str, values: dict[str, Any]) -> None:
@@ -116,14 +122,53 @@ class SyncSimulationHarness:
     def set_refusing_connections(self, device_id: str, refusing: bool) -> None:
         self._run_coro(self._harness.set_refusing_connections(device_id, refusing))
 
+    def disconnect_clients(self, device_id: str | None = None) -> int:
+        return self._run_coro(self._harness.disconnect_clients(device_id))
+
     def run_scenario(self, scenario: str | ScenarioConfig) -> ScenarioExecutionReport:
         return self._run_coro(self._harness.run_scenario(scenario))
 
     def events(self, *, kind: str | None = None, device_id: str | None = None) -> list[Event]:
+        if self._started and self._loop is not None:
+
+            async def _read_events() -> list[Event]:
+                return self._harness.events(kind=kind, device_id=device_id)
+
+            return self._run_coro(_read_events())
         return self._harness.events(kind=kind, device_id=device_id)
 
     def assert_fault_triggered(self, fault_id: str, *, min_times: int = 1) -> None:
+        if self._started and self._loop is not None:
+
+            async def _check() -> None:
+                self._harness.assert_fault_triggered(fault_id, min_times=min_times)
+
+            self._run_coro(_check())
+            return
         self._harness.assert_fault_triggered(fault_id, min_times=min_times)
+
+    def assert_event_occurred(
+        self,
+        kind: str,
+        *,
+        device_id: str | None = None,
+        min_count: int = 1,
+    ) -> list[Event]:
+        if self._started and self._loop is not None:
+
+            async def _check_events() -> list[Event]:
+                return self._harness.assert_event_occurred(
+                    kind,
+                    device_id=device_id,
+                    min_count=min_count,
+                )
+
+            return self._run_coro(_check_events())
+        return self._harness.assert_event_occurred(
+            kind,
+            device_id=device_id,
+            min_count=min_count,
+        )
 
     def __enter__(self) -> SyncSimulationHarness:
         return self.start()

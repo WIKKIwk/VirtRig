@@ -125,3 +125,22 @@ async def test_strict_modbus_and_scale(virtrig_modbus_plc, virtrig_mt_sics_scale
     )
     assert proc.returncode == 0, f"STRICT mode failed:\n{proc.stdout}\n{proc.stderr}"
     assert "test_strict_modbus_and_scale PASSED" in proc.stdout
+
+
+def test_sync_harness_thread_safe_state_events_and_disconnect(
+    virtrig_sync: Callable[..., SyncSimulationHarness],
+) -> None:
+    """Verifies SyncSimulationHarness thread-safe inspection and disconnect_clients parity."""
+    sim = virtrig_sync(PROFILES_DIR / "generic_tcp.yaml")
+    host, port = sim.get_address("temp-sensor")
+    with socket.create_connection((host, port), timeout=2.0) as sock:
+        for expected_reads in range(1, 6):
+            sock.sendall(b"READ?\r\n")
+            line = sock.recv(128)
+            assert f"READS={expected_reads}".encode() in line
+            state = sim.get_state("temp-sensor")
+            assert state["reads"] == expected_reads
+
+        matched = sim.assert_event_occurred("frame.received", device_id="temp-sensor", min_count=5)
+        assert len(matched) >= 5
+        assert sim.disconnect_clients("temp-sensor") == 1

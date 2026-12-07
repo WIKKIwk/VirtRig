@@ -34,7 +34,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from virtrig.config import FramingConfig
 from virtrig.events import Event, EventBus
@@ -67,6 +67,8 @@ DEFAULT_RECORDED_EVENTS: frozenset[str] = frozenset(
 class RedactionRule(BaseModel):
     """Redacts configured text (regex) or binary (hex) sequences from recorded traces."""
 
+    model_config = ConfigDict(extra="forbid")
+
     pattern: str | None = None
     replacement: str = "[REDACTED]"
     hex_pattern: str | None = None
@@ -77,13 +79,22 @@ class RedactionRule(BaseModel):
         if self.pattern is None and self.hex_pattern is None:
             raise ValueError("RedactionRule requires at least one of 'pattern' or 'hex_pattern'")
         if self.pattern is not None:
-            re.compile(self.pattern)
+            try:
+                re.compile(self.pattern)
+            except re.error as exc:
+                raise ValueError(f"Invalid redaction regex {self.pattern!r}: {exc}") from exc
         if self.hex_pattern is not None:
-            target = bytes.fromhex(self.hex_pattern)
+            try:
+                target = bytes.fromhex(self.hex_pattern)
+            except ValueError as exc:
+                raise ValueError(f"Invalid hex_pattern: {exc}") from exc
             if not target:
                 raise ValueError("hex_pattern must decode to at least 1 byte")
         if self.replacement_hex is not None:
-            bytes.fromhex(self.replacement_hex)
+            try:
+                bytes.fromhex(self.replacement_hex)
+            except ValueError as exc:
+                raise ValueError(f"Invalid replacement_hex: {exc}") from exc
         return self
 
     def apply(self, raw: bytes) -> tuple[bytes, bool]:
@@ -437,6 +448,8 @@ def load_replay_pairs(
 class ReplayPairConfig(BaseModel):
     """Inline hex request/response pair for deterministic replay without an external trace file."""
 
+    model_config = ConfigDict(extra="forbid")
+
     request_hex: str
     response_hex: str
 
@@ -449,6 +462,8 @@ class ReplayPairConfig(BaseModel):
 
 class ReplayOptions(BaseModel):
     """Validated configuration options for ``ReplayProtocolAdapter``."""
+
+    model_config = ConfigDict(extra="forbid")
 
     trace_path: str | None = None
     source_device_id: str | None = None

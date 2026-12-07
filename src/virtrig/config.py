@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FramingMode = Literal[
     "delimiter",
@@ -66,6 +66,8 @@ DEVICE_FAULT_KINDS: frozenset[str] = frozenset({"state_change"})
 class FramingConfig(BaseModel):
     """Configures how raw byte streams are split into protocol frames."""
 
+    model_config = ConfigDict(extra="forbid")
+
     mode: FramingMode = "delimiter"
     delimiter: str = "\n"
     delimiter_hex: str | None = None
@@ -99,6 +101,8 @@ class FramingConfig(BaseModel):
 class TransportConfig(BaseModel):
     """Configures a virtual device's transport endpoint."""
 
+    model_config = ConfigDict(extra="forbid")
+
     type: str = "tcp"
     host: str = "127.0.0.1"
     port: int = Field(default=0, ge=0, le=65535)
@@ -107,6 +111,8 @@ class TransportConfig(BaseModel):
 
 class FaultRuleConfig(BaseModel):
     """Declarative specification of a reproducible transport, protocol, or device fault."""
+
+    model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
     device_id: str | None = None
@@ -167,6 +173,8 @@ class FaultRuleConfig(BaseModel):
 class DeviceConfig(BaseModel):
     """Declarative configuration for a single virtual device."""
 
+    model_config = ConfigDict(extra="forbid")
+
     id: str = Field(min_length=1)
     protocol: str = "generic_tcp"
     transport: TransportConfig = Field(default_factory=TransportConfig)
@@ -178,6 +186,8 @@ class DeviceConfig(BaseModel):
 
 class ScenarioStepConfig(BaseModel):
     """One declarative step inside a test or failure scenario."""
+
+    model_config = ConfigDict(extra="forbid")
 
     action: ScenarioAction
     duration_ms: float = Field(default=0.0, ge=0.0)
@@ -231,6 +241,8 @@ class ScenarioStepConfig(BaseModel):
 class RequestTriggerConfig(BaseModel):
     """Declarative request-triggered hook executed when a matching frame arrives."""
 
+    model_config = ConfigDict(extra="forbid")
+
     id: str = Field(min_length=1)
     device_id: str = Field(min_length=1)
     on_request_number: int | None = Field(default=None, ge=1)
@@ -259,6 +271,8 @@ class RequestTriggerConfig(BaseModel):
 
 class ScenarioAssertionConfig(BaseModel):
     """Declarative assertion verified at the end of a scenario."""
+
+    model_config = ConfigDict(extra="forbid")
 
     kind: Literal["state", "event_count", "fault_triggered", "protocol_interaction"]
     device_id: str | None = None
@@ -292,6 +306,8 @@ class ScenarioAssertionConfig(BaseModel):
 class ScenarioConfig(BaseModel):
     """Named sequence of timed fault, state, trigger, and assertion transitions."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=1)
     description: str = ""
     seed: int | None = None
@@ -303,6 +319,8 @@ class ScenarioConfig(BaseModel):
 
 class EngineConfig(BaseModel):
     """Top-level VirtRig simulation configuration."""
+
+    model_config = ConfigDict(extra="forbid")
 
     seed: int = 0
     devices: list[DeviceConfig] = Field(default_factory=list)
@@ -368,12 +386,10 @@ class EngineConfig(BaseModel):
         file_path = Path(path)
         raw_text = file_path.read_text(encoding="utf-8")
         suffix = file_path.suffix.lower()
-        if suffix == ".json":
-            data = json.loads(raw_text)
-        elif suffix in {".yaml", ".yml"}:
-            data = yaml.safe_load(raw_text)
-        else:
-            data = yaml.safe_load(raw_text)
+        try:
+            data = json.loads(raw_text) if suffix == ".json" else yaml.safe_load(raw_text)
+        except (json.JSONDecodeError, yaml.YAMLError) as exc:
+            raise ValueError(f"Failed to parse configuration file {file_path}: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError(f"Configuration file {file_path} must contain a mapping at root")
         return cls.model_validate(data)

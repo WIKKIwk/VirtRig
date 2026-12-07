@@ -25,6 +25,7 @@ from virtrig.recording import (
     import_tshark_json,
 )
 from virtrig.registry import ComponentRegistry
+from virtrig.scenarios import ScenarioAssertionError
 from virtrig.templates import STARTER_PROFILES
 
 
@@ -204,10 +205,40 @@ def _cmd_init(protocol: str, output: str | None, *, force: bool) -> int:
     return 0
 
 
+def _format_transport_summary(
+    transport_type: str,
+    host: str,
+    port: int,
+    options: dict[str, object],
+) -> str:
+    if transport_type == "pty":
+        symlink = options.get("symlink")
+        base = f"pty (symlink={symlink})" if symlink else "pty (auto)"
+        if sys.platform == "win32":
+            return f"{base} [POSIX-only: requires Linux/macOS]"
+        return base
+    return f"{transport_type}://{host}:{port}"
+
+
 def _cmd_validate(config_path: str) -> int:
     try:
         cfg = EngineConfig.from_file(config_path)
-    except (OSError, ValueError, ValidationError) as exc:
+        registry = ComponentRegistry.with_defaults()
+        known_transports = set(registry.list_registered()["transports"])
+        resolved_framings: dict[str, str] = {}
+        for dev in cfg.devices:
+            protocol = registry.create_protocol(dev.protocol, dev.protocol_options)
+            framing_cfg = dev.framing if dev.framing is not None else protocol.default_framing()
+            registry.create_framer(framing_cfg)
+            if dev.transport.type not in known_transports:
+                known = ", ".join(sorted(known_transports)) or "(none)"
+                raise KeyError(
+                    f"Unknown transport {dev.transport.type!r}. Registered transports: {known}"
+                )
+            resolved_framings[dev.id] = (
+                dev.framing.mode if dev.framing is not None else f"{framing_cfg.mode} (default)"
+            )
+    except (OSError, ValueError, KeyError, RuntimeError, ValidationError) as exc:
         print(f"Validation failed: {exc}", file=sys.stderr)
         return 1
 
@@ -216,11 +247,16 @@ def _cmd_validate(config_path: str) -> int:
         f"{len(cfg.faults)} fault rule(s), {len(cfg.scenarios)} scenario(s), seed={cfg.seed}"
     )
     for dev in cfg.devices:
-        framing_mode = dev.framing.mode if dev.framing is not None else "protocol-default"
+        transport_desc = _format_transport_summary(
+            dev.transport.type,
+            dev.transport.host,
+            dev.transport.port,
+            dev.transport.options,
+        )
         print(
             f"  - device={dev.id} protocol={dev.protocol} "
-            f"transport={dev.transport.type}://{dev.transport.host}:{dev.transport.port} "
-            f"framing={framing_mode}"
+            f"transport={transport_desc} "
+            f"framing={resolved_framings[dev.id]}"
         )
     return 0
 
@@ -251,6 +287,9 @@ async def _run_engine_async(
     record_max_records: int = DEFAULT_MAX_RECORDS,
     record_max_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> int:
+    if duration is not None and duration < 0:
+        raise ValueError("--duration must be >= 0")
+
     configure_logging(level=log_level, json_format=json_logs)
     cfg = EngineConfig.from_file(config_path)
     if seed is not None:
@@ -283,14 +322,16 @@ async def _run_engine_async(
             for dev in engine.devices.all():
                 print(
                     f"READY {dev.device_id} -> {dev.address} "
-                    f"(protocol={dev.protocol.protocol_name})"
+                    f"(protocol={dev.protocol.protocol_name})",
+                    flush=True,
                 )
 
             if scenario_name is not None:
                 report = await engine.run_scenario(scenario_name)
                 print(
                     f"SCENARIO COMPLETED name={report.scenario_name} "
-                    f"steps={report.steps_executed} elapsed={report.elapsed_seconds:.3f}s"
+                    f"steps={report.steps_executed} elapsed={report.elapsed_seconds:.3f}s",
+                    flush=True,
                 )
                 if exit_after_scenario:
                     return 0
@@ -305,7 +346,8 @@ async def _run_engine_async(
             recorder.close()
             print(
                 f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
-                f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})"
+                f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})",
+                flush=True,
             )
 
     return 0
@@ -359,7 +401,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except KeyboardInterrupt:
             return 0
-        except (OSError, ValueError, KeyError, ValidationError) as exc:
+        except ScenarioAssertionError as exc:
+            print(f"Scenario assertion failed: {exc}", file=sys.stderr)
+            return 1
+        except TimeoutError as exc:
+            detail = f": {exc}" if str(exc) else ""
+            print(f"Error: Timed out waiting for scenario event{detail}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError, KeyError, RuntimeError, ValidationError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
     if args.command == "scenario":
@@ -381,7 +430,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except KeyboardInterrupt:
             return 0
-        except (OSError, ValueError, KeyError, ValidationError) as exc:
+        except ScenarioAssertionError as exc:
+            print(f"Scenario assertion failed: {exc}", file=sys.stderr)
+            return 1
+        except TimeoutError as exc:
+            detail = f": {exc}" if str(exc) else ""
+            print(f"Error: Timed out waiting for scenario event{detail}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError, KeyError, RuntimeError, ValidationError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 

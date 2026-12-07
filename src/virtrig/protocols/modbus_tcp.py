@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pymodbus.client.mixin import ModbusClientMixin
 from pymodbus.constants import ExcCodes
 from pymodbus.framer import FramerBase, FramerSocket
@@ -150,6 +150,8 @@ _ORDER_PRESET_MAP: dict[
 class TypedModbusRegister(BaseModel):
     """Declarative multi-register typed mapping (e.g. FLOAT32 / INT32 / STRING)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     address: int = Field(ge=0, le=65535)
     data_type: ModbusDataTypeName
     value: int | float | str
@@ -180,6 +182,8 @@ class TypedModbusRegister(BaseModel):
 
 class ModbusTcpOptions(BaseModel):
     """Validated configuration options for ``ModbusTcpAdapter``."""
+
+    model_config = ConfigDict(extra="forbid")
 
     unit_ids: list[int] = Field(default_factory=lambda: [1])
     strict_unit_id: bool = True

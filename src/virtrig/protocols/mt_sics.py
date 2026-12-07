@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from virtrig.config import FaultRuleConfig, FramingConfig
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
@@ -60,6 +60,8 @@ MT_SICS_COMMANDS: tuple[tuple[int, str], ...] = (
 
 class MtSicsOptions(BaseModel):
     """Validated configuration options for ``MtSicsScaleAdapter``."""
+
+    model_config = ConfigDict(extra="forbid")
 
     model: str = "VirtRig-SICS-3000"
     serial_number: str = "VR00010001"
