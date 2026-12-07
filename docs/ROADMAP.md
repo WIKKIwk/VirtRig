@@ -73,9 +73,16 @@
 
 ---
 
-## 8. Milestone 8 — Community PRs, Linux RSS Investigation & Stable `v0.5.0` (Next Recommended)
+## 8. Milestone 8 — Stable Release Readiness & Community Support (Completed on `main`)
 
-- [ ] Investigate Linux `glibc` `VmRSS` growth under `tracemalloc` (`--no-tracemalloc` soak comparison) and run Windows 60-minute soak with the fixed 64-bit `ctypes` RSS/handle collector.
-- [ ] Review and support external community contributions on Issues `#1`–`#7` (including optional `virtrig[api]` per `ADR-0004`).
-- [ ] Extend independent interoperability suite to C# (`NModbus`) and Java (`digitalpetri/modbus`).
-- [ ] Cut stable `v0.5.0` after external feedback and maintainer approval.
+- [x] Closed Linux `glibc 2.43` `VmRSS` investigation (`--no-tracemalloc` soak Run `#47791616532` confirmed flat `VmRSS` with `+4 KiB` net across min 4–10) and verified real Windows 64-bit Working Set RSS (`33.1–34.2 MiB`) and kernel handles (`handle_delta = 0` on 50–500 ramp, `-1` post-soak).
+- [x] Audited `virtrig==0.5.0rc1` as a first-time PyPI developer and fixed 5 confirmed defects (`REL-1`–`REL-5`: deep `virtrig validate`, `extra="forbid"`, piped `READY` flushing, clean CLI error reporting, `SyncSimulationHarness` thread safety & parity).
+- [x] Published `docs/audits/STABLE_RELEASE_READINESS.md`, added `README.md` Troubleshooting and `CONTRIBUTING.md` single-test commands, and updated the honest adoption baseline (`@suirindo` PR `#8` merged, Issues `#1` and `#3`–`#7` preserved open).
+
+---
+
+## 9. Next Recommended Steps (Awaiting Maintainer Approval)
+
+- [ ] Cut and publish stable **`v0.5.0`** (`virtrig==0.5.0`) on GitHub and PyPI via Trusted Publishing once explicitly approved.
+- [ ] Review and support external community contributions on open Issues `#1`, `#3`–`#7` (including optional `virtrig[api]` per `ADR-0004`).
+- [ ] Optionally extend independent interoperability suite to C# (`NModbus`) and Java (`digitalpetri/modbus`) for `v0.6.0+`.

@@ -20,12 +20,12 @@ This document establishes an honest, uninflated baseline for tracking future gen
 | Metric | Observed Value | Interpretation / Attribution |
 | :--- | :---: | :--- |
 | Stars | `1` | Early baseline (not an indicator of external adoption) |
-| Forks | `0` | No external forks yet |
-| Watchers (`subscribers_count`) | `0` | No external watchers yet |
+| Forks | `1` (`suirindo/VirtRig`) | **1 confirmed external fork** created for [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) |
+| Watchers (`subscribers_count`) | `1` | Maintainer subscription (`WIKKIwk`) |
 | Total Contributors | `2` (`WIKKIwk`, `suirindo`) | **1 confirmed external contributor** ([@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8)) |
 | Issues (Open / Closed) | `6` open / `1` closed | `#1`, `#3`–`#7` open for contributors; `#2` closed by external PR `#8` |
 | Pull Requests (Open / Merged) | `0` / `1` | **1 merged external PR** ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) by `@suirindo`) |
-| Traffic Views (14-day window) | `27` total / `23` unique | Mostly initial post-launch indexing and repo checks (`2026-12-05`) |
+| Traffic Views (14-day window) | `27` total / `23` unique | Mostly initial post-launch indexing and repo checks (`2026-12-05`; `2026-12-06/07` daily rollups pending) |
 | Traffic Clones (14-day window) | `178` total / `46` unique | **Predominantly automated CI runners** (13-job GitHub Actions matrix × multiple pushes) and maintainer dry runs—**not 46 external developers** |
 | Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, forum, or aggregator referrals yet |
 

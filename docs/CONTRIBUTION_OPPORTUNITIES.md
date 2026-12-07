@@ -1,6 +1,6 @@
 # Contribution Opportunities
 
-> **Last audited:** 2026-12-07 against `v0.4.0rc1+` (`main`).  
+> **Last audited:** 2026-12-07 against `v0.5.0-rc.1` (`main`).  
 > Obsolete items from Milestone 3 (`virtrig init`, JSONL traffic recording/replay, POSIX PTY transport, Modbus RTU) have been removed because they are now implemented and verified in `main`.
 
 All contributions must follow VirtRig's engineering principles: **verify real problems first, reuse maintained Apache-2.0-compatible libraries before writing custom code, keep core dependencies minimal, and validate with real OS sockets/PTYs and independent clients.**

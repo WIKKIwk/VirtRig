@@ -172,7 +172,7 @@ uv run python -m examples.manufacturing_batcher.run_demo
 ## Architecture Overview
 
 ```text
-Client App (Python / Go / C# / Java / C++ / Node.js)
+Client App (Python / Rust / Go / Node.js / C / any TCP or POSIX serial client)
         │  Real OS TCP socket (127.0.0.1:<port>) or POSIX PTY (/dev/pts/N)
         ▼
   Transport (tcp / pty) ──► FrameCodec (delimiter / length_prefix / fixed / mbap / rtu / raw)
@@ -202,11 +202,22 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ---
 
+## Troubleshooting
+
+- **`pip install virtrig` says no matching distribution found:** VirtRig is currently published as a release candidate (`0.5.0rc1`). Use `pip install --pre virtrig` or pin `pip install "virtrig==0.5.0rc1"`.
+- **`Address already in use` (`OSError` / `EADDRINUSE`) in tests or CI:** Set `transport.port: 0` in your YAML profile (or use `SimulationHarness(..., ephemeral_ports=True)` / `virtrig_sync`, which assigns free OS ports automatically) and read the bound endpoint via `sim.get_address("<device_id>")`.
+- **Configuration key typos (`Extra inputs are not permitted`):** Run `virtrig validate <profile.yaml>` before `virtrig run` to verify YAML syntax, registered protocols/transports, and `protocol_options` fields (e.g., `protocol_options`, not `protocol_config`; `unit_ids: [1]`, not `unit_id: 1`).
+- **Windows `PosixPtyTransport` `RuntimeError`:** Virtual `COMx` serial ports on Windows require WHQL-signed kernel drivers and are intentionally unsupported. Use `transport.type: tcp` with `protocol: modbus_rtu` (Modbus RTU-over-TCP) on Windows, or run PTY suites on Linux/macOS/WSL.
+- **`pytest-asyncio` `Mode.STRICT` fixture errors:** Mark async tests with `@pytest.mark.asyncio` and `await` the `virtrig_harness` factory (`sim = await virtrig_harness(cfg)`), or use `virtrig_sync` in plain synchronous tests without `pytest-asyncio`.
+- **Node.js `modbus-serial` RTU-over-TCP timeouts:** In `modbus-serial`, `connectTcpRTUBuffered()` expects 6-byte MBAP headers (Modbus TCP); use `connectTelnet(host, port)` to speak raw CRC-16 Modbus RTU-over-TCP against `protocol: modbus_rtu`.
+
+---
+
 ## Documentation & Contributing
 
 - **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
 - **Protocols & Recording:** [`docs/protocols/MODBUS_TCP.md`](docs/protocols/MODBUS_TCP.md), [`docs/protocols/MODBUS_RTU_AND_SERIAL.md`](docs/protocols/MODBUS_RTU_AND_SERIAL.md), [`docs/protocols/MT_SICS.md`](docs/protocols/MT_SICS.md), [`docs/TRAFFIC_RECORDING_AND_REPLAY.md`](docs/TRAFFIC_RECORDING_AND_REPLAY.md)
-- **Reliability, Interoperability & Evidence:** [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/PYPI_ACCEPTANCE_REPORT.md`](docs/audits/PYPI_ACCEPTANCE_REPORT.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
+- **Reliability, Interoperability & Evidence:** [`docs/audits/STABLE_RELEASE_READINESS.md`](docs/audits/STABLE_RELEASE_READINESS.md), [`docs/audits/CROSS_PLATFORM_RELIABILITY.md`](docs/audits/CROSS_PLATFORM_RELIABILITY.md), [`docs/audits/EXTENDED_STABILITY_REPORT.md`](docs/audits/EXTENDED_STABILITY_REPORT.md), [`docs/audits/INDEPENDENT_INTEROPERABILITY.md`](docs/audits/INDEPENDENT_INTEROPERABILITY.md), [`docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md), [`docs/research/SOLUTION_EVIDENCE_MATRIX.md`](docs/research/SOLUTION_EVIDENCE_MATRIX.md), [`docs/research/UNSOLVED_PROBLEMS.md`](docs/research/UNSOLVED_PROBLEMS.md)
 - **Write your first adapter:** [`docs/TUTORIAL_FIRST_ADAPTER.md`](docs/TUTORIAL_FIRST_ADAPTER.md) & [`docs/PLUGIN_DEVELOPMENT.md`](docs/PLUGIN_DEVELOPMENT.md)
 - **Contributor & release guides:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`good first issue` tracker](https://github.com/WIKKIwk/VirtRig/labels/good%20first%20issue), [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md), [`docs/CONTRIBUTION_OPPORTUNITIES.md`](docs/CONTRIBUTION_OPPORTUNITIES.md), [`docs/RELEASING.md`](docs/RELEASING.md), [`SECURITY.md`](SECURITY.md), [`STATUS.md`](STATUS.md)
 

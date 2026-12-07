@@ -51,6 +51,13 @@ uv run python scripts/audit_security.py
 
 *(When using Option B with an activated `.venv`, run the same commands without the `uv run` prefix.)*
 
+To run a single test file or reproduce one failure quickly during development:
+
+```bash
+uv run pytest tests/test_mt_sics.py -vv
+uv run pytest tests/test_modbus_tcp.py -k "exception" -vv --tb=short
+```
+
 ---
 
 ## Preparing a Pull Request
