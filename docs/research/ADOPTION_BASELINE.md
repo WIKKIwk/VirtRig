@@ -3,7 +3,7 @@
 **Snapshot Date:** 2026-12-07 (UTC)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
-**Latest Published Release Candidate:** `v0.5.0-rc.1` (`virtrig==0.5.0rc1`, published `2026-12-07`)
+**Latest Published Release:** `v0.5.0` (`virtrig==0.5.0`, first stable release published `2026-12-07`)
 
 ---
 

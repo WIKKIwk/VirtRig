@@ -6,26 +6,25 @@
 
 ---
 
-## 1. Current State: Milestone 8 Completed — Ready for Stable `v0.5.0` (Awaiting Approval)
+## 1. Current State: `v0.5.0` First Stable Release Published on PyPI & GitHub
 
-- **Published Release Candidate:** `v0.5.0-rc.1` (`virtrig==0.5.0rc1`)
-  - **PyPI:** <https://pypi.org/project/virtrig/0.5.0rc1/>
-  - **GitHub Pre-Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0-rc.1>
-  - **OIDC Publishing Run:** [`#47772364025`](https://github.com/WIKKIwk/VirtRig/actions/runs/47772364025) (`success`)
-  - **Verified SHA-256 Checksums:**
-    - `virtrig-0.5.0rc1-py3-none-any.whl` (`85,118` B): `046f8de0d399bda33b6a76052f3c6f3a24696f1b9354b66b40cbc145f7acb1e1`
-    - `virtrig-0.5.0rc1.tar.gz` (`210,782` B): `fe5e0e1a2a92c8d1b74ecd3b3067668666243a6c1e4ccc8c837028aa4f434c8e`
-    - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md)
-- **Community Milestone:** First external contributor PR merged — [@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2); 6 community issues (`#1`, `#3`–`#7`) remain preserved for external contributors.
-- **Milestone 8 Stable Release Readiness (`docs/audits/STABLE_RELEASE_READINESS.md`):**
-  - Audited PyPI `0.5.0rc1` as an unfamiliar external developer (`3.06 s` clean install, `0.64 s` time-to-first-device, clean upgrades `0.3.0rc1 -> 0.4.0rc1 -> 0.5.0rc1`).
-  - Fixed 5 independently reproduced defects (`REL-1`–`REL-5`: deep `virtrig validate` & `extra="forbid"`, piped `READY` flushing, clean CLI error handling for YAML/regex/scenario failures, and `SyncSimulationHarness` thread-safe reads/parity) with regression coverage (`93 / 93` pytest tests, `13 / 13` CI matrix `#47792086908`).
-  - Closed both Milestone 7 cross-platform reliability open items in Run [`#47791616532`](https://github.com/WIKKIwk/VirtRig/actions/runs/47791616532): confirmed flat Linux `VmRSS` (`+4 KiB` net over min 4–10 without `tracemalloc`) and measured flat Windows Working Set (`33.1–34.2 MiB`) + `0` handle leaks across 50–500 clients and `2.44M` soak ops.
-  - **Recommended Stable Version:** **`v0.5.0`** (`0` remaining technical blockers; awaiting explicit maintainer approval before tagging/publishing).
+- **Published Stable Release:** `v0.5.0` (`virtrig==0.5.0`, first non-prerelease version — install via `pip install virtrig`)
+  - **PyPI:** <https://pypi.org/project/virtrig/0.5.0/>
+  - **GitHub Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0>
+  - **Release Commit:** `2e6d61c` (Pre-tag CI Run [`#47799617431`](https://github.com/WIKKIwk/VirtRig/actions/runs/47799617431), `13 / 13` success)
+  - **OIDC Publishing Run:** [`#47800757620`](https://github.com/WIKKIwk/VirtRig/actions/runs/47800757620) (`success`)
+  - **Verified SHA-256 Checksums (`GitHub == PyPI == SHA256SUMS.txt`):**
+    - `virtrig-0.5.0-py3-none-any.whl` (`87,718` B): `4051d88d981fb8c59bb82de812e85a63b322eb060834dfb5e52f7cb19bf72d13`
+    - `virtrig-0.5.0.tar.gz` (`250,640` B): `a2a207c50a2409a2539eb1d702f4b5ebc9fa9b5a4b9c029f227adab6f7b5edf5`
+  - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md) (`pip install virtrig` without `--pre`, `Mode.STRICT` 3.12 `3/3`, plain sync 3.11 `1/1`, `0.4.0rc1`/`0.5.0rc1` → `0.5.0` upgrades)
+- **Community Milestone:** First external contributor PR merged — [@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2); 6 community issues (`#1`, `#3`–`#7`) remain preserved open for external contributors.
+- **Milestone 8 Stable Release Summary (`docs/audits/STABLE_RELEASE_READINESS.md`):**
+  - Fixed 5 independently reproduced defects (`REL-1`–`REL-5`: deep `virtrig validate` & strict `extra="forbid"` with documented RC upgrade note, piped `READY` flushing, clean CLI diagnostics, and `SyncSimulationHarness` thread-safe reads/parity) with regression coverage (`93 / 93` pytest tests).
+  - Closed both Milestone 7 cross-platform reliability open items in Run [`#47791616532`](https://github.com/WIKKIwk/VirtRig/actions/runs/47791616532): observed flat Linux `VmRSS` (`+4 KiB` net over min 4–10 without `tracemalloc`) and flat Windows Working Set (`33.1–34.2 MiB`) with `handle_delta = 0` on stress ramps and `-1` post-soak (`2.44M` ops). *(Finite soak tests do not prove the absolute absence of leaks under unseen multi-day workloads.)*
 
 | # | Milestone 7–8 Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
-| 1 | Published `v0.5.0-rc.1` via PyPI Trusted Publishing + GitHub Pre-Release + isolated PyPI acceptance suite (`Mode.STRICT` 3.12 & plain 3.11) | **Completed & Verified** | `docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md` |
+| 1 | Published first stable `v0.5.0` via PyPI Trusted Publishing + GitHub Release (`Latest`) + isolated `pip install virtrig` (no `--pre`) acceptance & upgrade verification | **Completed & Verified** | `docs/audits/RELEASE_VERIFICATION_V0_5_0.md`, `docs/releases/v0.5.0.md` |
 | 2 | Reviewed & published 7 genuine contributor GitHub issues (`#1`–`#7`); merged first external PR `#8` closing `#2`; `#1`, `#3`–`#7` preserved open | **Active** | `docs/issues/README.md`, <https://github.com/WIKKIwk/VirtRig/issues> |
 | 3 | External contributor onboarding dry run + Troubleshooting & single-test reproduction documentation | **Completed & Verified** | `README.md`, `CONTRIBUTING.md`, `docs/TUTORIAL_FIRST_ADAPTER.md`, `docs/CONTRIBUTING_PROFILES.md` |
 | 4 | Cross-platform reliability: 50/100/250/500 clients + 60m soaks + Linux `--no-tracemalloc` flat `VmRSS` & Windows 64-bit RSS/handle verification | **Completed & Closed** | `docs/audits/CROSS_PLATFORM_RELIABILITY.md`, Runs [`#47773916633`](https://github.com/WIKKIwk/VirtRig/actions/runs/47773916633), [`#47791616532`](https://github.com/WIKKIwk/VirtRig/actions/runs/47791616532) |
