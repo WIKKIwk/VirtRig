@@ -4,6 +4,11 @@ All notable changes to VirtRig will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **MT-SICS Edge-Case Wire Formatting Tests (`tests/test_mt_sics.py`):** Added real loopback wire-byte tests covering `precision: 0` (`mg`), `precision: 4` (`kg`), negative net weights after taring, overload (`S +`), underload (`S -`), and exact `CRLF` termination (contributed by [@suirindo](https://github.com/suirindo) in [#8](https://github.com/WIKKIwk/VirtRig/pull/8), closing [#2](https://github.com/WIKKIwk/VirtRig/issues/2)).
+
 ## [0.5.0-rc.1] - 2026-12-07 (Public Release Candidate)
 
 Published on [PyPI (`virtrig==0.5.0rc1`)](https://pypi.org/project/virtrig/0.5.0rc1/) and [GitHub Pre-Release (`v0.5.0-rc.1`)](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0-rc.1).

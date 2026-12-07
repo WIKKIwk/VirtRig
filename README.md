@@ -212,6 +212,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ---
 
+## Contributors
+
+Thank you to everyone helping build VirtRig, including external contributors such as [@suirindo](https://github.com/suirindo) (MT-SICS wire-format edge-case conformance tests, [#8](https://github.com/WIKKIwk/VirtRig/pull/8)). See the full [GitHub Contributors](https://github.com/WIKKIwk/VirtRig/graphs/contributors) list and [`CONTRIBUTING.md`](CONTRIBUTING.md) to get involved.
+
+---
+
 ## License
 
 Licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-VirtRig is a newly published public repository (created `2026-12-05`, 2 days old as of this baseline). **There are currently zero confirmed external contributors, zero external pull requests, zero external bug reports, and zero confirmed external production integrations.** Recorded download and clone numbers are predominantly attributable to PyPI mirrors, package indexers/bots, GitHub Actions CI matrix runs, and maintainer acceptance verification.
+VirtRig is a newly published public repository (created `2026-12-05`, 2 days old as of this baseline). As of the initial morning snapshot (`2026-12-07`), external adoption started at zero; later on `2026-12-07`, VirtRig received and merged its **first confirmed external contributor pull request** ([@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8), closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)). There are still zero confirmed external production integrations, and recorded download/clone numbers remain predominantly attributable to PyPI mirrors, package indexers/bots, GitHub Actions CI matrix runs, and maintainer acceptance verification.
 
 This document establishes an honest, uninflated baseline for tracking future genuine community adoption.
 
@@ -22,9 +22,9 @@ This document establishes an honest, uninflated baseline for tracking future gen
 | Stars | `1` | Early baseline (not an indicator of external adoption) |
 | Forks | `0` | No external forks yet |
 | Watchers (`subscribers_count`) | `0` | No external watchers yet |
-| Total Contributors | `1` (`WIKKIwk`, 28 commits) | **0 external contributors** |
-| Open Issues | `7` (`#1`–`#7`) | All 7 are maintainer-published contributor tasks (`good first issue` / `help wanted`); **0 external issues** |
-| Pull Requests (Open / Merged) | `0` / `0` | **0 external PRs** |
+| Total Contributors | `2` (`WIKKIwk`, `suirindo`) | **1 confirmed external contributor** ([@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8)) |
+| Issues (Open / Closed) | `6` open / `1` closed | `#1`, `#3`–`#7` open for contributors; `#2` closed by external PR `#8` |
+| Pull Requests (Open / Merged) | `0` / `1` | **1 merged external PR** ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) by `@suirindo`) |
 | Traffic Views (14-day window) | `27` total / `23` unique | Mostly initial post-launch indexing and repo checks (`2026-12-05`) |
 | Traffic Clones (14-day window) | `178` total / `46` unique | **Predominantly automated CI runners** (13-job GitHub Actions matrix × multiple pushes) and maintainer dry runs—**not 46 external developers** |
 | Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, forum, or aggregator referrals yet |

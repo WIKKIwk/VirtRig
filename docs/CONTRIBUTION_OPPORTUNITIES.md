@@ -17,13 +17,8 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 - **Acceptance criteria:** Boundary reads/writes at exact spec limits (`125`, `123`, `1968`, `2000`) succeed; limit + 1 (`126`, `124`, `1969`, `2001`) returns `ExceptionResponse(0x03 ILLEGAL_VALUE)`.
 - **Test requirements:** Independent `AsyncModbusTcpClient` over real TCP (both MBAP and RTU framing); passes `ruff`, `mypy`, and `pytest` on Linux, macOS, and Windows.
 
-### B2. Additional MT-SICS Precision, Unit & Negative-Weight Edge Tests
-- **Problem statement:** Industrial and lab scales operate with `precision: 0` (integer grams), `kg`/`mg` units, and negative net weights after taring; fixed 10-character right-aligned formatting must stay spec-compliant across all combinations.
-- **Source evidence:** METTLER TOLEDO MT-SICS Reference Manual (Level 0 & Level 1 weight field formatting).
-- **Relevant files:** `tests/test_mt_sics.py`, `src/virtrig/protocols/mt_sics.py`.
-- **Implementation constraints:** Do not claim Level 2/3 vendor extensions; keep scope strictly within documented Level 0/1 commands.
-- **Acceptance criteria:** Verified formatting tests for `precision: 0`, `precision: 4`, negative net weights, overload (`S +`), underload (`S -`), and `kg`/`mg` units.
-- **Test requirements:** Real TCP client assertions in `tests/test_mt_sics.py`; zero regressions.
+### B2. ~~Additional MT-SICS Precision, Unit & Negative-Weight Edge Tests~~ *(Completed)*
+- **Status:** Completed by [@suirindo](https://github.com/suirindo) in [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) (closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)).
 
 ### B3. Starter Profile Templates for `modbus_rtu` and `replay` (`virtrig init`)
 - **Problem statement:** `virtrig init` currently scaffolds `generic_tcp`, `modbus_tcp`, and `mt_sics` profiles, but does not yet scaffold starter `modbus_rtu` (RTU-over-TCP) or `replay` profiles.

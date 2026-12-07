@@ -15,7 +15,8 @@
   - **Verified SHA-256 Checksums:**
     - `virtrig-0.5.0rc1-py3-none-any.whl` (`85,118` B): `046f8de0d399bda33b6a76052f3c6f3a24696f1b9354b66b40cbc145f7acb1e1`
     - `virtrig-0.5.0rc1.tar.gz` (`210,782` B): `fe5e0e1a2a92c8d1b74ecd3b3067668666243a6c1e4ccc8c837028aa4f434c8e`
-  - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md)
+    - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0_RC1.md)
+- **Community Milestone:** First external contributor PR merged — [@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2) (MT-SICS wire-format edge-case tests; test suite now `90 / 90` on `main`).
 
 | # | Milestone 7 Deliverable | Status | Reference |
 | :--- | :--- | :--- | :--- |
@@ -46,4 +47,4 @@
 - **Electrical RS-232/RS-485 & USB Hotplug:** Not emulated by POSIX PTYs.
 - **Non-Python Interop Coverage:** Executed and verified with Rust (`tokio-modbus 0.17.0`), Go (`simonvetter/modbus v1.6.4`), Node.js (`modbus-serial 8.0.25`), C (`libmodbus 3.1.11`), and C11 POSIX. C# (`NModbus`) and Java (`digitalpetri/modbus`) were evaluated for licensing/maintenance but have not yet been executed.
 - **Control API (`virtrig[api]`):** Proposed in `ADR-0004` and opened for community contribution in [Issue #5](https://github.com/WIKKIwk/VirtRig/issues/5); not yet implemented.
-- **External Adoption:** Honest baseline as of `2026-12-07` is `0` confirmed external contributors, `0` external PRs, and `0` confirmed external production integrations (`docs/research/ADOPTION_BASELINE.md`).
+- **External Adoption:** Honest baseline as of `2026-12-07` records **1 confirmed external contributor** ([@suirindo](https://github.com/suirindo), [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) closing [#2](https://github.com/WIKKIwk/VirtRig/issues/2)) and `0` confirmed external production integrations (`docs/research/ADOPTION_BASELINE.md`).
