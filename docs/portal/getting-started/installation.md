@@ -1,3 +1,6 @@
+---
+description: "Install VirtRig v0.6.0 stable from PyPI, upgrade from v0.5.0 or v0.6.0-rc.1, build with Docker, or set up a local uv contributor environment on Linux, macOS, and Windows."
+---
 # Installation & Release Channels
 
 VirtRig requires **Python 3.11+** (verified on Python `3.11`, `3.12`, and `3.13` across Ubuntu Linux, macOS, and Windows) and installs only **3 direct runtime dependencies**: `pydantic`, `PyYAML`, and `pymodbus`.
@@ -8,12 +11,12 @@ VirtRig requires **Python 3.11+** (verified on Python `3.11`, `3.12`, and `3.13`
 
 | Channel | Install Command | Included Capabilities | Recommended For |
 | :--- | :--- | :--- | :--- |
-| **Stable (`v0.5.0`)** | `pip install virtrig` | `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, JSONL recording/redaction, `tshark` importer, `pytest11` plugin | Production CI suites needing stable TCP and POSIX PTY simulation |
-| **Pre-Release (`v0.6.0-rc.1`)** | `pip install --pre "virtrig==0.6.0rc1"` | Everything in `v0.5.0` **plus** `virtrig hardware list|doctor|show` (35-provider schema `2.0` catalog), `transport.type: serial`, Linux `transport.type: socketcan`, hardened Win32 serial prototypes & `CancelIoEx` | Teams testing external serial port attachment, Linux `vcan0`, or host hardware capability diagnostics |
-| **Development (`main`)** | `pip install "git+https://github.com/WIKKIwk/VirtRig.git"` | Latest merged commits and contributor fixes (e.g., PR #22 CLI validation diagnostics) | Contributors and early testing before the next tag |
+| **Stable (`v0.6.0`, Latest)** | `pip install virtrig` | All transports (`tcp`, `pty`, `serial`, Linux `socketcan`), protocols (`generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`), `virtrig hardware list\|doctor\|show` (35-provider schema `2.0` catalog), strict CLI/runtime/SDK validation, fault injection, JSONL recording/redaction, `tshark` importer, `pytest11` plugin | All production CI suites and local hardware testing (no `--pre` flag required) |
+| **Previous Stable (`v0.5.0`)** | `pip install "virtrig==0.5.0"` | `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, recording/redaction, `pytest11` (pre-Hardware Hub / pre-`serial` / pre-`socketcan`) | Pinned legacy environments before upgrading to `v0.6.0` |
+| **Development (`main`)** | `pip install "git+https://github.com/WIKKIwk/VirtRig.git"` | Latest merged commits on `main` ahead of the next release tag | Contributors testing upcoming changes |
 
-!!! warning "Avoid Version Mismatch Confusion"
-    Commands tagged **`v0.6.0-rc.1+`** in this portal (`virtrig hardware ...`, `transport.type: serial`, `transport.type: socketcan`) do **not** exist in stable `v0.5.0`. Verify your active version with `virtrig --version`.
+!!! note "Superseded Pre-Releases"
+    `v0.6.0-rc.1` (`virtrig==0.6.0rc1`) has been superseded by stable **`v0.6.0`**. Run `pip install --upgrade virtrig` (without `--pre`) and verify with `virtrig --version` (`virtrig 0.6.0`).
 
 ---
 
@@ -59,12 +62,12 @@ docker run --rm -p 9100:9100 virtrig:local run examples/profiles/generic_tcp.yam
 
 ---
 
-## Upgrading from `v0.5.0` to `v0.6.0-rc.1`
+## Upgrading from `v0.5.0` or `v0.6.0-rc.1` to `v0.6.0`
 
-`v0.6.0-rc.1` is **100% backward compatible** with `v0.5.0` YAML profiles and Python SDK APIs:
+`v0.6.0` is **100% backward compatible** with `v0.5.0` and `v0.6.0-rc.1` YAML profiles and Python SDK APIs:
 
 ```bash
-pip install --upgrade --pre "virtrig==0.6.0rc1"
-virtrig --version          # virtrig 0.6.0rc1
+pip install --upgrade virtrig
+virtrig --version          # virtrig 0.6.0
 virtrig hardware doctor
 ```

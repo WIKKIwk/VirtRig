@@ -1,3 +1,6 @@
+---
+description: "Linux USB Gadget (dummy_hcd + configfs + FunctionFS) (linux-usb-gadget): PARTIALLY VERIFIED virtual usb devices provider for linux (L1, L2, L3, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux USB Gadget (dummy_hcd + configfs + FunctionFS)
 

@@ -1,3 +1,6 @@
+---
+description: "Test METTLER TOLEDO MT-SICS weighing scale software over real Linux/macOS POSIX PTYs using VirtRig v0.6.0: S/SI/SIR/T/Z commands, overload, and 7-language interop."
+---
 # Recipe: MT-SICS Weighing Scale Over POSIX PTY
 
 ## 1. Real Developer Problem

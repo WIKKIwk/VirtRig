@@ -1,3 +1,6 @@
+---
+description: "Linux USB Raw Gadget (linux-raw-gadget): PARTIALLY VERIFIED virtual usb devices provider for linux (L1, L2, L3, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux USB Raw Gadget
 

@@ -1,3 +1,6 @@
+---
+description: "Karabiner DriverKit VirtualHIDDevice (macos-karabiner-vhid): PARTIALLY VERIFIED virtual human interface devices (hid) provider for macos (L2, L3, Unlicense)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Karabiner DriverKit VirtualHIDDevice
 

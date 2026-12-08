@@ -1,3 +1,6 @@
+---
+description: "How to add or update a virtual hardware provider in VirtRig's catalog.json Hardware Hub with verified upstream evidence and least-privilege documentation."
+---
 # Contributing to the Hardware Hub
 
 The [VirtRig Hardware Hub](../hardware-hub/index.md) is generated **automatically** from [`src/virtrig/hardware/catalog.json`](https://github.com/WIKKIwk/VirtRig/blob/main/src/virtrig/hardware/catalog.json) (schema `2.0`). You never edit generated provider pages by hand—update `catalog.json` once and regenerate the portal deterministically.

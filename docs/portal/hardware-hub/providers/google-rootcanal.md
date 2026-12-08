@@ -1,3 +1,6 @@
+---
+description: "Google rootcanal Virtual Bluetooth Controller (google-rootcanal): PARTIALLY VERIFIED virtual bluetooth & ble provider for linux, macos (L1, Apache-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Google rootcanal Virtual Bluetooth Controller
 

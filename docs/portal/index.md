@@ -1,10 +1,13 @@
+---
+description: "VirtRig v0.6.0: open-source headless hardware simulation platform and 35-provider Hardware Hub for testing Modbus, MT-SICS scales, virtual serial ports, and Linux SocketCAN without physical hardware."
+---
 # VirtRig — Real protocols. Virtual devices.
 
 **VirtRig** is an open-source (Apache-2.0), headless **hardware simulation platform** and **verified virtual hardware knowledge base**. Test real industrial and embedded software against stateful virtual PLCs, weighing scales, serial devices, and Linux virtual CAN nodes—over real OS sockets, POSIX pseudo-terminals, and SocketCAN—without physical hardware.
 
-!!! note "Current Published Versions on PyPI"
-    - **Stable (`v0.5.0`):** `pip install virtrig` — `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, JSONL recording/redaction, `pytest11` plugin.
-    - **Pre-Release (`v0.6.0-rc.1`):** `pip install --pre "virtrig==0.6.0rc1"` — adds `virtrig hardware list|doctor|show` (35-provider catalog), `transport.type: serial`, and Linux `transport.type: socketcan`.
+!!! success "Current Published Stable Release on PyPI"
+    - **Stable (`v0.6.0`):** `pip install virtrig` — includes `tcp`, `pty`, `serial`, and Linux `socketcan` transports; `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, and `replay` adapters; `virtrig hardware list|doctor|show` (35-provider schema `2.0` catalog); deterministic fault injection; JSONL recording/redaction; and the `pytest11` plugin.
+    - **Previous Stable (`v0.5.0`):** `pip install "virtrig==0.5.0"` (`v0.6.0-rc.1` is superseded by stable `v0.6.0`).
 
 ---
 
@@ -21,9 +24,9 @@ Check the **[Hardware Hub](hardware-hub/index.md)** to search and filter **35 au
 | :--- | :---: | :---: | :---: | :--- |
 | Local TCP (`tcp`: Modbus TCP/RTU, MT-SICS, Generic TCP, Replay) | Verified | Verified | Verified | `v0.5.0` |
 | POSIX Virtual Serial (`pty`: `/dev/pts/*`, `/dev/ttys*`) | Verified | Verified | Unsupported | `v0.5.0` |
-| External OS Serial Attachment (`serial`: `/dev/ttyGS*`, `COMx`) | Verified | Verified | Experimental *(signed driver required; [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19))* | `v0.6.0-rc.1` |
-| Virtual CAN Bus (`socketcan`: `vcan0`, `vxcan0`) | Verified (`vcan0`) | Unsupported | Unsupported | `v0.6.0-rc.1` |
-| Hardware Catalog & Diagnostics (`virtrig hardware`) | Verified | Verified | Verified | `v0.6.0-rc.1` |
+| External OS Serial Attachment (`serial`: `/dev/ttyGS*`, `COMx`) | Verified | Verified | Experimental *(signed driver required; [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19))* | `v0.6.0` |
+| Virtual CAN Bus (`socketcan`: `vcan0`, `vxcan0`) | Verified (`vcan0`) | Unsupported | Unsupported | `v0.6.0` |
+| Hardware Catalog & Diagnostics (`virtrig hardware`) | Verified | Verified | Verified | `v0.6.0` |
 
 See [Platform Compatibility](getting-started/platform-compatibility.md) for full OS boundaries.
 

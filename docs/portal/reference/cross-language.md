@@ -1,3 +1,6 @@
+---
+description: "Independently verified cross-language VirtRig client examples in Python, C, Rust, Go, Node.js, C#, and Java over real TCP, POSIX PTY serial, and Linux SocketCAN."
+---
 # Cross-Language Interoperability Examples
 
 Because VirtRig exposes **real OS endpoints** (`127.0.0.1:<port>`, POSIX PTYs, Linux `vcan0`), client applications written in **any programming language** connect with zero VirtRig imports.

@@ -1,3 +1,6 @@
+---
+description: "SerialLoom Windows Virtual COM (via WHLK-signed usbip-win2 + usbser.sys) (win-serialloom): PARTIALLY VERIFIED virtual serial & virtual com ports provider for windows (L1, L2, L3, MIT)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # SerialLoom Windows Virtual COM (via WHLK-signed usbip-win2 + usbser.sys)
 

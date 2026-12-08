@@ -1,3 +1,6 @@
+---
+description: "Synthetic industrial ERP and MES integration testing blueprint using VirtRig v0.6.0 virtual MT-SICS scales, Modbus PLCs, TCP peripherals, and failure invariants."
+---
 # Industrial ERP & MES Integration Blueprint
 
 This practical guide shows how an industrial **ERP, WMS, or MES** engineering team can integrate VirtRig into local development and automated CI pipelines using synthetic shop-floor device stations—without physical PLCs, scales, or label printers.

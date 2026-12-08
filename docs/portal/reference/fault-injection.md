@@ -1,3 +1,6 @@
+---
+description: "Reference for VirtRig v0.6.0 transport, protocol, and device-state fault injection rules, seeded RNG reproducibility, triggers, and declarative scenario assertions."
+---
 # Fault Injection Reference
 
 VirtRig separates failures into three explicit layers—**transport**, **protocol**, and **device state**—driven by a seeded RNG (`seed`) and injectable `Clock` (`SystemClock` / `ManualClock`) so every failure reproduces identically across local runs and CI.

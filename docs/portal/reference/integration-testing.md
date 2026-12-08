@@ -1,6 +1,9 @@
-# Integration Testing With `pytest`
+---
+description: "Run hardware-dependent Modbus, virtual serial, and Linux SocketCAN integration tests in pytest and GitHub Actions CI using VirtRig v0.6.0 auto-registered fixtures."
+---
+# Integration Testing With `pytest` & CI Pipelines
 
-Installing VirtRig automatically registers its `pytest11` plugin (`virtrig.testing.pytest_plugin`), verified under both plain synchronous `pytest` (`8.x` / `9.x`) and `pytest-asyncio` (`Mode.STRICT` and `Mode.AUTO`).
+Installing VirtRig (`pip install virtrig`, `v0.6.0`) automatically registers its `pytest11` plugin (`virtrig.testing.pytest_plugin`), verified under both plain synchronous `pytest` (`8.x` / `9.x`) and `pytest-asyncio` (`Mode.STRICT` and `Mode.AUTO`).
 
 ## Auto-Registered Fixtures
 
@@ -44,3 +47,50 @@ async def test_async_device(virtrig_harness):
     host, port = sim.get_address("sensor")
     assert host == "127.0.0.1" and port > 0
 ```
+
+## Running Hardware-Dependent Tests in GitHub Actions CI
+
+VirtRig's own cross-platform CI (`13/13`) and interoperability (`2/2`) pipelines follow this reproducible pattern:
+
+```yaml
+name: Hardware Integration Tests
+on: [push, pull_request]
+
+jobs:
+  tcp-and-pty:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install virtrig pytest
+      - run: virtrig hardware doctor
+      - run: pytest -v
+
+  linux-socketcan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Provision virtual CAN interface (vcan0)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iproute2 can-utils "linux-modules-extra-$(uname -r)"
+          sudo modprobe vcan
+          sudo ip link add dev vcan0 type vcan
+          sudo ip link set up vcan0
+      - run: pip install virtrig pytest
+      - run: virtrig hardware doctor
+      - run: pytest tests/test_socketcan_transport.py -v
+```
+
+### CI Best Practices & Honest Boundaries
+- **Always use ephemeral ports (`port: 0` or `ephemeral_ports=True`)** so parallel `pytest-xdist` workers never collide with `EADDRINUSE`.
+- **Gate OS-specific suites cleanly:** Skip `transport.type: pty` on Windows (`sys.platform == "win32"`) and run `transport.type: socketcan` strictly on Linux (`sys.platform == "linux"`).
+- **Explicit kernel provisioning:** VirtRig never runs `modprobe` or elevates privileges; provision `vcan0` explicitly in CI setup before invoking `virtrig` unprivileged.

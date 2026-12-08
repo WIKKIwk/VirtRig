@@ -1,3 +1,6 @@
+---
+description: "Antmicro Renode SoC & Peripheral Emulator (antmicro-renode): PARTIALLY VERIFIED virtual gpio, i2c & spi provider for linux, macos, windows (L1, BSD-3-Clause)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Antmicro Renode SoC & Peripheral Emulator
 

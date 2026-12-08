@@ -1,3 +1,6 @@
+---
+description: "Search and filter 35 audited virtual hardware providers across 8 categories by OS, L1-L3 capability level, privileges, and verification status."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # VirtRig Hardware Hub
 

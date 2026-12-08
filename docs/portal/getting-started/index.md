@@ -1,22 +1,25 @@
+---
+description: "Quick start guide for VirtRig v0.6.0: install via pip, inspect host virtual hardware with virtrig hardware doctor, run a virtual device, and test failure recovery in pytest."
+---
 # Quick Start
 
 Run a stateful virtual hardware device and test real failure recovery in under two minutes.
 
-## 1. Install VirtRig
+## 1. Install VirtRig (`v0.6.0` Stable)
 
-=== "Stable (`v0.5.0`)"
+=== "PyPI Stable (`v0.6.0`)"
 
     ```bash
     pip install virtrig
-    virtrig --version
+    virtrig --version          # virtrig 0.6.0
+    virtrig hardware doctor
     ```
 
-=== "Pre-Release (`v0.6.0-rc.1` — includes Hardware Hub CLI, `serial`, `socketcan`)"
+=== "Upgrade from `v0.5.0` or `v0.6.0-rc.1`"
 
     ```bash
-    pip install --pre "virtrig==0.6.0rc1"
-    virtrig --version
-    virtrig hardware doctor
+    pip install --upgrade virtrig
+    virtrig --version          # virtrig 0.6.0
     ```
 
 ## 2. Scaffold, Validate, and Run a Virtual Device

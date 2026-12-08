@@ -1,3 +1,6 @@
+---
+description: "socat Virtual PTY Relay (socat-pty): VERIFIED virtual serial & virtual com ports provider for linux, macos (L1, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # socat Virtual PTY Relay
 

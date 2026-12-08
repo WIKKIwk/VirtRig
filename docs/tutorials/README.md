@@ -27,7 +27,7 @@ All tutorials below are backed by runnable YAML profiles and independent zero-Vi
 > *Limitations:* Linux and macOS only (Windows virtual `COMx` ports require signed kernel drivers); PTYs are Level 1 explicit-path endpoints (not auto-discovered by `list_ports`) and do not emulate baud-rate or RS-232 electrical timing.
 
 ### Community Summary 3 — Headless Linux Virtual CAN (`vcan0`) Integration Tests
-> For Linux automotive/robotics CI using SocketCAN (`vcan0`), VirtRig's `SocketCanTransport` (pure Python stdlib `AF_CAN`, currently on `main`) attaches unprivileged to a user-provisioned `vcan0` interface—refusing physical `can0` by default—so you can pair declarative frame rules and deterministic faults (`drop_response`, `delay`, `malformed_payload`) with unmodified `AF_CAN`, `can-utils`, or `python-can` clients.
+> For Linux automotive/robotics CI using SocketCAN (`vcan0`), VirtRig's `SocketCanTransport` (pure Python stdlib `AF_CAN`, available in stable `v0.6.0` via `pip install virtrig`) attaches unprivileged to a user-provisioned `vcan0` interface—refusing physical `can0` by default—so you can pair declarative frame rules and deterministic faults (`drop_response`, `delay`, `malformed_payload`) with unmodified `AF_CAN`, `can-utils`, or `python-can` clients.
 >
 > Full walkthrough: `docs/tutorials/03_virtual_can_socketcan_vcan.md`.  
 > *Limitations:* Linux only; requires user/CI `sudo modprobe vcan && ip link add dev vcan0 type vcan`; does not emulate CAN electrical signaling or bus-off transceiver silicon.

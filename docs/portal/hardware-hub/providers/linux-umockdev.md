@@ -1,3 +1,6 @@
+---
+description: "umockdev Userspace Device Mocking (linux-umockdev): PARTIALLY VERIFIED virtual usb devices provider for linux (None (N/A), LGPL-2.1)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # umockdev Userspace Device Mocking
 

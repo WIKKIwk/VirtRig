@@ -1,3 +1,6 @@
+---
+description: "Containerlab Network Topology Orchestrator (srl-containerlab): PARTIALLY VERIFIED virtual ethernet & virtual networking provider for linux (L1, L2, BSD-3-Clause)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Containerlab Network Topology Orchestrator
 

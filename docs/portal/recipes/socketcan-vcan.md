@@ -1,10 +1,13 @@
+---
+description: "Test Linux CAN bus applications on SocketCAN vcan0 in CI using VirtRig v0.6.0 stdlib AF_CAN transport with deterministic drop_response fault injection and physical CAN guardrails."
+---
 # Recipe: Linux SocketCAN Virtual Bus (`vcan0`)
 
 ## 1. Real Developer Problem
 Automotive, robotics, and off-highway applications communicating over **Linux SocketCAN (`AF_CAN`)** need reproducible CI integration tests without physical USB-CAN dongles—including deterministic dropped frames (`drop_response`) and latency injection (`delay`).
 
 ## 2. Required VirtRig Version & Supported OS
-- **Minimum Version:** `v0.6.0-rc.1` (`pip install --pre "virtrig==0.6.0rc1"`)
+- **Minimum Version:** `v0.6.0` (`pip install virtrig`)
 - **Supported Operating Systems:** **Linux only** (requires kernel `AF_CAN` and user-provisioned `vcan0`). Raises an explicit `RuntimeError` on macOS and Windows.
 
 ## 3. Minimal YAML Configuration
@@ -39,8 +42,8 @@ sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
 sudo ip link set up vcan0
 
-# 2. Install VirtRig v0.6.0-rc.1 and run unprivileged
-pip install --pre "virtrig==0.6.0rc1"
+# 2. Install VirtRig v0.6.0 stable and run unprivileged
+pip install virtrig
 virtrig hardware doctor
 virtrig validate examples/tutorials/socketcan_vcan/vcan_profile.yaml
 virtrig run examples/tutorials/socketcan_vcan/vcan_profile.yaml

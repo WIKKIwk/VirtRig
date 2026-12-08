@@ -39,11 +39,18 @@ class _LinkCollector(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: list[tuple[str, str]] = []
+        self.meta_description: str | None = None
+        self.canonical_href: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k: (v or "") for k, v in attrs}
         for attr, val in attrs:
             if attr in ("href", "src") and val:
                 self.links.append((attr, val))
+        if tag == "meta" and attr_map.get("name", "").lower() == "description":
+            self.meta_description = attr_map.get("content", "").strip()
+        if tag == "link" and attr_map.get("rel", "").lower() == "canonical":
+            self.canonical_href = attr_map.get("href", "").strip()
 
 
 def _resolve_internal(html_file: Path, raw_url: str, site_root: Path) -> Path | None:
@@ -109,11 +116,17 @@ def main() -> int:
         if "https://wikkiwk.github.io/VirtRig/" not in sm:
             errors.append("sitemap.xml does not contain GitHub Pages base URL /VirtRig/")
 
-    # 2. Internal link & subpath validation across all HTML files
+    # 2. Internal link, subpath, canonical URL, and unique meta description checks
     html_files = sorted(SITE_DIR.rglob("*.html"))
     site_resolved = SITE_DIR.resolve()
     total_links_checked = 0
+    seen_descriptions: dict[str, Path] = {}
+    seo_pages_checked = 0
     for hf in html_files:
+        rel_hf = hf.relative_to(SITE_DIR)
+        is_special = rel_hf.name == "404.html" or (
+            len(rel_hf.parts) == 1 and rel_hf.name.startswith("google")
+        )
         parser = _LinkCollector()
         parser.feed(hf.read_text(encoding="utf-8"))
         for attr, val in parser.links:
@@ -122,10 +135,22 @@ def main() -> int:
                 continue
             total_links_checked += 1
             if str(resolved) == "__INVALID_ROOT_ABSOLUTE__":
-                rel_hf = hf.relative_to(SITE_DIR)
                 errors.append(f"Root-absolute {attr}={val!r} in {rel_hf} breaks /VirtRig/ subpath")
             elif not str(resolved).startswith(str(site_resolved)) or not resolved.exists():
-                errors.append(f"Broken internal {attr}={val!r} in {hf.relative_to(SITE_DIR)}")
+                errors.append(f"Broken internal {attr}={val!r} in {rel_hf}")
+        if not is_special:
+            seo_pages_checked += 1
+            if not parser.canonical_href or not parser.canonical_href.startswith(
+                "https://wikkiwk.github.io/VirtRig/"
+            ):
+                errors.append(f"Missing or invalid canonical URL in {rel_hf}")
+            if not parser.meta_description:
+                errors.append(f"Missing meta description in {rel_hf}")
+            elif parser.meta_description in seen_descriptions:
+                other = seen_descriptions[parser.meta_description]
+                errors.append(f"Duplicate meta description in {rel_hf} (same as {other})")
+            else:
+                seen_descriptions[parser.meta_description] = rel_hf
 
     # 3. Leak / sensitive-string scan across generated text assets
     scanned_files = 0
@@ -148,8 +173,8 @@ def main() -> int:
         return 1
 
     print(
-        f"Docs verification PASSED: {len(html_files)} HTML pages, "
-        f"{total_links_checked} internal links checked (0 broken), "
+        f"Docs verification PASSED: {len(html_files)} HTML pages ({seo_pages_checked} canonical "
+        f"with unique meta descriptions), {total_links_checked} internal links checked (0 broken), "
         f"{len(catalog.solutions)} provider pages verified, "
         f"{scanned_files} built assets scanned (0 leaks)."
     )

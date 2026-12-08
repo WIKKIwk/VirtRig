@@ -1,3 +1,6 @@
+---
+description: "Test Modbus TCP client applications without a physical PLC using VirtRig v0.6.0: holding/input registers, CDAB FLOAT32 endianness, exceptions, and outage recovery."
+---
 # Recipe: Modbus TCP Virtual PLC
 
 ## 1. Real Developer Problem

@@ -1,3 +1,6 @@
+---
+description: "VirtRig security and least-privilege policy: zero driver installs, loopback defaults, physical CAN refusal guardrails, bounded recording, and OSV dependency audits."
+---
 # Security & Least-Privilege Policy
 
 VirtRig is engineered for safe local development and CI execution with strict security boundaries:

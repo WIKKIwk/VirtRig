@@ -1,10 +1,13 @@
+---
+description: "Attach VirtRig v0.6.0 unprivileged to an external OS serial port (/dev/ttyGS0, /dev/tnt0, or signed Windows COMx) via transport.type: serial for Level 2/3 discovery testing."
+---
 # Recipe: External Serial Port Attachment (`transport.type: serial`)
 
 ## 1. Real Developer Problem
 When an application requires **Level 2 or Level 3 OS-enumerated serial ports** (such as Linux `dummy_hcd` USB CDC ACM `/dev/ttyGS0` ↔ `/dev/ttyACM0`, Linux `tty0tty` `/dev/tnt0` ↔ `/dev/tnt1`, external `socat` pairs, or user-installed Windows signed virtual COM pairs `COM20` ↔ `COM21`), VirtRig needs to attach unprivileged to an already-existing OS serial port without creating or unlinking the external device node.
 
 ## 2. Required VirtRig Version & Supported OS
-- **Minimum Version:** `v0.6.0-rc.1` (`pip install --pre "virtrig==0.6.0rc1"`)
+- **Minimum Version:** `v0.6.0` (`pip install virtrig`)
 - **Supported Operating Systems:**
   - **Linux & macOS:** Verified against POSIX serial/PTY pairs (`test_serial_port_transport.py`).
   - **Windows:** Win32 `CreateFileW` 64-bit prototypes, `COM10+` (`\\.\COM20`) normalization, `usbser.sys`-safe timeouts, and `CancelIoEx` teardown are unit-tested; live third-party signed virtual COM bench verification remains open in [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19).
@@ -33,7 +36,7 @@ devices:
 ## 4. Installation & Execution
 
 ```bash
-pip install --pre "virtrig==0.6.0rc1"
+pip install virtrig
 virtrig validate ext_scale.yaml
 virtrig run ext_scale.yaml
 ```

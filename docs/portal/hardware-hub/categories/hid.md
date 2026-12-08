@@ -1,3 +1,6 @@
+---
+description: "Compare 3 audited human interface devices (hid) virtualization providers in VirtRig's Hardware Hub: Linux /dev/uhid raw HID-POS research, macOS DriverKit HID references, and archived Windows virtual gamepad status."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Human Interface Devices (HID)
 

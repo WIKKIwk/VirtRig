@@ -1,3 +1,6 @@
+---
+description: "Headless asyncio architecture of VirtRig: transports, framing codecs, seeded fault injection, protocol adapters, DeviceStateStore, EventBus, and ADRs 0001-0006."
+---
 # Architecture & Decision Records
 
 VirtRig uses a clean, headless `asyncio` pipeline separating OS transport, wire framing, deterministic fault injection, stateful protocol adapters, and observability:

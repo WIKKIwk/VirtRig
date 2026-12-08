@@ -1,3 +1,6 @@
+---
+description: "Linux can-utils (candump / cansend / cangen) (linux-can-utils): VERIFIED virtual can bus & socketcan provider for linux (L1, L2, GPL-2.0 / BSD-3-Clause)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux can-utils (candump / cansend / cangen)
 

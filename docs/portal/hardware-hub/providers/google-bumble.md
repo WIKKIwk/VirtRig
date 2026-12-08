@@ -1,3 +1,6 @@
+---
+description: "Google Bumble Python Bluetooth Stack (google-bumble): PARTIALLY VERIFIED virtual bluetooth & ble provider for linux, macos, windows (L1, L3, Apache-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Google Bumble Python Bluetooth Stack
 

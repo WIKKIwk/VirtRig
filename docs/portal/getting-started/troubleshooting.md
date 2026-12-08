@@ -1,3 +1,6 @@
+---
+description: "Verified solutions for common VirtRig issues: upgrading to v0.6.0, strict YAML schema validation, EADDRINUSE, Windows PTY boundaries, Linux vcan modules, and Node.js RTU framing."
+---
 # Troubleshooting
 
 Common issues encountered when installing, validating, or running VirtRig—and their verified fixes.
@@ -5,10 +8,10 @@ Common issues encountered when installing, validating, or running VirtRig—and 
 ---
 
 ## 1. `virtrig hardware` or `transport.type: socketcan` / `serial` Not Found
-- **Cause:** You installed stable `virtrig==0.5.0` (`pip install virtrig`). Those features were introduced in `v0.6.0-rc.1`.
-- **Fix:** Check `virtrig --version` and upgrade to the release candidate if you need Hardware Hub CLI, `serial`, or `socketcan`:
+- **Cause:** You have an older `virtrig==0.5.0` environment installed. Those capabilities were released in stable **`v0.6.0`**.
+- **Fix:** Check `virtrig --version` and upgrade to stable `v0.6.0`:
   ```bash
-  pip install --upgrade --pre "virtrig==0.6.0rc1"
+  pip install --upgrade virtrig
   ```
 
 ## 2. `ValidationError: Extra inputs are not permitted`
@@ -21,7 +24,7 @@ Common issues encountered when installing, validating, or running VirtRig—and 
 
 ## 4. `PosixPtyTransport` Fails on Windows (`RuntimeError`)
 - **Cause:** POSIX PTYs (`pty.openpty()`) exist only on Linux and macOS; Windows virtual `COMx` ports require Microsoft-signed kernel drivers.
-- **Fix:** Use `transport.type: tcp` (`protocol: modbus_rtu` for RTU-over-TCP, or `mt_sics` over TCP) on Windows CI, run PTY suites under WSL2/Linux containers, or attach `transport.type: serial` (`v0.6.0-rc.1+`) to a user-installed Microsoft-signed virtual COM pair.
+- **Fix:** Use `transport.type: tcp` (`protocol: modbus_rtu` for RTU-over-TCP, or `mt_sics` over TCP) on Windows CI, run PTY suites under WSL2/Linux containers, or attach `transport.type: serial` (`v0.6.0+`) to a user-installed Microsoft-signed virtual COM pair.
 
 ## 5. `pyserial.tools.list_ports.comports()` Does Not List VirtRig PTYs
 - **Cause:** Expected OS behavior (**Level 1** endpoint). POSIX PTYs (`/dev/pts/N`, `/dev/ttysNNN`) do not create `/sys/class/tty/*/device` bus parents on Linux or `IOSerialBSDClient` entries on macOS.

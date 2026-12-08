@@ -1,3 +1,6 @@
+---
+description: "Simulate custom text or binary TCP sensors and industrial peripherals in YAML using VirtRig generic_tcp rules, regex state capture, and connection_refused recovery."
+---
 # Recipe: Generic TCP Sensor / ASCII Device
 
 ## 1. Real Developer Problem

@@ -1,3 +1,6 @@
+---
+description: "Verified Linux, macOS, and Windows platform compatibility matrix for VirtRig v0.6.0 transports (TCP, POSIX PTY, external serial, Linux SocketCAN) and OS boundaries."
+---
 # Platform Compatibility & Honest Boundaries
 
 VirtRig runs across **Linux, macOS, and Windows** on Python `3.11`, `3.12`, and `3.13`, but operating-system kernel architectures differ sharply for virtual serial ports, CAN buses, USB, and Bluetooth. This page documents verified reality—never inflated claims.
@@ -10,9 +13,9 @@ VirtRig runs across **Linux, macOS, and Windows** on Python `3.11`, `3.12`, and 
 | :--- | :---: | :---: | :---: | :--- |
 | **Local TCP (`transport.type: tcp`)** | Full | Full | Full | CI 13/13 (`3.11`–`3.13`) + 60m soaks + 5-language TCP interop |
 | **POSIX PTY (`transport.type: pty`)** | Full (L1) | Full (L1) | **Unsupported** *(clear `RuntimeError`)* | CI + 7-language serial interop (`0/7` auto-discovered) |
-| **External Serial (`transport.type: serial`, `v0.6.0-rc.1+`)** | Verified (POSIX) | Verified (POSIX) | **Experimental** *(Win32 prototypes & `CancelIoEx` unit-tested; live signed COM bench open in [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19))* | `test_serial_port_transport.py` |
-| **Linux SocketCAN (`transport.type: socketcan`, `v0.6.0-rc.1+`)** | Verified (`vcan0` Classical CAN) | **Unsupported** *(clear `RuntimeError`)* | **Unsupported** *(clear `RuntimeError`)* | CI Interop (`can-utils`, `python-can 4.6.1`, Tutorial 3) |
-| **Hardware Catalog & Doctor (`virtrig hardware`, `v0.6.0-rc.1+`)** | Full | Full | Full | CI 13/13 + isolated PyPI acceptance |
+| **External Serial (`transport.type: serial`, `v0.6.0+`)** | Verified (POSIX) | Verified (POSIX) | **Experimental** *(Win32 prototypes & `CancelIoEx` unit-tested; live signed COM bench open in [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19))* | `test_serial_port_transport.py` |
+| **Linux SocketCAN (`transport.type: socketcan`, `v0.6.0+`)** | Verified (`vcan0` Classical CAN) | **Unsupported** *(clear `RuntimeError`)* | **Unsupported** *(clear `RuntimeError`)* | CI Interop (`can-utils`, `python-can 4.6.1`, Tutorial 3) |
+| **Hardware Catalog & Doctor (`virtrig hardware`, `v0.6.0+`)** | Full | Full | Full | CI 13/13 + isolated PyPI acceptance |
 | **`pytest11` Plugin & `SyncSimulationHarness`** | Full | Full | Full | CI 13/13 (`pytest 8.x/9.x`, `Mode.STRICT` & `Mode.AUTO`) |
 
 ---

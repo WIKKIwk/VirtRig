@@ -1,3 +1,6 @@
+---
+description: "Reproduce hardware communication failures deterministically with VirtRig v0.6.0: connection_refused, drop_response, partial_response, malformed_payload, and protocol_error."
+---
 # Recipe: Deterministic Fault Injection Scenarios
 
 ## 1. Real Developer Problem

@@ -1,3 +1,6 @@
+---
+description: "Shopify Toxiproxy (shopify-toxiproxy): VERIFIED virtual ethernet & virtual networking provider for linux, macos, windows (L1, MIT)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Shopify Toxiproxy
 

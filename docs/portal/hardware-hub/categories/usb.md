@@ -1,3 +1,6 @@
+---
+description: "Compare 6 audited usb devices virtualization providers in VirtRig's Hardware Hub: Linux kernel USB gadget frameworks, USB/IP, umockdev, Windows UDE references, and honest macOS DriverKit limitations."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # USB Devices
 

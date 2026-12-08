@@ -1,3 +1,6 @@
+---
+description: "Linux i2c-stub Kernel Module (linux-i2c-stub): PARTIALLY VERIFIED virtual gpio, i2c & spi provider for linux (L1, L2, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux i2c-stub Kernel Module
 

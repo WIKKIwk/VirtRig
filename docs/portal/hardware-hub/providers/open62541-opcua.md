@@ -1,3 +1,6 @@
+---
+description: "open62541 / opcua-asyncio OPC UA Stacks (open62541-opcua): PARTIALLY VERIFIED virtual industrial & laboratory peripherals provider for linux, macos, windows (L1, MPL-2.0 / LGPL-3.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # open62541 / opcua-asyncio OPC UA Stacks
 

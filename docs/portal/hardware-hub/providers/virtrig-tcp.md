@@ -1,3 +1,6 @@
+---
+description: "VirtRig AsyncioTcpTransport (virtrig-tcp): VERIFIED virtual ethernet & virtual networking provider for linux, macos, windows (L1, Apache-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # VirtRig AsyncioTcpTransport
 

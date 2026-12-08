@@ -1,3 +1,6 @@
+---
+description: "python-can Library (python-can): VERIFIED virtual can bus & socketcan provider for linux, macos, windows (L1, L2, LGPL-3.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # python-can Library
 

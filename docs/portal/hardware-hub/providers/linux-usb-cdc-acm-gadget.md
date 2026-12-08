@@ -1,3 +1,6 @@
+---
+description: "Linux dummy_hcd + configfs USB CDC ACM (Level 3 Virtual Serial) (linux-usb-cdc-acm-gadget): PARTIALLY VERIFIED virtual serial & virtual com ports provider for linux (L1, L2, L3, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux dummy_hcd + configfs USB CDC ACM (Level 3 Virtual Serial)
 

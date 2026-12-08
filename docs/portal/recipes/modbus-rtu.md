@@ -1,3 +1,6 @@
+---
+description: "Test Modbus RTU clients with CRC-16 framing over TCP (Linux, macOS, Windows) or POSIX PTY (Linux, macOS) using VirtRig v0.6.0 and pymodbus FramerRTU."
+---
 # Recipe: Modbus RTU (Over TCP & POSIX PTY)
 
 ## 1. Real Developer Problem

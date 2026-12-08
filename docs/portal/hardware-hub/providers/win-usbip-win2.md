@@ -1,3 +1,6 @@
+---
+description: "usbip-win2 (Windows UDE USB/IP Client) (win-usbip-win2): PARTIALLY VERIFIED virtual usb devices provider for windows (L1, L2, L3, BSD-2-Clause)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # usbip-win2 (Windows UDE USB/IP Client)
 

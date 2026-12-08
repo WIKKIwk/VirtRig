@@ -1,3 +1,6 @@
+---
+description: "Linux SocketCAN vcan / vxcan (linux-vcan): VERIFIED virtual can bus & socketcan provider for linux (L1, L2, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux SocketCAN vcan / vxcan
 

@@ -1,3 +1,6 @@
+---
+description: "VirtRig SocketCanTransport (Linux AF_CAN) (virtrig-socketcan): VERIFIED virtual can bus & socketcan provider for linux (L1, L2, Apache-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # VirtRig SocketCanTransport (Linux AF_CAN)
 

@@ -1,3 +1,6 @@
+---
+description: "Python SDK reference for VirtRig v0.6.0: SimulationEngine, SyncSimulationHarness, EngineConfig, hardware catalog APIs, SerialPortTransport, and SocketCanTransport."
+---
 # Python SDK Reference
 
 VirtRig exposes a strictly typed (`py.typed`, `mypy --strict`) Python API from top-level `virtrig`.
@@ -11,16 +14,16 @@ VirtRig exposes a strictly typed (`py.typed`, `mypy --strict`) Python API from t
 | `EngineConfig`, `DeviceConfig`, `TransportConfig`, `FramingConfig`, `FaultRuleConfig`, `ScenarioConfig` | Strict Pydantic v2 (`extra="forbid"`) declarative configuration models (`EngineConfig.from_file(path)`) | `v0.5.0` |
 | `ProtocolAdapter`, `ProtocolResponse`, `ComponentRegistry`, `verify_adapter_contract` | Extension SDK for custom protocol adapters and contract verification | `v0.5.0` |
 | `TrafficRecorder`, `RedactionRule`, `import_tshark_json`, `load_replay_pairs`, `ReplayProtocolAdapter` | Bounded JSONL traffic recording, redaction, capture import, and replay | `v0.5.0` |
-| `load_hardware_catalog`, `diagnose_host_hardware`, `HardwareCatalog`, `HostHardwareReport` | Read-only schema `2.0` provider catalog & 6-state host capability inspection | `v0.6.0-rc.1` |
-| `SerialPortTransport`, `normalize_windows_com_port` | External OS serial port transport (`virtrig.transport.serial_port`) | `v0.6.0-rc.1` |
-| `SocketCanTransport`, `CanFrame`, `encode_can_frame`, `decode_can_frame`, `discover_socketcan_interfaces` | Linux SocketCAN transport & frame codecs (`virtrig.transport.socketcan`) | `v0.6.0-rc.1` |
+| `load_hardware_catalog`, `diagnose_host_hardware`, `HardwareCatalog`, `HostHardwareReport` | Read-only schema `2.0` provider catalog & 6-state host capability inspection | `v0.6.0` |
+| `SerialPortTransport`, `normalize_windows_com_port` | External OS serial port transport (`virtrig.transport.serial_port`) | `v0.6.0` |
+| `SocketCanTransport`, `CanFrame`, `encode_can_frame`, `decode_can_frame`, `discover_socketcan_interfaces` | Linux SocketCAN transport & frame codecs (`virtrig.transport.socketcan`) | `v0.6.0` |
 
 ## Minimal Programmatic Example
 
 ```python
 from virtrig import DeviceConfig, EngineConfig, SyncSimulationHarness, load_hardware_catalog
 
-# Inspect bundled 35-provider hardware catalog (v0.6.0-rc.1+)
+# Inspect bundled 35-provider hardware catalog (v0.6.0+)
 catalog = load_hardware_catalog()
 print(f"Loaded {len(catalog.solutions)} audited providers (schema {catalog.schema_version})")
 

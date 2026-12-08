@@ -1,3 +1,6 @@
+---
+description: "Linux Network Namespaces, veth & tc netem (linux-netns-veth): PARTIALLY VERIFIED virtual ethernet & virtual networking provider for linux (L1, L2, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux Network Namespaces, veth & tc netem
 

@@ -1,3 +1,6 @@
+---
+description: "Compare 3 audited gpio, i2c & spi virtualization providers in VirtRig's Hardware Hub: Linux kernel gpio-sim, i2c-stub register emulation, and complementary firmware/SoC emulators such as Renode."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # GPIO, I2C & SPI
 

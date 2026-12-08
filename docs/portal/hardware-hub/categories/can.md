@@ -1,3 +1,6 @@
+---
+description: "Compare 4 audited can bus & socketcan virtualization providers in VirtRig's Hardware Hub: Linux SocketCAN (AF_CAN), mainline vcan/vxcan virtual interfaces, can-utils CLI verifiers, and python-can interoperability."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # CAN Bus & SocketCAN
 

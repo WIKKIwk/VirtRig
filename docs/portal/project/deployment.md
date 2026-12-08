@@ -1,3 +1,6 @@
+---
+description: "Build, verify, and preview the VirtRig Zensical documentation portal locally and understand its least-privilege GitHub Pages Actions deployment pipeline."
+---
 # Local Preview & GitHub Pages Deployment
 
 VirtRig builds its static documentation portal using **Zensical** (`zensical.toml`) and generates all Hardware Hub pages automatically from `src/virtrig/hardware/catalog.json`.

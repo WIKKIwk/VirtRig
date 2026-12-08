@@ -1,3 +1,6 @@
+---
+description: "Compare 9 audited serial & virtual com ports virtualization providers in VirtRig's Hardware Hub: POSIX pseudo-terminals, external serial port attachments, Linux USB CDC ACM gadgets, and Microsoft-signed Windows virtual COM architecture."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Serial & Virtual COM Ports
 

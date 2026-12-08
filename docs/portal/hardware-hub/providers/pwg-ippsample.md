@@ -1,3 +1,6 @@
+---
+description: "PWG ippsample (ippeveprinter) Virtual IPP Printer (pwg-ippsample): PARTIALLY VERIFIED virtual industrial & laboratory peripherals provider for linux, macos, windows (L1, L2, L3, Apache-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # PWG ippsample (ippeveprinter) Virtual IPP Printer
 

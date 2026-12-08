@@ -1,3 +1,6 @@
+---
+description: "Compare 3 audited industrial & laboratory peripherals virtualization providers in VirtRig's Hardware Hub: Virtual IPP printers (PWG ippsample), SCPI instrument tooling, and OPC UA server references."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Industrial & Laboratory Peripherals
 

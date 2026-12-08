@@ -1,3 +1,6 @@
+---
+description: "nefarius/ViGEmBus (Archived/EOL) (win-vigembus): NOT APPLICABLE virtual human interface devices (hid) provider for windows (None (N/A), BSD-3-Clause)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # nefarius/ViGEmBus (Archived/EOL)
 

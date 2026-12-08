@@ -1,3 +1,6 @@
+---
+description: "Contribute to VirtRig without modifying core engine code: add YAML device profiles, Hardware Hub entries, cross-language examples, or protocol adapters."
+---
 # Contributor Guide
 
 VirtRig is licensed under **Apache-2.0** and designed so engineers across Python, C/C++, Rust, Go, JavaScript/TypeScript, C#, Java, Linux, Windows, embedded systems, QA, and technical documentation can contribute meaningfully **without modifying the simulation core**.

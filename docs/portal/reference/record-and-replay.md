@@ -1,3 +1,6 @@
+---
+description: "Reference for VirtRig bounded JSONL traffic recording, regex and hex redaction rules, ReplayProtocolAdapter modes, and authorized tshark capture importing."
+---
 # Traffic Recording, Redaction & Replay Reference
 
 VirtRig provides bounded JSON Lines (`.jsonl`, `schema_version: "1.0"`) recording of simulated-device traffic, regex/hex secret redaction, authorized `tshark -T json` TCP capture import, and deterministic replay.

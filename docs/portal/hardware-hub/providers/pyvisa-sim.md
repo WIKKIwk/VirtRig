@@ -1,3 +1,6 @@
+---
+description: "PyVISA-sim In-Process SCPI Backend (pyvisa-sim): PARTIALLY VERIFIED virtual industrial & laboratory peripherals provider for linux, macos, windows (None (N/A), MIT)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # PyVISA-sim In-Process SCPI Backend
 

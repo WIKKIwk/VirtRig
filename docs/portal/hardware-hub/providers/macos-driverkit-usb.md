@@ -1,3 +1,6 @@
+---
+description: "macOS DriverKit IOUserUSBHostDevice (macos-driverkit-usb): UNSUPPORTED virtual usb devices provider for macos (None (N/A), Proprietary-OS-API)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # macOS DriverKit IOUserUSBHostDevice
 

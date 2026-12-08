@@ -1,3 +1,6 @@
+---
+description: "Record bounded JSONL hardware traces with regex redaction, import authorized tshark -T json TCP captures, and replay deterministic sessions in VirtRig v0.6.0."
+---
 # Recipe: Record, Redact & Replay Hardware Traffic
 
 ## 1. Real Developer Problem

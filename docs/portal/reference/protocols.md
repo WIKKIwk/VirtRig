@@ -1,3 +1,6 @@
+---
+description: "Supported VirtRig v0.6.0 protocol adapters and framers: generic_tcp, modbus_tcp, modbus_rtu, mt_sics, replay, and explicit protocol scope exclusions."
+---
 # Supported Protocols
 
 VirtRig decouples protocol logic (`ProtocolAdapter`) from transports and framing so every adapter automatically works with fault injection, event recording, and `pytest` fixtures.

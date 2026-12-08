@@ -1,3 +1,6 @@
+---
+description: "Linux BlueZ /dev/vhci & btvirt (bluez-vhci-btvirt): PARTIALLY VERIFIED virtual bluetooth & ble provider for linux (L1, L2, L3, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Linux BlueZ /dev/vhci & btvirt
 

@@ -246,8 +246,15 @@ def render_provider_page(entry: HardwareSolutionEntry) -> str:
         f"[:octicons-arrow-left-16: Back to Hardware Hub](../index.md) · "
         f"[{cat_title}](../categories/{entry.category}.md)"
     )
+    meta_desc = (
+        f"{entry.name} ({entry.id}): {entry.verification_status} virtual "
+        f"{cat_title.lower()} provider for {platforms} ({levels}, {entry.license})."
+    )
 
-    return f"""<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
+    return f"""---
+description: {json.dumps(meta_desc)}
+---
+<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # {entry.name}
 
 {maturity_badge(tier_code, tier_label)} {status_badge(entry.verification_status)}
@@ -343,8 +350,15 @@ def render_category_page(category: str, entries: list[HardwareSolutionEntry]) ->
         "[:octicons-arrow-left-16: Back to Hardware Hub](../index.md) · "
         "[How to Add a Provider](../../contributing/hardware-hub.md)"
     )
+    cat_meta_desc = (
+        f"Compare {len(entries)} audited {title.lower()} virtualization providers "
+        f"in VirtRig's Hardware Hub: {desc}"
+    )
 
-    return f"""<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
+    return f"""---
+description: {json.dumps(cat_meta_desc)}
+---
+<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # {title}
 
 {desc}
@@ -444,8 +458,16 @@ def render_hub_index(
         "Need to add a new virtual hardware provider or submit OS verification evidence? "
         "See [Contributing to the Hardware Hub](../contributing/hardware-hub.md)."
     )
+    hub_meta_desc = (
+        f"Search and filter {len(entries)} audited virtual hardware providers across "
+        f"{len(CATEGORY_META)} categories by OS, L1-L3 capability level, privileges, "
+        "and verification status."
+    )
 
-    return f"""<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
+    return f"""---
+description: {json.dumps(hub_meta_desc)}
+---
+<!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # VirtRig Hardware Hub
 
 {intro}

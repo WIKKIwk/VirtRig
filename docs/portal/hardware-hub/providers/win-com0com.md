@@ -1,3 +1,6 @@
+---
+description: "com0com Windows Null-Modem Emulator (win-com0com): UNSUPPORTED virtual serial & virtual com ports provider for windows (None (N/A), GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # com0com Windows Null-Modem Emulator
 

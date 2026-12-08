@@ -1,3 +1,6 @@
+---
+description: "ser2net RFC 2217 Serial-over-TCP Daemon (ser2net-rfc2217): PARTIALLY VERIFIED virtual serial & virtual com ports provider for linux, macos (L1, GPL-2.0)."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # ser2net RFC 2217 Serial-over-TCP Daemon
 

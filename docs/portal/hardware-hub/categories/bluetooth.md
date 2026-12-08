@@ -1,3 +1,6 @@
+---
+description: "Compare 3 audited bluetooth & ble virtualization providers in VirtRig's Hardware Hub: Software Bluetooth LE stacks (Google Bumble), virtual HCI controllers (RootCanal), and Linux BlueZ VHCI research."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Bluetooth & BLE
 

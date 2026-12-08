@@ -1,3 +1,6 @@
+---
+description: "Compare 4 audited ethernet & virtual networking virtualization providers in VirtRig's Hardware Hub: Local loopback TCP endpoints, Linux network namespaces / veth topologies, Layer-4 fault proxies, and container lab orchestration."
+---
 <!-- AUTO-GENERATED FROM src/virtrig/hardware/catalog.json — DO NOT EDIT MANUALLY -->
 # Ethernet & Virtual Networking
 
