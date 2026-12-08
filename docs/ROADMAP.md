@@ -132,8 +132,18 @@
 
 ---
 
-## 14. Next Recommended Steps (`v0.6.0` Stable & Community Growth)
+## 14. Milestone 14 — Stable `v0.6.0` Release & Organic Developer Adoption (Completed)
 
-- [ ] **Monitor `v0.6.0-rc.1` Feedback & Prepare `v0.6.0` Stable:** Gather pre-release feedback and promote `v0.6.0` stable once maintainer approves.
+- [x] **Runtime/SDK Validation Parity (`f72e111`):** Enforced strict validation inside `SerialPortTransport`, `SocketCanTransport`, `pack_can_filters`, `PosixPtyTransport`, and `ComponentRegistry` so CLI (`validate`/`run`/`scenario`), runtime, and Python SDK share a single validation boundary (`+21` parity regression tests, `150 passed, 2 skipped`).
+- [x] **Published Stable `v0.6.0` (`fa1409d`):** Passed `13/13` CI (`#47973499059`), `2/2` Interop (`#47973498863`), and `2/2` Docs & Pages (`#47973499044`), published `virtrig==0.6.0` via PyPI OIDC (`#47973850066`) with `Documentation = https://wikkiwk.github.io/VirtRig/`, published GitHub `Latest` release with byte-identical `SHA256SUMS.txt`, and passed isolated `pip install virtrig` (no `--pre`) and `0.5.0`/`0.6.0rc1` → `0.6.0` upgrade verification (`docs/audits/RELEASE_VERIFICATION_V0_6_0.md`).
+- [x] **Search Discoverability & GSC Preparation (`docs/audits/SEARCH_DISCOVERABILITY_REPORT.md`):** Audited live HTTPS portal against Google Search Central & RFC 9309, resolved `73/73` duplicate meta descriptions with unique front matter & catalog-generated descriptions (enforced in `scripts/verify_docs_site.py`), and documented exact manual Google Search Console URL-prefix verification steps.
+- [x] **Organic Adoption Strategy & Portal Synchronization:** Authored `docs/research/ORGANIC_ADOPTION_STRATEGY.md` (5 unposted, community-specific technical drafts), synchronized all portal pages, Hardware Hub, CI recipes, `README.md`, `STATUS.md`, and `ADOPTION_BASELINE.md` to `v0.6.0` while preserving all 16 open community issues and contributor attributions.
+
+---
+
+## 15. Next Recommended Steps (Requires Maintainer Action / Approval)
+
+- [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
+- [ ] **Review & Optionally Publish Community Technical Drafts:** Review the 5 drafts in `docs/research/ORGANIC_ADOPTION_STRATEGY.md` and post any approved items manually.
 - [ ] **Community Support:** Review external contributor PRs on the `16` open community issues (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`).
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.

@@ -6,17 +6,21 @@
 
 ---
 
-## 1. Current State: `v0.5.0` First Stable Release Published on PyPI & GitHub
+## 1. Current State: `v0.6.0` Stable Release & Live Public Hardware Hub Portal
 
-- **Published Stable Release:** `v0.5.0` (`virtrig==0.5.0`, first non-prerelease version — install via `pip install virtrig`)
-  - **PyPI:** <https://pypi.org/project/virtrig/0.5.0/>
-  - **GitHub Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0>
-  - **Release Commit:** `2e6d61c` (Pre-tag CI Run [`#47799617431`](https://github.com/WIKKIwk/VirtRig/actions/runs/47799617431), `13 / 13` success)
-  - **OIDC Publishing Run:** [`#47800757620`](https://github.com/WIKKIwk/VirtRig/actions/runs/47800757620) (`success`)
-  - **Verified SHA-256 Checksums (`GitHub == PyPI == SHA256SUMS.txt`):**
-    - `virtrig-0.5.0-py3-none-any.whl` (`87,718` B): `4051d88d981fb8c59bb82de812e85a63b322eb060834dfb5e52f7cb19bf72d13`
-    - `virtrig-0.5.0.tar.gz` (`250,640` B): `a2a207c50a2409a2539eb1d702f4b5ebc9fa9b5a4b9c029f227adab6f7b5edf5`
-  - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md) (`pip install virtrig` without `--pre`, `Mode.STRICT` 3.12 `3/3`, plain sync 3.11 `1/1`, `0.4.0rc1`/`0.5.0rc1` → `0.5.0` upgrades)
+- **Published Latest Stable Release:** **`v0.6.0`** (`virtrig==0.6.0`, install via `pip install virtrig` without `--pre`; supersedes `v0.6.0-rc.1`)
+  - **PyPI:** <https://pypi.org/project/virtrig/0.6.0/> (with `Documentation` URL pointing to <https://wikkiwk.github.io/VirtRig/>)
+  - **GitHub Stable Release (`Latest`):** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.6.0>
+  - **Release Commit:** `fa1409d` (Pre-tag CI [`#47973499059`](https://github.com/WIKKIwk/VirtRig/actions/runs/47973499059) `13/13`, Interop [`#47973498863`](https://github.com/WIKKIwk/VirtRig/actions/runs/47973498863) `2/2`, Docs & Pages [`#47973499044`](https://github.com/WIKKIwk/VirtRig/actions/runs/47973499044) `2/2`, all `success`)
+  - **OIDC Publishing Run:** [`#47973850066`](https://github.com/WIKKIwk/VirtRig/actions/runs/47973850066) (`2/2` `success`)
+  - **Verified SHA-256 Checksums (`OIDC == PyPI == GitHub == SHA256SUMS.txt`):**
+    - `virtrig-0.6.0-py3-none-any.whl` (`125,824` B): `bd4a82f21c1cdaf41dc39b3c94416acf0cc9c3edc188538f22f0870f353fa0a1`
+    - `virtrig-0.6.0.tar.gz` (`477,639` B): `653a79a069c7dc7061fa5bb432e380a0a15c040e30ba976d347fc9c1928d0b16`
+  - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_6_0.md`](docs/audits/RELEASE_VERIFICATION_V0_6_0.md) (`pip install virtrig` → `0.6.0`, `35` schema `2.0` catalog providers, runtime/SDK validation parity fix `f72e111`, Modbus TCP, MT-SICS PTY, external `SerialPortTransport`, `pytest11` `Mode.STRICT` `2/2`, and live upgrades `0.5.0` → `0.6.0` and `0.6.0rc1` → `0.6.0`).
+- **Milestone 14 Search Discoverability, GSC Setup & Organic Adoption Strategy:**
+  - Audited live <https://wikkiwk.github.io/VirtRig/> against Google Search Central & RFC 9309 (`docs/audits/SEARCH_DISCOVERABILITY_REPORT.md`), fixed `73/73` duplicate global meta descriptions with unique front matter & `catalog.json`-derived descriptions (enforced in `scripts/verify_docs_site.py`), and prepared exact manual Google Search Console URL-prefix verification instructions (`docs/portal/google<token>.html` empirically verified with Zensical).
+  - Authored `docs/research/ORGANIC_ADOPTION_STRATEGY.md` with community rule audits and 5 ready-for-review, unposted technical drafts (Python Discuss, Show HN, `r/PLC`, `r/embedded`, DEV Community), synchronized all portal pages and CI recipes to `v0.6.0`, and refreshed `docs/research/ADOPTION_BASELINE.md` with live `2026-12-08` `pypistats.org` (`1,746` with mirrors / `528` without mirrors) and GitHub API metrics.
+- **Previous Stable Release (`v0.5.0`):** <https://pypi.org/project/virtrig/0.5.0/> | <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.5.0> (`2e6d61c`, OIDC `#47800757620`, [`docs/audits/RELEASE_VERIFICATION_V0_5_0.md`](docs/audits/RELEASE_VERIFICATION_V0_5_0.md)).
 - **Community Milestones:** **3 external contributor PRs merged** — [@suirindo](https://github.com/suirindo) ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)), [@qorud02](https://github.com/qorud02) ([PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1)), and [@Tarun160706](https://github.com/Tarun160706) ([PR #22](https://github.com/WIKKIwk/VirtRig/pull/22) closing [Issue #12](https://github.com/WIKKIwk/VirtRig/issues/12)); `16` community issues (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`) remain preserved open for external contributors.
 - **Milestone 8 Stable Release Summary (`docs/audits/STABLE_RELEASE_READINESS.md`):**
   - Fixed 5 independently reproduced defects (`REL-1`–`REL-5`: deep `virtrig validate` & strict `extra="forbid"` with documented RC upgrade note, piped `READY` flushing, clean CLI diagnostics, and `SyncSimulationHarness` thread-safe reads/parity) with regression coverage (`93 / 93` pytest tests).

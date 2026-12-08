@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Post-Release `v0.6.0` Audits, SEO Improvements & Organic Adoption Strategy (`docs/audits/RELEASE_VERIFICATION_V0_6_0.md`, `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md`, `docs/research/ORGANIC_ADOPTION_STRATEGY.md`):** Added unique page-specific `<meta name="description">` tags across all `73` canonical documentation portal pages (automatically generated from `catalog.json` for all `44` Hardware Hub pages and enforced in `scripts/verify_docs_site.py`), synchronized portal installation/recipes/CI guides to stable `v0.6.0`, documented manual Google Search Console setup, and drafted 5 community-specific technical guides.
+
 ## [0.6.0] - 2026-12-08 (Stable Release)
 
 Backward-compatible stable minor release consolidating Milestones 9–13 with zero new runtime dependencies.
