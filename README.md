@@ -3,9 +3,12 @@
 **Real protocols. Virtual devices.**
 
 [![CI](https://github.com/WIKKIwk/VirtRig/actions/workflows/ci.yml/badge.svg)](https://github.com/WIKKIwk/VirtRig/actions/workflows/ci.yml)
+[![Docs & Hardware Hub](https://img.shields.io/badge/Docs-Hardware_Hub-teal.svg)](https://wikkiwk.github.io/VirtRig/)
 [![PyPI](https://img.shields.io/pypi/v/virtrig)](https://pypi.org/project/virtrig/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+
+**Documentation Portal & Hardware Hub:** [https://wikkiwk.github.io/VirtRig/](https://wikkiwk.github.io/VirtRig/) ([Browse 35 Hardware Providers](https://wikkiwk.github.io/VirtRig/hardware-hub/) · [Device Recipes](https://wikkiwk.github.io/VirtRig/recipes/))
 
 VirtRig is an open-source, headless **hardware simulation and integration testing platform** for **hardware testing without physical devices**. Define stateful virtual PLCs (**Modbus simulator**), weighing scales, serial devices (**serial device emulator**), and Linux virtual CAN nodes in YAML or Python, expose them over **real local TCP sockets** (all platforms), **POSIX pseudo-terminals** (Linux/macOS), **user-provisioned OS serial / COM ports** (`transport.type: serial`), or **Linux SocketCAN (`vcan`)** (`transport.type: socketcan`), perform **hardware traffic recording and replay** as redacted JSON Lines, and inject deterministic transport- and protocol-layer failures in local development and CI—without physical hardware.
 
@@ -234,7 +237,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 
 ## Documentation & Contributing
 
-- **Documentation Portal & Hardware Hub (Local Preview / GitHub Pages Ready):** [`zensical.toml`](zensical.toml), [`docs/portal/`](docs/portal/index.md) (`uv sync --dev --group docs && uv run zensical serve`), [`docs/decisions/ADR-0006-documentation-portal-architecture.md`](docs/decisions/ADR-0006-documentation-portal-architecture.md)
+- **Live Documentation Portal & Hardware Hub:** [https://wikkiwk.github.io/VirtRig/](https://wikkiwk.github.io/VirtRig/) ([Hardware Hub](https://wikkiwk.github.io/VirtRig/hardware-hub/), [Device Recipes](https://wikkiwk.github.io/VirtRig/recipes/), source [`zensical.toml`](zensical.toml) / [`docs/portal/`](docs/portal/index.md), [`ADR-0006`](docs/decisions/ADR-0006-documentation-portal-architecture.md))
 - **Step-by-step practical tutorials:** [`docs/tutorials/`](docs/tutorials/README.md) ([Modbus without a physical PLC](docs/tutorials/01_modbus_without_physical_plc.md), [Serial weighing scale over POSIX PTY](docs/tutorials/02_serial_weighing_scale_without_hardware.md), [Linux SocketCAN `vcan0` integration tests](docs/tutorials/03_virtual_can_socketcan_vcan.md))
 - **Getting started & practical examples:** [`examples/profiles/`](examples/profiles/), [`examples/quickstart/minimal_sdk.py`](examples/quickstart/minimal_sdk.py), [`examples/factory_station/`](examples/factory_station/), [`examples/manufacturing_batcher/`](examples/manufacturing_batcher/README.md), [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md)
 - **Virtual Hardware Knowledge Base (`docs/hardware/`):** [`docs/hardware/README.md`](docs/hardware/README.md), [`COMPATIBILITY_MATRIX.md`](docs/hardware/COMPATIBILITY_MATRIX.md), [`SOLUTION_REGISTRY.md`](docs/hardware/SOLUTION_REGISTRY.md), [`SECURITY_AND_PRIVILEGES.md`](docs/hardware/SECURITY_AND_PRIVILEGES.md), [`SERIAL.md`](docs/hardware/SERIAL.md), [`USB.md`](docs/hardware/USB.md), [`NETWORK.md`](docs/hardware/NETWORK.md), [`BLUETOOTH.md`](docs/hardware/BLUETOOTH.md), [`HID.md`](docs/hardware/HID.md), [`CAN.md`](docs/hardware/CAN.md), [`GPIO_I2C_SPI.md`](docs/hardware/GPIO_I2C_SPI.md), [`INDUSTRIAL.md`](docs/hardware/INDUSTRIAL.md)

@@ -1,7 +1,8 @@
 # Honest Public Adoption Baseline
 
-**Snapshot Date:** 2026-12-08 (UTC, updated after PR #22 merge)  
+**Snapshot Date:** 2026-12-08 (UTC, updated after PR #22 merge & GitHub Pages public launch)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
+**Documentation Portal:** <https://wikkiwk.github.io/VirtRig/> (live HTTPS via GitHub Pages Actions)  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
 **Latest Published Releases:** Stable **`v0.5.0`** (`pip install virtrig`, published `2026-12-07T10:32:12Z`) + Pre-Release **`v0.6.0-rc.1`** (`pip install --pre "virtrig==0.6.0rc1"`, published `2026-12-07T14:51:23Z` via OIDC Run `#47846360027`)
 

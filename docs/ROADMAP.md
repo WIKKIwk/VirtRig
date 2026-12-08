@@ -118,23 +118,22 @@
 
 - [x] Published all 12 reviewed multi-language contribution opportunities on GitHub as Issues `#10`–`#21` (`17` total open issues including `6` `good first issue` tickets; `#3`–`#7` preserved untouched).
 - [x] Updated GitHub repository topics (`18 / 20`, adding `serial-port`, `virtual-serial-port`, `socketcan`, `can-bus`, `plc`, `pytest`).
-- [x] Submitted Up For Grabs project listing PR ([`up-for-grabs/up-for-grabs.net#6604`](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604), `open`, all CI checks green) and verified live **CodeTriage** listing (<https://www.codetriage.com/wikkiwk/virtrig>, `HTTP 200`).
+- [x] Published Up For Grabs project listing ([`up-for-grabs/up-for-grabs.net#6604`](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604), **merged**, live `HTTP 200`) and verified live **CodeTriage** listing (<https://www.codetriage.com/wikkiwk/virtrig>, `HTTP 200`).
 - [x] Hardened `SerialPortTransport` (`V06-1` 64-bit `CreateFileW` prototypes & `V06-2` `CancelIoEx` teardown), aligned `release.yml` `mypy` scope (`05fdc54`), published **`v0.6.0-rc.1`** on PyPI (`virtrig==0.6.0rc1`) and GitHub Pre-Release while preserving `v0.5.0` as stable, and passed isolated post-publish install/upgrade verification (`docs/audits/RELEASE_VERIFICATION_V0_6_0_RC1.md`).
 
 ---
 
-## 13. Milestone 13 — VirtRig Hardware Hub & Documentation Portal (Completed on `main`)
+## 13. Milestone 13 — VirtRig Hardware Hub & Public Documentation Portal (Completed & Deployed)
 
 - [x] Compared Zensical, MkDocs/Material, Sphinx/Furo, VitePress, and Docusaurus (`docs/research/DOCUMENTATION_PLATFORM_COMPARISON.md`) and adopted **Zensical** (`ADR-0006`) in an isolated `[dependency-groups] docs` group (zero core dependency impact).
 - [x] Built automated single-source-of-truth Hardware Hub generator (`scripts/generate_hardware_hub.py`) rendering `8` category pages, `35` provider pages, and a static multi-facet client-side filter from `src/virtrig/hardware/catalog.json` with explicit 5-tier maturity separation.
 - [x] Authored curated developer documentation under `docs/portal/` covering Getting Started, Stable (`v0.5.0`) vs. Pre-Release (`v0.6.0-rc.1`) Installation, 8 Verified Device Recipes, Protocols, Transports, Fault Injection, Replay, `pytest`, SDK, CLI, Cross-Language Examples, ERP/MES Adoption Plan (`docs/research/INDUSTRIAL_ERP_MES_INTEGRATION_PLAN.md`), Contributor/Hardware Hub Guide, Architecture, Security, Release Notes, and Deployment.
-- [x] Added least-privilege `.github/workflows/docs.yml` (`contents: read`) and `scripts/verify_docs_site.py` (`74` HTML pages, `4,296` internal links `0` broken, `0` leaks), and verified desktop (`1280×800`) + mobile (`390×844`) rendering under GitHub Pages `/VirtRig/` subpath.
+- [x] Enabled GitHub Pages (`build_type: workflow`, HTTPS enforced) and deployed the verified static portal live at <https://wikkiwk.github.io/VirtRig/> via least-privilege `.github/workflows/docs.yml` (`actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`, Run `#47968041226`), independently verified across all 77 live HTTPS URLs/assets (`35` provider pages, `8` recipes, `0` leaks) and Desktop (`1280×800`) + Mobile (`390×844`) browser QA, and linked from the GitHub repository website field and `README.md`.
 
 ---
 
-## 14. Next Recommended Steps (Maintainer-Approved Deployment & `v0.6.0` Stable)
+## 14. Next Recommended Steps (`v0.6.0` Stable & Community Growth)
 
-- [ ] **Enable GitHub Pages (After Maintainer Approval):** Turn on **GitHub Actions** as the Pages source in repo settings and enable the least-privilege `deploy` job documented in `docs/portal/project/deployment.md` to publish `https://wikkiwk.github.io/VirtRig/`.
 - [ ] **Monitor `v0.6.0-rc.1` Feedback & Prepare `v0.6.0` Stable:** Gather pre-release feedback and promote `v0.6.0` stable once maintainer approves.
 - [ ] **Community Support:** Review external contributor PRs on the `16` open community issues (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`).
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
