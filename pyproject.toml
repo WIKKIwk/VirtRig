@@ -66,6 +66,9 @@ dev = [
     "mypy>=1.11,<2",
     "types-PyYAML>=6.0.12",
 ]
+docs = [
+    "zensical>=0.1.5,<1",
+]
 
 [project.scripts]
 virtrig = "virtrig.cli:main"

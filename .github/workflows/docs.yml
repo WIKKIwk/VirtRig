@@ -1,0 +1,73 @@
+name: Documentation Portal Verification
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "zensical.toml"
+      - "docs/portal/**"
+      - "src/virtrig/hardware/catalog.json"
+      - "scripts/generate_hardware_hub.py"
+      - "scripts/verify_docs_site.py"
+      - "examples/**"
+      - ".github/workflows/docs.yml"
+      - "pyproject.toml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "zensical.toml"
+      - "docs/portal/**"
+      - "src/virtrig/hardware/catalog.json"
+      - "scripts/generate_hardware_hub.py"
+      - "scripts/verify_docs_site.py"
+      - "examples/**"
+      - ".github/workflows/docs.yml"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+# Least-privilege permissions: verification only.
+# GitHub Pages deployment (pages: write / id-token: write) is intentionally omitted
+# until the maintainer explicitly enables GitHub Pages in repository settings.
+permissions:
+  contents: read
+
+jobs:
+  verify-docs:
+    name: Validate Catalog, Examples & Strict Docs Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12 & docs toolchain
+        run: |
+          uv python install 3.12
+          uv sync --dev --group docs --python 3.12
+
+      - name: Validate hardware catalog schema (35 providers)
+        run: uv run pytest tests/test_hardware_catalog.py tests/test_tutorials.py -v
+
+      - name: Verify generated Hardware Hub matches catalog.json
+        run: uv run python scripts/generate_hardware_hub.py --check
+
+      - name: Validate example and tutorial YAML profiles
+        run: |
+          for cfg in examples/profiles/*.yaml examples/tutorials/*/*.yaml examples/regression_scenarios/*.yaml; do
+            echo "Validating $cfg"
+            uv run virtrig validate "$cfg"
+          done
+
+      - name: Strict static documentation build (Zensical)
+        run: uv run zensical build --clean --strict
+
+      - name: Verify internal links, GitHub Pages /VirtRig/ subpath, and zero leaks
+        run: uv run python scripts/verify_docs_site.py
+
+      - name: Upload built static site artifact for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: virtrig-docs-site
+          path: site/
+          retention-days: 7

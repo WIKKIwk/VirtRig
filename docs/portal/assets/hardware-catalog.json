@@ -1,0 +1,1049 @@
+{
+  "schema_version": "2.0",
+  "last_verified": "2026-12-07",
+  "count": 35,
+  "providers": [
+    {
+      "id": "virtrig-tcp",
+      "name": "VirtRig AsyncioTcpTransport",
+      "category": "network",
+      "category_title": "Ethernet & Virtual Networking",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "tcp-loopback",
+        "127.0.0.1"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "implemented_verified",
+      "maturity_label": "Implemented & Independently Verified",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "0.6.0rc1",
+      "virtrig_integration": "built-in (transport.type: tcp)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/virtrig-tcp/",
+      "search_blob": "virtrig-tcp virtrig asynciotcptransport network linux macos windows tcp-loopback 127.0.0.1 apache-2.0 built-in (transport.type: tcp) python stdlib asyncio tcp server (virtrig.transport.tcp) real os loopback tcp sockets across linux, macos, and windows ephemeral port: 0 binding and true os-level connection_refused recovery verified with python pymodbus, c libmodbus, node.js modbus-serial, go simonvetter/modbus, rust tokio-modbus"
+    },
+    {
+      "id": "virtrig-pty",
+      "name": "VirtRig PosixPtyTransport",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "posix-pty",
+        "/dev/pts/*",
+        "/dev/ttys*"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "implemented_verified",
+      "maturity_label": "Implemented & Independently Verified",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "0.6.0rc1",
+      "virtrig_integration": "built-in (transport.type: pty)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/virtrig-pty/",
+      "search_blob": "virtrig-pty virtrig posixptytransport serial linux macos posix-pty /dev/pts/* /dev/ttys* apache-2.0 built-in (transport.type: pty) python stdlib pty.openpty() + tty.setraw() (virtrig.transport.pty) stdlib pty.openpty() + tty.setraw() with deterministic symlink and atomic rollback transparently usable by unmodified pyserial, pymodbus modbusserialclient, c11 termios, and node.js fs clients works with modbus_rtu, mt_sics, generic_tcp, and replay protocols"
+    },
+    {
+      "id": "virtrig-serial",
+      "name": "VirtRig SerialPortTransport (External OS Port Attachment)",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "/dev/ttyGS*",
+        "/dev/tnt*",
+        "/dev/pts/*",
+        "COMx"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "implemented_partial",
+      "maturity_label": "Implemented (Platform Verification In Progress)",
+      "privileges": "unprivileged-port-access",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "0.6.0rc1",
+      "virtrig_integration": "built-in (transport.type: serial)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/virtrig-serial/",
+      "search_blob": "virtrig-serial virtrig serialporttransport (external os port attachment) serial linux macos windows /dev/ttygs* /dev/tnt* /dev/pts/* comx apache-2.0 built-in (transport.type: serial) python stdlib posix termios / win32 ctypes (virtrig.transport.serial_port) attaches virtrig unprivileged to any existing user-configured os serial port without bundling drivers enables level 3 linux usb cdc acm (/dev/ttygs0 -> /dev/ttyacm0) and level 2/3 windows virtual com pairs (e.g., com20 <-> com21) avoids windows inbox usbser.sys readintervaltimeout quirk by using readtotaltimeoutconstant only"
+    },
+    {
+      "id": "virtrig-socketcan",
+      "name": "VirtRig SocketCanTransport (Linux AF_CAN)",
+      "category": "can",
+      "category_title": "CAN Bus & SocketCAN",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "vxcan0"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "implemented_verified",
+      "maturity_label": "Implemented & Independently Verified",
+      "privileges": "unprivileged-use (user creates vcan0 with CAP_NET_ADMIN once)",
+      "privilege_bucket": "elevated_setup",
+      "license": "Apache-2.0",
+      "latest_version": "0.6.0rc1",
+      "virtrig_integration": "built-in (transport.type: socketcan)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/virtrig-socketcan/",
+      "search_blob": "virtrig-socketcan virtrig socketcantransport (linux af_can) can linux af_can vcan0 vxcan0 apache-2.0 built-in (transport.type: socketcan) python stdlib socket.af_can / can_raw (virtrig.transport.socketcan) preserves discrete 16-byte classical can and 72-byte can fd frames with optional kernel can_raw_filter refuses non-virtual physical can adapters (can0) by default unless allow_physical=true never executes modprobe, ip link, or privilege escalation"
+    },
+    {
+      "id": "socat-pty",
+      "name": "socat Virtual PTY Relay",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "posix-pty"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "GPL-2.0",
+      "latest_version": "1.8.1.3",
+      "virtrig_integration": "optional external CLI (capture importer tracked in Issue #6)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/socat-pty/",
+      "search_blob": "socat-pty socat virtual pty relay serial linux macos posix-pty gpl-2.0 optional external cli (capture importer tracked in issue #6) dest-unreach.org socat cli creates passive paired posix pty endpoints and relays tcp/serial streams useful for bridging external simulators or capturing authorized hex dumps (-v -x)"
+    },
+    {
+      "id": "linux-tty0tty",
+      "name": "Linux tty0tty Kernel Null-Modem",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/tnt0-7",
+        "/sys/class/tty"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "root",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "1.4",
+      "virtrig_integration": "external user-managed OS facility only",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-tty0tty/",
+      "search_blob": "linux-tty0tty linux tty0tty kernel null-modem serial linux /dev/tnt0-7 /sys/class/tty gpl-2.0 external user-managed os facility only lcgamboa/tty0tty out-of-tree linux kernel module creates paired /dev/tnt* character devices visible under /sys/class/tty cross-wires dtr/dsr and rts/cts control lines in kernel space"
+    },
+    {
+      "id": "linux-usb-cdc-acm-gadget",
+      "name": "Linux dummy_hcd + configfs USB CDC ACM (Level 3 Virtual Serial)",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/ttyGS0",
+        "/dev/ttyACM0",
+        "/dev/serial/by-id/*"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "root-setup (unprivileged I/O via udev rule)",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "attach VirtRig transport.type: serial to /dev/ttyGS0",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-usb-cdc-acm-gadget/",
+      "search_blob": "linux-usb-cdc-acm-gadget linux dummy_hcd + configfs usb cdc acm (level 3 virtual serial) serial linux /dev/ttygs0 /dev/ttyacm0 /dev/serial/by-id/* gpl-2.0 attach virtrig transport.type: serial to /dev/ttygs0 mainline linux kernel dummy_hcd + libcomposite + f_acm + cdc_acm true level 3 virtual serial: auto-discovered by 5/5 major serial libraries with custom vid/pid/manufacturer/product/serial genuine udev add/remove hotplug lifecycle events when udc is bound/unbound persistent /dev/serial/by-id/* symlinks"
+    },
+    {
+      "id": "win-com0com",
+      "name": "com0com Windows Null-Modem Emulator",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "CNCA/CNCB"
+      ],
+      "capability_levels": [],
+      "verification_status": "UNSUPPORTED",
+      "maturity_code": "unsupported",
+      "maturity_label": "Unsupported / Not Applicable",
+      "privileges": "administrator",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "3.0.0.0",
+      "virtrig_integration": "not bundled (use modbus_rtu over tcp or Linux/WSL instead)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/win-com0com/",
+      "search_blob": "win-com0com com0com windows null-modem emulator serial windows comx cnca/cncb gpl-2.0 not bundled (use modbus_rtu over tcp or linux/wsl instead) sourceforge com0com kernel-mode null-modem driver (v3.0.0.0) legacy kernel-mode virtual com port pairs on windows"
+    },
+    {
+      "id": "win-virtualserial2",
+      "name": "Microsoft VirtualSerial2 (UMDF2 Sample)",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "UMDF2"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "administrator",
+      "privilege_bucket": "elevated_setup",
+      "license": "MS-PL",
+      "latest_version": "main (2026-12-03)",
+      "virtrig_integration": "architectural reference only (source-only sample, no pre-signed binaries)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/win-virtualserial2/",
+      "search_blob": "win-virtualserial2 microsoft virtualserial2 (umdf2 sample) serial windows comx umdf2 ms-pl architectural reference only (source-only sample, no pre-signed binaries) microsoft windows-driver-samples serial/virtualserial2 (umdf 2) user-mode driver framework 2 virtual com driver sample avoiding kernel bsods"
+    },
+    {
+      "id": "win-serialloom",
+      "name": "SerialLoom Windows Virtual COM (via WHLK-signed usbip-win2 + usbser.sys)",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "COMx",
+        "USB-CDC-ACM",
+        "COM-to-TCP"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "administrator-install-and-rename",
+      "privilege_bucket": "elevated_setup",
+      "license": "MIT",
+      "latest_version": "0.5.0 (2026-11-28)",
+      "virtrig_integration": "external user-installed Windows COM pair (attach VirtRig transport.type: serial) or COM<->TCP bridge (VirtRig tcp)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/win-serialloom/",
+      "search_blob": "win-serialloom serialloom windows virtual com (via whlk-signed usbip-win2 + usbser.sys) serial windows comx usb-cdc-acm com-to-tcp mit external user-installed windows com pair (attach virtrig transport.type: serial) or com<->tcp bridge (virtrig tcp) rahulp5/serialloom (mit) + vadimgrn/usbip-win2 (bsd-2-clause whlk) + windows inbox usbser.sys creates genuine windows 10/11 comx ports with secure boot & hvci enabled (no test signing mode) appears in device manager, setupapi, and serialcomm across pyserial, .net, node.js, rust, and java supports virtual null-modem pairs, com<->tcp bridges, and cli automation"
+    },
+    {
+      "id": "ser2net-rfc2217",
+      "name": "ser2net RFC 2217 Serial-over-TCP Daemon",
+      "category": "serial",
+      "category_title": "Serial & Virtual COM Ports",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "rfc2217://",
+        "tcp"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "GPL-2.0",
+      "latest_version": "4.6.9",
+      "virtrig_integration": "external localhost-only composition with VirtRig pty",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/ser2net-rfc2217/",
+      "search_blob": "ser2net-rfc2217 ser2net rfc 2217 serial-over-tcp daemon serial linux macos rfc2217:// tcp gpl-2.0 external localhost-only composition with virtrig pty cminyard/ser2net rfc 2217 daemon exposes a virtrig posix pty symlink over ietf rfc 2217 telnet com port control"
+    },
+    {
+      "id": "linux-usb-gadget",
+      "name": "Linux USB Gadget (dummy_hcd + configfs + FunctionFS)",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "usb-vid-pid",
+        "cdc-acm",
+        "hid",
+        "functionfs"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "future P2 Linux-only provider",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-usb-gadget/",
+      "search_blob": "linux-usb-gadget linux usb gadget (dummy_hcd + configfs + functionfs) usb linux usb-vid-pid cdc-acm hid functionfs gpl-2.0 future p2 linux-only provider linux kernel dummy_hcd + configfs + functionfs (f_fs) real kernel-enumerated usb devices with custom vid/pid, descriptors, cdc acm, hid, bulk/interrupt endpoints, and virtual attach/detach"
+    },
+    {
+      "id": "linux-raw-gadget",
+      "name": "Linux USB Raw Gadget",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/raw-gadget",
+        "ioctl"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline >= 5.7",
+      "virtrig_integration": "reference for low-level USB fuzzing and packet proxying",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-raw-gadget/",
+      "search_blob": "linux-raw-gadget linux usb raw gadget usb linux /dev/raw-gadget ioctl gpl-2.0 reference for low-level usb fuzzing and packet proxying linux kernel raw_gadget + xairy/raw-gadget delivers raw usb setup, control, bulk, and interrupt packets directly to user space"
+    },
+    {
+      "id": "linux-usbip",
+      "name": "Linux USB/IP (vhci_hcd + User-Space Server)",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "usb-over-ip",
+        "vhci_hcd"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "top future Apache-2.0 user-space virtual USB server path on Linux",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-usbip/",
+      "search_blob": "linux-usbip linux usb/ip (vhci_hcd + user-space server) usb linux usb-over-ip vhci_hcd gpl-2.0 top future apache-2.0 user-space virtual usb server path on linux linux kernel usb/ip (vhci_hcd) + documented tcp protocol allows an apache-2.0 user-space tcp server on 127.0.0.1 to expose virtual usb devices to linux vhci_hcd"
+    },
+    {
+      "id": "linux-umockdev",
+      "name": "umockdev Userspace Device Mocking",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "sysfs-mock",
+        "udev-mock",
+        "ld-preload"
+      ],
+      "capability_levels": [],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "LGPL-2.1",
+      "latest_version": "0.20.0",
+      "virtrig_integration": "complementary Linux unit-testing mock",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-umockdev/",
+      "search_blob": "linux-umockdev umockdev userspace device mocking usb linux sysfs-mock udev-mock ld-preload lgpl-2.1 complementary linux unit-testing mock martinpitt/umockdev ld_preload mocking toolkit unprivileged recording and mocking of linux sysfs/udev trees and usb ioctls via ld_preload"
+    },
+    {
+      "id": "win-usbip-win2",
+      "name": "usbip-win2 (Windows UDE USB/IP Client)",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "UDE",
+        "usb-over-ip"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "administrator",
+      "privilege_bucket": "elevated_setup",
+      "license": "BSD-2-Clause",
+      "latest_version": "0.9.8.1",
+      "virtrig_integration": "external Windows UDE architectural reference only",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/win-usbip-win2/",
+      "search_blob": "win-usbip-win2 usbip-win2 (windows ude usb/ip client) usb windows ude usb-over-ip bsd-2-clause external windows ude architectural reference only vadimgrn/usbip-win2 windows ude (udecx) usb/ip client driver open-source bsd-2-clause windows ude (udecx) client attaching usb/ip devices as real windows usb devices release v.0.9.8.1 ships microsoft whlk-signed x64 & arm64 drivers via ossign (secure boot & hvci compatible)"
+    },
+    {
+      "id": "macos-driverkit-usb",
+      "name": "macOS DriverKit IOUserUSBHostDevice",
+      "category": "usb",
+      "category_title": "USB Devices",
+      "platforms": [
+        "macos"
+      ],
+      "interfaces": [
+        "USBDriverKit",
+        "dext"
+      ],
+      "capability_levels": [],
+      "verification_status": "UNSUPPORTED",
+      "maturity_code": "unsupported",
+      "maturity_label": "Unsupported / Not Applicable",
+      "privileges": "system-extension-consent",
+      "privilege_bucket": "other",
+      "license": "Proprietary-OS-API",
+      "latest_version": "macOS DriverKit",
+      "virtrig_integration": "not applicable for arbitrary synthetic USB devices on macOS",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/macos-driverkit-usb/",
+      "search_blob": "macos-driverkit-usb macos driverkit iouserusbhostdevice usb macos usbdriverkit dext proprietary-os-api not applicable for arbitrary synthetic usb devices on macos apple usbdriverkit (iouserusbhostdevice) user-space driver framework for physical usb devices matching apple-approved vendor ids"
+    },
+    {
+      "id": "linux-netns-veth",
+      "name": "Linux Network Namespaces, veth & tc netem",
+      "category": "network",
+      "category_title": "Ethernet & Virtual Networking",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "netns",
+        "veth",
+        "tun-tap",
+        "tc-netem"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "cap_net_admin-or-userns",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "external OS-level topology and packet-loss layer",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-netns-veth/",
+      "search_blob": "linux-netns-veth linux network namespaces, veth & tc netem network linux netns veth tun-tap tc-netem gpl-2.0 external os-level topology and packet-loss layer linux kernel network namespaces, veth, and tc netem (iproute2) distinct virtual nics, virtual ips, routing tables, and kernel-level packet loss/reordering unprivileged isolated namespaces possible via unshare --user --map-root-user --net"
+    },
+    {
+      "id": "shopify-toxiproxy",
+      "name": "Shopify Toxiproxy",
+      "category": "network",
+      "category_title": "Ethernet & Virtual Networking",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "tcp-proxy"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "MIT",
+      "latest_version": "2.13.0",
+      "virtrig_integration": "complementary Layer-4 TCP chaos proxy",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/shopify-toxiproxy/",
+      "search_blob": "shopify-toxiproxy shopify toxiproxy network linux macos windows tcp-proxy mit complementary layer-4 tcp chaos proxy shopify/toxiproxy l4 tcp fault-injection proxy deterministic seeded tcp latency, bandwidth, slicer, and timeout fault injection in front of existing servers"
+    },
+    {
+      "id": "srl-containerlab",
+      "name": "Containerlab Network Topology Orchestrator",
+      "category": "network",
+      "category_title": "Ethernet & Virtual Networking",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "veth",
+        "docker-containers"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "container-runtime",
+      "privilege_bucket": "other",
+      "license": "BSD-3-Clause",
+      "latest_version": "0.83.0",
+      "virtrig_integration": "external orchestrator for multi-container VirtRig topologies",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/srl-containerlab/",
+      "search_blob": "srl-containerlab containerlab network topology orchestrator network linux veth docker-containers bsd-3-clause external orchestrator for multi-container virtrig topologies srl-labs/containerlab container topology orchestrator wires containerized virtrig instances onto separate virtual ethernet interfaces and ip subnets"
+    },
+    {
+      "id": "bluez-vhci-btvirt",
+      "name": "Linux BlueZ /dev/vhci & btvirt",
+      "category": "bluetooth",
+      "category_title": "Bluetooth & BLE",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/vhci",
+        "hci",
+        "org.bluez"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root-or-bluetooth-udev",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "5.88",
+      "virtrig_integration": "external Linux virtual Bluetooth HCI provider",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/bluez-vhci-btvirt/",
+      "search_blob": "bluez-vhci-btvirt linux bluez /dev/vhci & btvirt bluetooth linux /dev/vhci hci org.bluez gpl-2.0 external linux virtual bluetooth hci provider linux kernel hci_vhci + bluez btvirt & bluetoothd creates paired virtual hci controllers visible to unmodified bluez d-bus and bleak clients"
+    },
+    {
+      "id": "google-bumble",
+      "name": "Google Bumble Python Bluetooth Stack",
+      "category": "bluetooth",
+      "category_title": "Bluetooth & BLE",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "ble-gatt",
+        "vhci",
+        "rootcanal",
+        "tcp-hci"
+      ],
+      "capability_levels": [
+        "L1",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "0.0.237",
+      "virtrig_integration": "top P2 optional extra candidate (virtrig[bluetooth], Apache-2.0)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/google-bumble/",
+      "search_blob": "google-bumble google bumble python bluetooth stack bluetooth linux macos windows ble-gatt vhci rootcanal tcp-hci apache-2.0 top p2 optional extra candidate (virtrig[bluetooth], apache-2.0) google/bumble python bluetooth stack full python ble gatt server/client and hci controller bridging to linux /dev/vhci or rootcanal"
+    },
+    {
+      "id": "google-rootcanal",
+      "name": "Google rootcanal Virtual Bluetooth Controller",
+      "category": "bluetooth",
+      "category_title": "Bluetooth & BLE",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "interfaces": [
+        "hci-tcp",
+        "ble-link-layer"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "1.13.0",
+      "virtrig_integration": "optional unprivileged virtual controller backend paired with Bumble",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/google-rootcanal/",
+      "search_blob": "google-rootcanal google rootcanal virtual bluetooth controller bluetooth linux macos hci-tcp ble-link-layer apache-2.0 optional unprivileged virtual controller backend paired with bumble google/rootcanal virtual bluetooth controller simulates virtual bluetooth classic/ble controllers and rf topology in user space"
+    },
+    {
+      "id": "linux-uhid",
+      "name": "Linux /dev/uhid User-Space HID",
+      "category": "hid",
+      "category_title": "Human Interface Devices (HID)",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/uhid",
+        "/dev/hidraw*"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root-or-udev-group",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "future opt-in Linux HID-POS raw provider (no security-token impersonation)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-uhid/",
+      "search_blob": "linux-uhid linux /dev/uhid user-space hid hid linux /dev/uhid /dev/hidraw* gpl-2.0 future opt-in linux hid-pos raw provider (no security-token impersonation) linux kernel /dev/uhid user-space hid driver creates genuine /dev/hidraw* devices with custom hid report descriptors visible to unmodified hidapi clients"
+    },
+    {
+      "id": "macos-karabiner-vhid",
+      "name": "Karabiner DriverKit VirtualHIDDevice",
+      "category": "hid",
+      "category_title": "Human Interface Devices (HID)",
+      "platforms": [
+        "macos"
+      ],
+      "interfaces": [
+        "DriverKit",
+        "HID-keyboard-pointer"
+      ],
+      "capability_levels": [
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "system-extension-consent",
+      "privilege_bucket": "other",
+      "license": "Unlicense",
+      "latest_version": "8.9.0",
+      "virtrig_integration": "external reference for macOS DriverKit virtual keyboard/pointing devices",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/macos-karabiner-vhid/",
+      "search_blob": "macos-karabiner-vhid karabiner driverkit virtualhiddevice hid macos driverkit hid-keyboard-pointer unlicense external reference for macos driverkit virtual keyboard/pointing devices pqrs-org/karabiner-driverkit-virtualhiddevice signed macos driverkit virtual keyboard and pointing device"
+    },
+    {
+      "id": "win-vigembus",
+      "name": "nefarius/ViGEmBus (Archived/EOL)",
+      "category": "hid",
+      "category_title": "Human Interface Devices (HID)",
+      "platforms": [
+        "windows"
+      ],
+      "interfaces": [
+        "gamepad-hid"
+      ],
+      "capability_levels": [],
+      "verification_status": "NOT APPLICABLE",
+      "maturity_code": "unsupported",
+      "maturity_label": "Unsupported / Not Applicable",
+      "privileges": "administrator",
+      "privilege_bucket": "elevated_setup",
+      "license": "BSD-3-Clause",
+      "latest_version": "1.22.0 (EOL)",
+      "virtrig_integration": "do not adopt (archived 2023-11-02 and gamepad-only)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/win-vigembus/",
+      "search_blob": "win-vigembus nefarius/vigembus (archived/eol) hid windows gamepad-hid bsd-3-clause do not adopt (archived 2023-11-02 and gamepad-only) nefarius/vigembus (archived eol) historical windows virtual xbox/dualshock gamepad bus driver"
+    },
+    {
+      "id": "linux-vcan",
+      "name": "Linux SocketCAN vcan / vxcan",
+      "category": "can",
+      "category_title": "CAN Bus & SocketCAN",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "vxcan"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "cap_net_admin-setup-unprivileged-use",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "built-in transport (transport.type: socketcan attaches unprivileged to user-configured vcan0)",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-vcan/",
+      "search_blob": "linux-vcan linux socketcan vcan / vxcan can linux af_can vcan0 vxcan gpl-2.0 built-in transport (transport.type: socketcan attaches unprivileged to user-configured vcan0) linux kernel mainline socketcan vcan / vxcan drivers genuine os socketcan interfaces supporting can 2.0 and can fd transparently for c/rust/go/python clients completely unprivileged once vcan0 is created by the developer or ci job"
+    },
+    {
+      "id": "linux-can-utils",
+      "name": "Linux can-utils (candump / cansend / cangen)",
+      "category": "can",
+      "category_title": "CAN Bus & SocketCAN",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "AF_CAN",
+        "vcan0",
+        "can0"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "GPL-2.0 / BSD-3-Clause",
+      "latest_version": "2025.01",
+      "virtrig_integration": "independent external CLI verifier for VirtRig SocketCanTransport",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-can-utils/",
+      "search_blob": "linux-can-utils linux can-utils (candump / cansend / cangen) can linux af_can vcan0 can0 gpl-2.0 / bsd-3-clause independent external cli verifier for virtrig socketcantransport linux-can/can-utils sends, dumps, replays, and generates classical can and can fd frames on vcan0"
+    },
+    {
+      "id": "python-can",
+      "name": "python-can Library",
+      "category": "can",
+      "category_title": "CAN Bus & SocketCAN",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "socketcan",
+        "virtual",
+        "udp_multicast"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "LGPL-3.0",
+      "latest_version": "4.6.1",
+      "virtrig_integration": "independent CAN test client (LGPL-3.0, not a core dependency)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/python-can/",
+      "search_blob": "python-can python-can library can linux macos windows socketcan virtual udp_multicast lgpl-3.0 independent can test client (lgpl-3.0, not a core dependency) hardbyte/python-can cross-platform can client supporting linux socketcan (vcan0), in-process virtual, and udp_multicast buses"
+    },
+    {
+      "id": "linux-gpio-sim",
+      "name": "Linux gpio-sim + libgpiod v2",
+      "category": "gpio_i2c_spi",
+      "category_title": "GPIO, I2C & SPI",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/gpiochip*",
+        "configfs"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root-setup",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline >= 5.17",
+      "virtrig_integration": "future P2 Linux GPIO provider",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-gpio-sim/",
+      "search_blob": "linux-gpio-sim linux gpio-sim + libgpiod v2 gpio_i2c_spi linux /dev/gpiochip* configfs gpl-2.0 future p2 linux gpio provider linux kernel gpio-sim + libgpiod v2 creates real /dev/gpiochip* devices via configfs with simulated line pull and edge interrupt injection"
+    },
+    {
+      "id": "linux-i2c-stub",
+      "name": "Linux i2c-stub Kernel Module",
+      "category": "gpio_i2c_spi",
+      "category_title": "GPIO, I2C & SPI",
+      "platforms": [
+        "linux"
+      ],
+      "interfaces": [
+        "/dev/i2c-*",
+        "smbus"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "root",
+      "privilege_bucket": "elevated_setup",
+      "license": "GPL-2.0",
+      "latest_version": "mainline-linux",
+      "virtrig_integration": "external Linux SMBus register stub reference",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/linux-i2c-stub/",
+      "search_blob": "linux-i2c-stub linux i2c-stub kernel module gpio_i2c_spi linux /dev/i2c-* smbus gpl-2.0 external linux smbus register stub reference linux kernel i2c-stub module exposes a real /dev/i2c-n bus backed by register arrays for up to 10 simulated 7-bit smbus addresses"
+    },
+    {
+      "id": "antmicro-renode",
+      "name": "Antmicro Renode SoC & Peripheral Emulator",
+      "category": "gpio_i2c_spi",
+      "category_title": "GPIO, I2C & SPI",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "uart",
+        "spi",
+        "i2c",
+        "gpio",
+        "can",
+        "ethernet"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "BSD-3-Clause",
+      "latest_version": "main (2026-12-07)",
+      "virtrig_integration": "complementary firmware/SoC emulator composable via TCP/PTY",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/antmicro-renode/",
+      "search_blob": "antmicro-renode antmicro renode soc & peripheral emulator gpio_i2c_spi linux macos windows uart spi i2c gpio can ethernet bsd-3-clause complementary firmware/soc emulator composable via tcp/pty antmicro/renode soc & board emulator full firmware-level simulation of mcus (stm32, nrf52, risc-v) and spi/i2c/gpio/uart/can peripherals"
+    },
+    {
+      "id": "pwg-ippsample",
+      "name": "PWG ippsample (ippeveprinter) Virtual IPP Printer",
+      "category": "industrial",
+      "category_title": "Industrial & Laboratory Peripherals",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "ipp",
+        "mdns",
+        "airprint"
+      ],
+      "capability_levels": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "Apache-2.0",
+      "latest_version": "2026.04",
+      "virtrig_integration": "recommended external Apache-2.0 virtual IPP printer",
+      "os_enumeration": true,
+      "last_verified": "2026-12-07",
+      "url": "providers/pwg-ippsample/",
+      "search_blob": "pwg-ippsample pwg ippsample (ippeveprinter) virtual ipp printer industrial linux macos windows ipp mdns airprint apache-2.0 recommended external apache-2.0 virtual ipp printer istopwg/ippsample (ippeveprinter) runs an os-discoverable ipp everywhere virtual printer compatible with cups, macos, and windows"
+    },
+    {
+      "id": "pyvisa-sim",
+      "name": "PyVISA-sim In-Process SCPI Backend",
+      "category": "industrial",
+      "category_title": "Industrial & Laboratory Peripherals",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "pyvisa-@sim"
+      ],
+      "capability_levels": [],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "external_integration",
+      "maturity_label": "External Provider Integration",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "MIT",
+      "latest_version": "0.7.0",
+      "virtrig_integration": "complementary in-process Python SCPI mock (real TCP/PTY SCPI adapter open in Issue #7)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/pyvisa-sim/",
+      "search_blob": "pyvisa-sim pyvisa-sim in-process scpi backend industrial linux macos windows pyvisa-@sim mit complementary in-process python scpi mock (real tcp/pty scpi adapter open in issue #7) pyvisa/pyvisa-sim in-process visa backend declarative yaml scpi command simulation for python pyvisa applications"
+    },
+    {
+      "id": "open62541-opcua",
+      "name": "open62541 / opcua-asyncio OPC UA Stacks",
+      "category": "industrial",
+      "category_title": "Industrial & Laboratory Peripherals",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "interfaces": [
+        "opc.tcp"
+      ],
+      "capability_levels": [
+        "L1"
+      ],
+      "verification_status": "PARTIALLY VERIFIED",
+      "maturity_code": "research_only",
+      "maturity_label": "Research-Only Capability",
+      "privileges": "unprivileged",
+      "privilege_bucket": "unprivileged",
+      "license": "MPL-2.0 / LGPL-3.0",
+      "latest_version": "1.5.10 / 2.2.0",
+      "virtrig_integration": "external OPC UA server reference (out of VirtRig core scope)",
+      "os_enumeration": false,
+      "last_verified": "2026-12-07",
+      "url": "providers/open62541-opcua/",
+      "search_blob": "open62541-opcua open62541 / opcua-asyncio opc ua stacks industrial linux macos windows opc.tcp mpl-2.0 / lgpl-3.0 external opc ua server reference (out of virtrig core scope) open62541 (c) / freeopcua opcua-asyncio (python) complete opc ua tcp server/client implementations for industrial plc/scada testing"
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+[project]
+site_name = "VirtRig — Real protocols. Virtual devices."
+site_description = "Open-source headless hardware simulation platform and verified virtual hardware catalog. Test Modbus, MT-SICS scales, virtual serial ports, and Linux SocketCAN without physical hardware."
+site_author = "VirtRig Contributors"
+site_url = "https://wikkiwk.github.io/VirtRig/"
+repo_url = "https://github.com/WIKKIwk/VirtRig"
+repo_name = "WIKKIwk/VirtRig"
+edit_uri = "edit/main/docs/portal/"
+docs_dir = "docs/portal"
+site_dir = "site"
+copyright = "Apache-2.0 License — VirtRig Contributors"
+
+extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/hardware-hub.js"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Get Started" = [
+    { "Quick Start" = "getting-started/index.md" },
+    { "Installation & Versions" = "getting-started/installation.md" },
+    { "Platform Compatibility" = "getting-started/platform-compatibility.md" },
+    { "Troubleshooting" = "getting-started/troubleshooting.md" },
+  ]},
+  { "Hardware Hub" = [
+    { "Catalog & Filter (35 Providers)" = "hardware-hub/index.md" },
+    { "Serial & Virtual COM" = "hardware-hub/categories/serial.md" },
+    { "CAN Bus & SocketCAN" = "hardware-hub/categories/can.md" },
+    { "Ethernet & Networking" = "hardware-hub/categories/network.md" },
+    { "USB Devices" = "hardware-hub/categories/usb.md" },
+    { "Bluetooth & BLE" = "hardware-hub/categories/bluetooth.md" },
+    { "HID Devices" = "hardware-hub/categories/hid.md" },
+    { "GPIO, I2C & SPI" = "hardware-hub/categories/gpio_i2c_spi.md" },
+    { "Industrial & Lab Peripherals" = "hardware-hub/categories/industrial.md" },
+  ]},
+  { "Device Recipes" = [
+    { "Recipes Overview" = "recipes/index.md" },
+    { "Generic TCP Device" = "recipes/generic-tcp.md" },
+    { "Modbus TCP Virtual PLC" = "recipes/modbus-tcp.md" },
+    { "Modbus RTU (TCP & POSIX PTY)" = "recipes/modbus-rtu.md" },
+    { "MT-SICS Weighing Scale (PTY)" = "recipes/mt-sics-scale.md" },
+    { "External Serial Port Attachment" = "recipes/external-serial.md" },
+    { "Linux SocketCAN (vcan0)" = "recipes/socketcan-vcan.md" },
+    { "Record, Redact & Replay" = "recipes/record-and-replay.md" },
+    { "Fault Injection Scenarios" = "recipes/fault-injection.md" },
+  ]},
+  { "Guides & Reference" = [
+    { "Supported Protocols" = "reference/protocols.md" },
+    { "Virtual Ports & Transports" = "reference/transports.md" },
+    { "Fault Injection Reference" = "reference/fault-injection.md" },
+    { "Record & Replay Reference" = "reference/record-and-replay.md" },
+    { "Integration Testing (pytest)" = "reference/integration-testing.md" },
+    { "Python SDK Reference" = "reference/python-sdk.md" },
+    { "CLI Reference" = "reference/cli.md" },
+    { "Cross-Language Examples" = "reference/cross-language.md" },
+    { "Industrial ERP / MES Adoption" = "reference/erp-mes-integration.md" },
+  ]},
+  { "Community & Project" = [
+    { "Contributor Guide" = "contributing/index.md" },
+    { "Contribute to Hardware Hub" = "contributing/hardware-hub.md" },
+    { "Architecture & ADRs" = "project/architecture.md" },
+    { "Security & Least Privilege" = "project/security.md" },
+    { "Release Notes & Versions" = "project/release-notes.md" },
+    { "Local Preview & GitHub Pages" = "project/deployment.md" },
+  ]},
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.code.select",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/WIKKIwk/VirtRig"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true
