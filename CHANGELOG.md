@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **VirtRig Hardware Hub & Static Documentation Portal (`zensical.toml`, `docs/portal/`, `scripts/generate_hardware_hub.py`, `scripts/verify_docs_site.py`, `.github/workflows/docs.yml`):** Adopted Zensical (`[dependency-groups] docs`, zero runtime dependency changes, `ADR-0006`) to publish a searchable, responsive static portal with automatically generated Hardware Hub category/provider pages (`35` providers across `8` categories) from `src/virtrig/hardware/catalog.json`, client-side multi-facet catalog filtering, verified Device Recipes, Stable (`v0.5.0`) vs. Pre-Release (`v0.6.0-rc.1`) documentation separation, an industrial ERP/MES integration blueprint (`docs/research/INDUSTRIAL_ERP_MES_INTEGRATION_PLAN.md`), and least-privilege GitHub Pages build/link/leak CI verification.
 - **Configuration Validation & CLI Error Diagnostic Tests (`tests/test_config_validation.py`):** Added 17 parametrized CLI and strict schema validation regression tests covering explicit `null` serial/SocketCAN endpoints, malformed transport options, CAN filter uint32 bounds, fault probability/hex boundaries, and invalid `virtrig hardware list` arguments (contributed by [@Tarun160706](https://github.com/Tarun160706) in [#22](https://github.com/WIKKIwk/VirtRig/pull/22), closing [#12](https://github.com/WIKKIwk/VirtRig/issues/12)).
 
 ### Fixed
