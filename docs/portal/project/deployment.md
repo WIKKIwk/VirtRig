@@ -36,48 +36,25 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/virtrig-pages-prev
 
 ---
 
-## 2. Automated Verification Workflow (`.github/workflows/docs.yml`)
+## 2. Automated Verification & GitHub Pages Deployment (`.github/workflows/docs.yml`)
 
-Every push and pull request runs `.github/workflows/docs.yml` using least-privilege **`permissions: contents: read`**:
-1. Validates `src/virtrig/hardware/catalog.json` via `pytest tests/test_hardware_catalog.py`.
+Every push and pull request runs the `verify-docs` job in `.github/workflows/docs.yml` using least-privilege **`permissions: contents: read`**:
+1. Validates `src/virtrig/hardware/catalog.json` via `pytest tests/test_hardware_catalog.py tests/test_tutorials.py`.
 2. Confirms generated Hardware Hub files are in sync (`scripts/generate_hardware_hub.py --check`).
-3. Validates all tutorial and example YAML profiles via `virtrig validate`.
+3. Validates all tutorial, example, and regression YAML profiles via `virtrig validate`.
 4. Runs `uv run zensical build --clean --strict`.
-5. Runs `scripts/verify_docs_site.py` to check internal links, static JSON integrity, zero local machine paths, and zero credentials.
+5. Runs `scripts/verify_docs_site.py` to check internal links, `/VirtRig/` base-path resolution, static JSON integrity, zero local machine paths, and zero credentials.
 
 ---
 
-## 3. Enabling GitHub Pages (Requires Maintainer Approval)
+## 3. GitHub Pages Production Deployment
 
-!!! note "Current Deployment Status"
-    GitHub Pages is **prepared and verified locally + in CI**, but **not yet enabled** in repository settings pending explicit maintainer approval.
+!!! success "Live Public Portal"
+    GitHub Pages is enabled with **GitHub Actions** (`build_type: workflow`) and HTTPS enforced at [https://wikkiwk.github.io/VirtRig/](https://wikkiwk.github.io/VirtRig/).
 
-When ready to publish publicly to `https://wikkiwk.github.io/VirtRig/`:
+Only after `verify-docs` passes on `main` pushes (or manual `workflow_dispatch`) does the dedicated `deploy` job run:
 
-1. In GitHub repository **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions** (no `gh-pages` branch required).
-2. Add the official least-privilege deployment job to `.github/workflows/docs.yml` (scoped strictly to `main` pushes):
-
-```yaml
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: verify-docs
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/configure-pages@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: virtrig-docs-site
-          path: site/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site/
-      - id: deployment
-        uses: actions/deploy-pages@v4
-```
+- **Least-privilege permissions:** `verify-docs` and pull requests receive only `contents: read`; only the `deploy` job receives `pages: write` and `id-token: write`.
+- **Official GitHub Pages actions:** `actions/upload-pages-artifact@v5`, `actions/configure-pages@v6`, and `actions/deploy-pages@v5`.
+- **Safe concurrency:** `group: "pages"` with `cancel-in-progress: false` so active production deployments are never interrupted mid-flight.
+- **Target environment:** `github-pages` deploying strictly the verified `site/` artifact (no `gh-pages` branch required).
