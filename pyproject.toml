@@ -54,7 +54,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/WIKKIwk/VirtRig"
 Repository = "https://github.com/WIKKIwk/VirtRig"
-Documentation = "https://github.com/WIKKIwk/VirtRig/tree/main/docs"
+Documentation = "https://wikkiwk.github.io/VirtRig/"
 Issues = "https://github.com/WIKKIwk/VirtRig/issues"
 Changelog = "https://github.com/WIKKIwk/VirtRig/blob/main/CHANGELOG.md"
 
