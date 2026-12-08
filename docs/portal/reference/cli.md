@@ -1,0 +1,30 @@
+# CLI Reference (`virtrig`)
+
+VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virtrig.cli`).
+
+## Command Summary
+
+| Command | Min Version | Description |
+| :--- | :--- | :--- |
+| `virtrig --version` (`-V`) | `v0.5.0` | Print installed VirtRig version |
+| `virtrig plugins [--json]` | `v0.5.0` | List registered protocols, framers, transports, and fault models |
+| `virtrig init <generic_tcp\|modbus_tcp\|mt_sics> [-o FILE] [--force]` | `v0.5.0` | Scaffold a starter YAML device profile |
+| `virtrig validate <config.yaml\|json>` | `v0.5.0` | Strictly validate YAML/JSON syntax, schema (`extra="forbid"`), protocol options, framers, and transport options (exits `1` cleanly with no raw traceback) |
+| `virtrig run <config> [--scenario NAME] [--seed INT] [--duration SEC] [--record FILE] [--redact REGEX] [--json-logs]` | `v0.5.0` | Run configured virtual devices; flushes `READY` immediately on stdout for subprocess harnesses |
+| `virtrig import-trace <capture.json> -o <out.jsonl> [--server-port PORT] [--redact REGEX]` | `v0.5.0` | Convert authorized `tshark -T json` TCP captures into redacted VirtRig JSONL traces |
+| `virtrig hardware list [--category ...] [--platform ...] [--level L1\|L2\|L3] [--json]` | `v0.6.0-rc.1` | Filter and inspect the bundled 35-provider Hardware Catalog |
+| `virtrig hardware doctor [--json]` | `v0.6.0-rc.1` | Run read-only, zero-privilege OS virtual hardware capability checks (6 states) |
+| `virtrig hardware show <solution_id> [--json]` | `v0.6.0-rc.1` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
+
+## Common CLI Workflows
+
+```bash
+# Inspect host capabilities (v0.6.0-rc.1+)
+virtrig hardware doctor
+virtrig hardware list --category serial --level L3
+virtrig hardware show virtrig-socketcan
+
+# Validate and run a device with bounded redacted recording (v0.5.0+)
+virtrig validate examples/profiles/modbus_tcp.yaml
+virtrig run examples/profiles/modbus_tcp.yaml --duration 5 --record session.jsonl
+```
