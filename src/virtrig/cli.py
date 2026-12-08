@@ -291,20 +291,29 @@ def _cmd_validate(config_path: str) -> int:
         for dev in cfg.devices:
             protocol = registry.create_protocol(dev.protocol, dev.protocol_options)
             framing_cfg = dev.framing if dev.framing is not None else protocol.default_framing()
-            registry.create_framer(framing_cfg)
+            framer = registry.create_framer(framing_cfg)
             if dev.transport.type not in known_transports:
                 known = ", ".join(sorted(known_transports)) or "(none)"
                 raise KeyError(
                     f"Unknown transport {dev.transport.type!r}. Registered transports: {known}"
                 )
             if dev.transport.type in ("serial", "socketcan"):
-                registry.create_transport(
-                    dev.id,
-                    dev.transport,
-                    registry.create_framer(framing_cfg),
-                    None,
-                    dev.available,
-                )
+                kind = dev.transport.type
+                endpoint = "port" if kind == "serial" else "interface"
+                options = dev.transport.options
+                if endpoint in options and options[endpoint] is None:
+                    raise ValueError(
+                        f"{dev.id}: {kind} option '{endpoint}' must be a non-empty string"
+                    )
+                try:
+                    registry.create_transport(dev.id, dev.transport, framer, None, dev.available)
+                except TypeError as exc:
+                    hint = (
+                        "baudrate, bytesize and stopbits must be integers"
+                        if kind == "serial"
+                        else "filters must be a list of mappings with integer can_id and can_mask"
+                    )
+                    raise ValueError(f"{dev.id}: invalid {kind} options: {hint}") from exc
             resolved_framings[dev.id] = (
                 dev.framing.mode if dev.framing is not None else f"{framing_cfg.mode} (default)"
             )
