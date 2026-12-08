@@ -59,6 +59,14 @@ uv run python scripts/audit_licenses.py
 uv run python scripts/audit_security.py
 ```
 
+> **Windows Contributors (`mypy` platform target):** By default, `mypy` checks against the host OS (`win32` on Windows), which reports missing-attribute errors on POSIX-only stdlib APIs (`pty`, `termios`, `tty`, `os.O_NOCTTY`) used inside POSIX-guarded modules and tests. VirtRig intentionally does **not** force `platform = "linux"` globally in `pyproject.toml` so Windows-targeted checks remain available via `--platform win32`. On Windows, run mypy with its official [`--platform`](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-platform) flag to match the Ubuntu CI `Lint & Typecheck` job:
+>
+> ```powershell
+> uv run mypy --platform linux src tests
+> ```
+>
+> When editing Windows-specific code paths (for example `src/virtrig/transport/serial_port.py`), you can additionally run `uv run mypy --platform win32 <file.py>` to type-check Win32 branches directly.
+
 For fast iteration on a single test file or case:
 
 ```bash
