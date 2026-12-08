@@ -74,3 +74,74 @@ def test_hardware(flag: str) -> None:
     assert result.returncode == 2
     assert flag in result.stderr and "invalid choice" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("payload", "fragment"),
+    [
+        (device("serial", port=None), "port"),
+        (device("serial", port="   "), "port"),
+        (device("serial", port=123), "port"),
+        (device("serial", port="COM20", baudrate=[]), "baudrate"),
+        (device("serial", port="COM20", baudrate=True), "baudrate"),
+        (device("serial", port="COM20", bytesize=None), "bytesize"),
+        (device("serial", port="COM20", parity=None), "parity"),
+        (device("serial", port="COM20", stopbits=False), "stopbits"),
+        (device("socketcan", interface=None), "interface"),
+        (device("socketcan", interface="   "), "interface"),
+        (device("socketcan", interface="vcan0", can_fd="false"), "can_fd"),
+        (device("socketcan", interface="vcan0", allow_physical="true"), "allow_physical"),
+        (device("socketcan", interface="vcan0", filters=7), "filters"),
+        (device("socketcan", interface="vcan0", filters="abc"), "filters"),
+        (
+            device("socketcan", interface="vcan0", filters=[{"can_id": None, "can_mask": 1}]),
+            "filters",
+        ),
+        (
+            device("socketcan", interface="vcan0", filters=[{"can_id": True, "can_mask": 1}]),
+            "filters",
+        ),
+    ],
+)
+def test_runtime_sdk_rejects_malformed_transport_options(
+    payload: dict[str, object],
+    fragment: str,
+) -> None:
+    """SimulationEngine (SDK/runtime) enforces the same transport option validation as CLI."""
+    from virtrig import EngineConfig, SimulationEngine
+
+    cfg = EngineConfig.model_validate(payload)
+    with pytest.raises(ValueError, match=fragment):
+        SimulationEngine(cfg)
+
+
+@pytest.mark.parametrize(
+    ("payload", "fragment"),
+    [
+        (device("serial", port=None), "port"),
+        (device("socketcan", interface=None), "interface"),
+        (device("serial", port="probe", baudrate=[]), "baudrate"),
+        (device("socketcan", interface="vcan0", filters=7), "filters"),
+        (
+            device("socketcan", interface="vcan0", filters=[{"can_id": None, "can_mask": 1}]),
+            "filters",
+        ),
+    ],
+)
+def test_cli_run_rejects_malformed_transport_options_without_traceback(
+    tmp_path: Path,
+    payload: dict[str, object],
+    fragment: str,
+) -> None:
+    """`virtrig run` rejects malformed transport options cleanly with exit code 1."""
+    profile = tmp_path / "bad_run.json"
+    profile.write_text(json.dumps(payload), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "virtrig.cli", "run", str(profile)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert fragment in result.stderr

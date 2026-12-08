@@ -216,19 +216,32 @@ def discover_socketcan_interfaces(
 
 def pack_can_filters(filters: Sequence[dict[str, int]]) -> bytes:
     """Validate and pack ``CAN_RAW_FILTER`` entries (``can_id``, ``can_mask``) to C structs."""
+    if isinstance(filters, (str, bytes, bytearray)) or not isinstance(filters, Sequence):
+        raise ValueError(
+            "CAN filters must be a non-empty list of mappings containing 'can_id' and 'can_mask'"
+        )
     if not filters:
         raise ValueError("CAN filters list must not be empty when specified")
     chunks: list[bytes] = []
     for idx, item in enumerate(filters):
         if not isinstance(item, dict) or "can_id" not in item or "can_mask" not in item:
             raise ValueError(
-                f"CAN filter at index {idx} must be a dict containing 'can_id' and 'can_mask'"
+                f"CAN filters entry at index {idx} must be a dict with 'can_id' and 'can_mask'"
             )
-        can_id = int(item["can_id"])
-        can_mask = int(item["can_mask"])
-        if can_id < 0 or can_id > 0xFFFFFFFF or can_mask < 0 or can_mask > 0xFFFFFFFF:
-            raise ValueError(f"CAN filter at index {idx} values must fit in uint32")
-        chunks.append(_CAN_FILTER_STRUCT.pack(can_id, can_mask))
+        raw_id = item["can_id"]
+        raw_mask = item["can_mask"]
+        if (
+            isinstance(raw_id, bool)
+            or not isinstance(raw_id, int)
+            or isinstance(raw_mask, bool)
+            or not isinstance(raw_mask, int)
+        ):
+            raise ValueError(
+                f"CAN filters entry at index {idx} 'can_id' and 'can_mask' must be integers"
+            )
+        if raw_id < 0 or raw_id > 0xFFFFFFFF or raw_mask < 0 or raw_mask > 0xFFFFFFFF:
+            raise ValueError(f"CAN filters entry at index {idx} values must fit in uint32")
+        chunks.append(_CAN_FILTER_STRUCT.pack(raw_id, raw_mask))
     return b"".join(chunks)
 
 
@@ -317,19 +330,34 @@ class SocketCanTransport(Transport):
         available: bool = True,
         max_queue_frames: int = 1024,
     ) -> None:
-        if not interface or not isinstance(interface, str):
+        if not isinstance(interface, str) or not interface.strip():
             raise ValueError(
-                "SocketCanTransport requires transport option 'interface' (e.g., 'vcan0')"
+                "SocketCanTransport requires a non-empty string transport option 'interface' "
+                "(e.g., 'vcan0')"
+            )
+        for flag_name, flag_val in (
+            ("can_fd", can_fd),
+            ("allow_physical", allow_physical),
+            ("recv_own_msgs", recv_own_msgs),
+        ):
+            if not isinstance(flag_val, bool):
+                raise ValueError(
+                    f"SocketCanTransport option {flag_name!r} must be a boolean, got {flag_val!r}"
+                )
+        if isinstance(max_queue_frames, bool) or not isinstance(max_queue_frames, int):
+            raise ValueError(
+                f"SocketCanTransport option 'max_queue_frames' must be an integer, "
+                f"got {max_queue_frames!r}"
             )
         self._packed_filters = pack_can_filters(filters) if filters is not None else None
         self._device_id = device_id
         self._interface = interface.strip()
-        self._can_fd = bool(can_fd)
-        self._allow_physical = bool(allow_physical)
-        self._recv_own_msgs = bool(recv_own_msgs)
+        self._can_fd = can_fd
+        self._allow_physical = allow_physical
+        self._recv_own_msgs = recv_own_msgs
         self._event_bus = event_bus
         self._available = available
-        self._max_queue_frames = max(16, int(max_queue_frames))
+        self._max_queue_frames = max(16, max_queue_frames)
 
         self._sock: socket.socket | None = None
         self._bound_address: TransportAddress | None = None

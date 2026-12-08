@@ -308,6 +308,12 @@ class _Win32SerialConnection(ClientConnection):
         self._reader.feed_eof()
 
 
+def _parse_int_option(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"Invalid serial {name} {value!r}; must be an integer")
+    return value
+
+
 class SerialPortTransport(Transport):
     """Attach VirtRig to an existing user-configured OS serial port (POSIX or Windows COMx)."""
 
@@ -324,28 +330,35 @@ class SerialPortTransport(Transport):
         event_bus: EventBus | None = None,
         available: bool = True,
     ) -> None:
-        if not port or not isinstance(port, str) or not port.strip():
+        if not isinstance(port, str) or not port.strip():
             raise ValueError(
                 "SerialPortTransport requires an explicit transport option 'port' "
-                "(e.g., '/dev/ttyGS0', '/dev/tnt0', or 'COM20')."
+                "(non-empty string, e.g., '/dev/ttyGS0', '/dev/tnt0', or 'COM20')."
             )
-        if baudrate <= 0:
-            raise ValueError(f"Invalid serial baudrate {baudrate!r}; must be > 0")
-        if bytesize not in _VALID_BYTESIZES:
-            raise ValueError(f"Invalid bytesize {bytesize!r}; must be one of {_VALID_BYTESIZES}")
+        baudrate_int = _parse_int_option("baudrate", baudrate)
+        if baudrate_int <= 0:
+            raise ValueError(f"Invalid serial baudrate {baudrate_int!r}; must be > 0")
+        bytesize_int = _parse_int_option("bytesize", bytesize)
+        if bytesize_int not in _VALID_BYTESIZES:
+            raise ValueError(
+                f"Invalid serial bytesize {bytesize_int!r}; must be one of {_VALID_BYTESIZES}"
+            )
+        if not isinstance(parity, str) or parity.upper() not in _VALID_PARITIES:
+            raise ValueError(f"Invalid serial parity {parity!r}; must be one of {_VALID_PARITIES}")
         parity_norm = parity.upper()
-        if parity_norm not in _VALID_PARITIES:
-            raise ValueError(f"Invalid parity {parity!r}; must be one of {_VALID_PARITIES}")
-        if stopbits not in _VALID_STOPBITS:
-            raise ValueError(f"Invalid stopbits {stopbits!r}; must be one of {_VALID_STOPBITS}")
+        stopbits_int = _parse_int_option("stopbits", stopbits)
+        if stopbits_int not in _VALID_STOPBITS:
+            raise ValueError(
+                f"Invalid serial stopbits {stopbits_int!r}; must be one of {_VALID_STOPBITS}"
+            )
 
         self._device_id = device_id
         self._port = port.strip()
         self._framer = framer
-        self._baudrate = int(baudrate)
-        self._bytesize = int(bytesize)
+        self._baudrate = baudrate_int
+        self._bytesize = bytesize_int
         self._parity = parity_norm
-        self._stopbits = int(stopbits)
+        self._stopbits = stopbits_int
         self._event_bus = event_bus
         self._available = available
 

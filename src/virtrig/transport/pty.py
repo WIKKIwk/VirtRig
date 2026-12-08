@@ -112,9 +112,13 @@ class PosixPtyTransport(Transport):
                 "Virtual COM ports on Windows require signed kernel drivers (WHQL); "
                 "use transport type 'tcp' (e.g., Modbus RTU-over-TCP) or Linux/WSL instead."
             )
+        if symlink is not None and (not isinstance(symlink, str) or not symlink.strip()):
+            raise ValueError(
+                "PosixPtyTransport option 'symlink' must be a non-empty string when provided"
+            )
         self._device_id = device_id
         self._framer = framer
-        self._symlink_target = Path(symlink) if symlink else None
+        self._symlink_target = Path(symlink.strip()) if symlink is not None else None
         self._created_symlink = False
         self._event_bus = event_bus
         self._available = available

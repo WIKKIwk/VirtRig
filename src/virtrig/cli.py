@@ -298,22 +298,13 @@ def _cmd_validate(config_path: str) -> int:
                     f"Unknown transport {dev.transport.type!r}. Registered transports: {known}"
                 )
             if dev.transport.type in ("serial", "socketcan"):
-                kind = dev.transport.type
-                endpoint = "port" if kind == "serial" else "interface"
-                options = dev.transport.options
-                if endpoint in options and options[endpoint] is None:
+                registry.create_transport(dev.id, dev.transport, framer, None, dev.available)
+            elif dev.transport.type == "pty":
+                symlink = dev.transport.options.get("symlink")
+                if symlink is not None and (not isinstance(symlink, str) or not symlink.strip()):
                     raise ValueError(
-                        f"{dev.id}: {kind} option '{endpoint}' must be a non-empty string"
+                        f"{dev.id}: pty option 'symlink' must be a non-empty string when provided"
                     )
-                try:
-                    registry.create_transport(dev.id, dev.transport, framer, None, dev.available)
-                except TypeError as exc:
-                    hint = (
-                        "baudrate, bytesize and stopbits must be integers"
-                        if kind == "serial"
-                        else "filters must be a list of mappings with integer can_id and can_mask"
-                    )
-                    raise ValueError(f"{dev.id}: invalid {kind} options: {hint}") from exc
             resolved_framings[dev.id] = (
                 dev.framing.mode if dev.framing is not None else f"{framing_cfg.mode} (default)"
             )
