@@ -16,7 +16,7 @@
         "127.0.0.1"
       ],
       "source_url": "https://github.com/WIKKIwk/VirtRig",
-      "latest_version": "0.6.0rc1",
+      "latest_version": "0.6.0",
       "license": "Apache-2.0",
       "privileges": "unprivileged",
       "driver_signing": "none",
@@ -59,7 +59,7 @@
         "/dev/ttys*"
       ],
       "source_url": "https://github.com/WIKKIwk/VirtRig",
-      "latest_version": "0.6.0rc1",
+      "latest_version": "0.6.0",
       "license": "Apache-2.0",
       "privileges": "unprivileged",
       "driver_signing": "none",
@@ -107,7 +107,7 @@
       ],
       "upstream_implementation": "Python stdlib POSIX termios / Win32 ctypes (virtrig.transport.serial_port)",
       "source_url": "https://github.com/WIKKIwk/VirtRig",
-      "latest_version": "0.6.0rc1",
+      "latest_version": "0.6.0",
       "capability_levels": [
         "L1",
         "L2",
@@ -152,7 +152,7 @@
       ],
       "upstream_implementation": "Python stdlib socket.AF_CAN / CAN_RAW (virtrig.transport.socketcan)",
       "source_url": "https://github.com/WIKKIwk/VirtRig",
-      "latest_version": "0.6.0rc1",
+      "latest_version": "0.6.0",
       "capability_levels": [
         "L1",
         "L2"

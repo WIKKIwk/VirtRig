@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "virtrig"
-version = "0.6.0rc1"
+version = "0.6.0"
 description = "Open-source hardware simulation and integration testing platform. Test real protocols without physical devices."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -20,7 +20,7 @@
 | **Interfaces** | `AF_CAN`, `vcan0`, `vxcan0` |
 | **Official Upstream Project** | [https://github.com/WIKKIwk/VirtRig](https://github.com/WIKKIwk/VirtRig) |
 | **Upstream Implementation** | Python stdlib socket.AF_CAN / CAN_RAW (virtrig.transport.socketcan) |
-| **Latest Verified Version** | `0.6.0rc1` |
+| **Latest Verified Version** | `0.6.0` |
 | **License** | `Apache-2.0` |
 | **Redistribution Policy** | Permissive Apache-2.0 / PSF-2.0; zero external runtime dependencies. |
 | **Required Privileges** | `unprivileged-use (user creates vcan0 with CAP_NET_ADMIN once)` |

@@ -20,7 +20,7 @@
 | **Interfaces** | `/dev/ttyGS*`, `/dev/tnt*`, `/dev/pts/*`, `COMx` |
 | **Official Upstream Project** | [https://github.com/WIKKIwk/VirtRig](https://github.com/WIKKIwk/VirtRig) |
 | **Upstream Implementation** | Python stdlib POSIX termios / Win32 ctypes (virtrig.transport.serial_port) |
-| **Latest Verified Version** | `0.6.0rc1` |
+| **Latest Verified Version** | `0.6.0` |
 | **License** | `Apache-2.0` |
 | **Redistribution Policy** | Permissive Apache-2.0 / PSF-2.0; freely redistributable. |
 | **Required Privileges** | `unprivileged-port-access` |

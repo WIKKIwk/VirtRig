@@ -20,7 +20,7 @@
 | **Interfaces** | `tcp-loopback`, `127.0.0.1` |
 | **Official Upstream Project** | [https://github.com/WIKKIwk/VirtRig](https://github.com/WIKKIwk/VirtRig) |
 | **Upstream Implementation** | Python stdlib asyncio TCP server (virtrig.transport.tcp) |
-| **Latest Verified Version** | `0.6.0rc1` |
+| **Latest Verified Version** | `0.6.0` |
 | **License** | `Apache-2.0` |
 | **Redistribution Policy** | Permissive Apache-2.0; freely redistributable with attribution. |
 | **Required Privileges** | `unprivileged` |

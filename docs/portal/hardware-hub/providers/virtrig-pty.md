@@ -20,7 +20,7 @@
 | **Interfaces** | `posix-pty`, `/dev/pts/*`, `/dev/ttys*` |
 | **Official Upstream Project** | [https://github.com/WIKKIwk/VirtRig](https://github.com/WIKKIwk/VirtRig) |
 | **Upstream Implementation** | Python stdlib pty.openpty() + tty.setraw() (virtrig.transport.pty) |
-| **Latest Verified Version** | `0.6.0rc1` |
+| **Latest Verified Version** | `0.6.0` |
 | **License** | `Apache-2.0` |
 | **Redistribution Policy** | Permissive Apache-2.0 / PSF-2.0; freely redistributable. |
 | **Required Privileges** | `unprivileged` |
