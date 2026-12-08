@@ -1,36 +1,37 @@
 # Honest Public Adoption Baseline
 
-**Snapshot Date:** 2026-12-07 (UTC, updated during Milestone 12)  
+**Snapshot Date:** 2026-12-08 (UTC, updated after PR #22 merge)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
-**Latest Published Releases:** Stable **`v0.5.0`** (`pip install virtrig`, published `2026-12-07T10:32:12Z`) + Pre-Release **`v0.6.0-rc.1`** (`pip install --pre "virtrig==0.6.0rc1"`, published `2026-12-07` via OIDC Run `#47846360027`)
+**Latest Published Releases:** Stable **`v0.5.0`** (`pip install virtrig`, published `2026-12-07T10:32:12Z`) + Pre-Release **`v0.6.0-rc.1`** (`pip install --pre "virtrig==0.6.0rc1"`, published `2026-12-07T14:51:23Z` via OIDC Run `#47846360027`)
 
 ---
 
 ## 1. Executive Summary
 
-VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 2 days old as of this baseline). As of `2026-12-07`:
-- Stable release **`v0.5.0`** is live on PyPI (`pip install virtrig` without `--pre`) and GitHub Releases.
-- VirtRig has received and merged **two confirmed external contributor pull requests** from **two unique external contributors**:
+VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 3 days old as of this baseline). As of `2026-12-08`:
+- Stable release **`v0.5.0`** (`pip install virtrig`) and pre-release **`v0.6.0-rc.1`** (`pip install --pre "virtrig==0.6.0rc1"`) are live on PyPI and GitHub Releases.
+- VirtRig has received and merged **three confirmed external contributor pull requests** from **three unique external contributors**:
   - [@suirindo](https://github.com/suirindo) — [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) (closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2), MT-SICS formatting boundary tests)
   - [@qorud02](https://github.com/qorud02) — [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) (closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1), Modbus V1.1b3 quantity & bit-packing boundary tests)
-- **Confirmed independent external production/CI integrations:** **`0`** as of `2026-12-07`.
+  - [@Tarun160706](https://github.com/Tarun160706) — [PR #22](https://github.com/WIKKIwk/VirtRig/pull/22) (closing [Issue #12](https://github.com/WIKKIwk/VirtRig/issues/12), CLI transport validation fixes & 17 regression tests)
+- **Confirmed independent external production/CI integrations:** **`0`** as of `2026-12-08`.
 - Recorded PyPI downloads and GitHub clones remain predominantly attributable to PyPI mirrors, package scanners/indexers, GitHub Actions CI matrix runs, and maintainer acceptance verification—**not** unique human users.
 
 ---
 
-## 2. GitHub Repository Metrics (Collected via GitHub REST API, 2026-12-07)
+## 2. GitHub Repository Metrics (Collected via GitHub REST API, 2026-12-08)
 
 | Metric | Observed Value | Interpretation / Attribution |
 | :--- | :---: | :--- |
-| Stars | `1` (`WIKKIwk`) | Maintainer star only (`0` external stars so far) |
-| Forks | `2` (`suirindo/VirtRig`, `qorud02/VirtRig`) | **2 confirmed external contributor forks** created for PR `#8` and PR `#9` |
+| Stars | `2` (`WIKKIwk`, `oydin-din-din`) | `1` external star (`@oydin-din-din`) |
+| Forks | `4` (`suirindo/VirtRig`, `qorud02/VirtRig`, `Tarun160706/VirtRig`, `oydin-din-din/VirtRig`) | **4 confirmed external forks** (`3` resulted in merged PRs `#8`, `#9`, `#22`) |
 | Watchers (`subscribers_count`) | `1` | Maintainer subscription (`WIKKIwk`) |
-| Total Contributors | `3` (`WIKKIwk`, `qorud02`, `suirindo`) | **2 confirmed unique external contributors** |
-| External Merged PRs | `2` (`#8`, `#9`) | Both independently verified through CI and merged cleanly |
-| Open Community Issues | `17` (`#3`–`#7`, `#10`–`#21`) | All preserved open for external contributors (`6` labeled `good first issue`, `17` labeled `help wanted`); `2` issues closed (`#1`, `#2`) |
+| Total Contributors | `4` (`WIKKIwk`, `qorud02`, `suirindo`, `Tarun160706`) | **3 confirmed unique external contributors** |
+| External Merged PRs | `3` (`#8`, `#9`, `#22`) | All independently verified through `13/13` CI and merged cleanly |
+| Open Community Issues | `16` (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`) | All preserved open for external contributors (`5` labeled `good first issue`, `16` labeled `help wanted`); `3` issues closed (`#1`, `#2`, `#12`) |
 | Repository Topics | `18 / 20` | Updated in Milestone 12 (`+serial-port`, `+virtual-serial-port`, `+socketcan`, `+can-bus`, `+plc`, `+pytest`) |
-| Contributor Discovery Submissions | **CodeTriage:** **LIVE** (<https://www.codetriage.com/wikkiwk/virtrig>, verified `HTTP 200`); **Up For Grabs:** [PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604) (`open`, `mergeable=True`, all CI checks green, awaiting upstream review) | Active discovery channels established; `goodfirstissue.dev` remains deferred until `>= 10` contributors |
+| Contributor Discovery Submissions | **CodeTriage:** **LIVE** (<https://www.codetriage.com/wikkiwk/virtrig>, verified `HTTP 200`, `1` subscriber, open issues synced); **Up For Grabs:** [PR #6604](https://github.com/up-for-grabs/up-for-grabs.net/pull/6604) (`open`, `mergeable_state=clean`, `@shiftbot` verified ready to merge) | Active discovery channels established; `goodfirstissue.dev` remains deferred until `>= 10` contributors |
 | Traffic Views (14-day window) | `27` total / `23` unique | Recorded on `2026-12-05`; `2026-12-06`/`07` daily rollups pending GitHub aggregation |
 | Traffic Clones (14-day window) | `189` total / `53` unique (`2026-12-05`: `178`/`46`; `2026-12-06`: `11`/`7`) | **Predominantly automated CI runners** (13-job GitHub Actions CI matrix + interop workflows across pushes) and maintainer runs—**not 53 external developers** |
 | Top Referrers | `github.com` (`1` view / `1` unique) | No external blog, aggregator, or forum referrals yet |
@@ -61,7 +62,7 @@ VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 
 ### Separating Automated Activity from Genuine Adoption
 - **Mirrors & automated indexers:** `66.2%` (`515 / 778`) of total downloads came from PyPI mirrors, and new PyPI packages routinely observe `100–250` automated `without_mirrors` downloads on release days from security scanners, dependency graph bots, and archival crawlers.
 - **CI & maintainer runs:** GitHub Actions matrix checkouts (`13` CI jobs + `2` interop jobs per commit) directly inflate GitHub clone counts (`189` clones / `53` unique runner IPs).
-- **Confirmed external human signals to date:** `2` external GitHub accounts (`@suirindo`, `@qorud02`) forked the repo, solved real conformance issues (`#2`, `#1`), and merged verified PRs (`#8`, `#9`).
+- **Confirmed external human signals to date:** `3` external GitHub accounts (`@suirindo`, `@qorud02`, `@Tarun160706`) forked the repo, solved real issues (`#2`, `#1`, `#12`), and merged verified PRs (`#8`, `#9`, `#22`); `@oydin-din-din` starred and forked the repo.
 - **Confirmed independent external user integrations:** **`0`**.
 
 ---

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Configuration Validation & CLI Error Diagnostic Tests (`tests/test_config_validation.py`):** Added 17 parametrized CLI and strict schema validation regression tests covering explicit `null` serial/SocketCAN endpoints, malformed transport options, CAN filter uint32 bounds, fault probability/hex boundaries, and invalid `virtrig hardware list` arguments (contributed by [@Tarun160706](https://github.com/Tarun160706) in [#22](https://github.com/WIKKIwk/VirtRig/pull/22), closing [#12](https://github.com/WIKKIwk/VirtRig/issues/12)).
+
+### Fixed
+- **CLI `virtrig validate` Transport Option Diagnostics (`src/virtrig/cli.py`):** Rejected explicit `null` `serial.port` and `socketcan.interface` values, converted malformed transport option `TypeError`s into clear contextual `ValueError` messages without raw tracebacks, and reused the constructed framer during validation (contributed by [@Tarun160706](https://github.com/Tarun160706) in [#22](https://github.com/WIKKIwk/VirtRig/pull/22)).
+- **Windows Type-Checking Onboarding Guide (`CONTRIBUTING.md`):** Documented `uv run mypy --platform linux src tests` for Windows contributors to match Ubuntu CI without globally overriding `mypy`'s target platform in `pyproject.toml`.
+
 ## [0.6.0-rc.1] - 2026-12-07 (Public Release Candidate)
 
 Published on [PyPI (`virtrig==0.6.0rc1`)](https://pypi.org/project/virtrig/0.6.0rc1/) and [GitHub Pre-Release (`v0.6.0-rc.1`)](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.6.0-rc.1) via OIDC Trusted Publishing while preserving `v0.5.0` as the stable release. Consolidates Milestones 9–11: Virtual Hardware Ecosystem knowledge base & schema 2.0 catalog (`35` providers), 6-state `virtrig hardware doctor`, stdlib `SerialPortTransport` (`transport.type: serial`) and `SocketCanTransport` (`transport.type: socketcan`), 7-language transparent serial and Linux `vcan0` interoperability, 3 verified technical tutorials, and community onboarding improvements.

@@ -2,8 +2,8 @@
 
 These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../CONTRIBUTION_OPPORTUNITIES.md).
 
-- **Completed External Contributions (`#1`, `#2`):** Closed via merged external PRs from [@qorud02](https://github.com/qorud02) ([PR #9](https://github.com/WIKKIwk/VirtRig/pull/9)) and [@suirindo](https://github.com/suirindo) ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8)).
-- **Live Open Community Issues (`17` total — `#3`–`#7` and `#10`–`#21`):** All published on GitHub and reserved for external contributors (`6` Beginner / `good first issue`, `8` Intermediate, `3` Advanced).
+- **Completed External Contributions (`#1`, `#2`, `#12`):** Closed via merged external PRs from [@qorud02](https://github.com/qorud02) ([PR #9](https://github.com/WIKKIwk/VirtRig/pull/9)), [@suirindo](https://github.com/suirindo) ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8)), and [@Tarun160706](https://github.com/Tarun160706) ([PR #22](https://github.com/WIKKIwk/VirtRig/pull/22)).
+- **Live Open Community Issues (`16` total — `#3`–`#7`, `#10`–`#11`, `#13`–`#21`):** All published on GitHub and reserved for external contributors (`5` Beginner / `good first issue`, `8` Intermediate, `3` Advanced).
 
 ---
 
@@ -20,7 +20,7 @@ These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../
 | [#7](https://github.com/WIKKIwk/VirtRig/issues/7) *(Open)* | [`07-intermediate-scpi-adapter-plugin.md`](07-intermediate-scpi-adapter-plugin.md) | Intermediate | `enhancement`, `help wanted`, `protocol` | SCPI-1999 / IEEE 488.2 instrument adapter plugin |
 | [#10](https://github.com/WIKKIwk/VirtRig/issues/10) *(Open)* | [`08-beginner-serial-barcode-scanner-yaml-profile.md`](08-beginner-serial-barcode-scanner-yaml-profile.md) | Beginner | `good first issue`, `help wanted`, `enhancement`, `device-profile` | RS-232 / TCP industrial barcode scanner YAML profile & tests |
 | [#11](https://github.com/WIKKIwk/VirtRig/issues/11) *(Open)* | [`09-beginner-zpl-label-printer-status-profile.md`](09-beginner-zpl-label-printer-status-profile.md) | Beginner | `good first issue`, `help wanted`, `enhancement`, `device-profile` | Zebra ZPL TCP port-9100 host-status (`~HI`/`~HS`) YAML profile |
-| [#12](https://github.com/WIKKIwk/VirtRig/issues/12) *(Open)* | [`10-beginner-config-validation-and-error-diagnostics-tests.md`](10-beginner-config-validation-and-error-diagnostics-tests.md) | Beginner | `good first issue`, `help wanted`, `testing`, `cli` | Strict config validation (`extra="forbid"`) & CLI diagnostic tests |
+| [#12](https://github.com/WIKKIwk/VirtRig/issues/12) *(Closed via [PR #22](https://github.com/WIKKIwk/VirtRig/pull/22) by [@Tarun160706](https://github.com/Tarun160706))* | [`10-beginner-config-validation-and-error-diagnostics-tests.md`](10-beginner-config-validation-and-error-diagnostics-tests.md) | Beginner | `good first issue`, `help wanted`, `testing`, `cli` | Strict config validation (`extra="forbid"`) & CLI diagnostic tests |
 | [#13](https://github.com/WIKKIwk/VirtRig/issues/13) *(Open)* | [`11-beginner-hardware-catalog-and-compatibility-recipes.md`](11-beginner-hardware-catalog-and-compatibility-recipes.md) | Beginner | `good first issue`, `help wanted`, `documentation` | Verified schema 2.0 hardware catalog additions & recipes |
 | [#14](https://github.com/WIKKIwk/VirtRig/issues/14) *(Open)* | [`12-intermediate-socketcan-can-fd-and-vxcan-tests.md`](12-intermediate-socketcan-can-fd-and-vxcan-tests.md) | Intermediate | `help wanted`, `enhancement`, `testing` | Live SocketCAN CAN FD (64-byte) & `vxcan` interop tests |
 | [#15](https://github.com/WIKKIwk/VirtRig/issues/15) *(Open)* | [`13-intermediate-can-dbc-signal-device-profile.md`](13-intermediate-can-dbc-signal-device-profile.md) | Intermediate | `help wanted`, `enhancement`, `device-profile` | Virtual CAN ECU profile & `cantools` DBC integration example |

@@ -249,6 +249,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BENCHMARKS.md`](do
 Thank you to everyone helping build VirtRig, including external contributors:
 - [@suirindo](https://github.com/suirindo) — MT-SICS wire-format edge-case conformance tests ([#8](https://github.com/WIKKIwk/VirtRig/pull/8))
 - [@qorud02](https://github.com/qorud02) — Modbus V1.1b3 quantity and LSB-first bit-packing boundary conformance tests ([#9](https://github.com/WIKKIwk/VirtRig/pull/9))
+- [@Tarun160706](https://github.com/Tarun160706) — CLI configuration validation diagnostics and 17 parametrized regression tests ([#22](https://github.com/WIKKIwk/VirtRig/pull/22))
 
 See the full [GitHub Contributors](https://github.com/WIKKIwk/VirtRig/graphs/contributors) list and [`CONTRIBUTING.md`](CONTRIBUTING.md) to get involved.
 

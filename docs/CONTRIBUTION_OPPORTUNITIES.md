@@ -1,7 +1,7 @@
 # Contribution Opportunities
 
-> **Last audited:** 2026-12-07 (`v0.6.0rc1` / Milestone 12).  
-> All **17 open community issues** below (`#3`–`#7` and `#10`–`#21`) are live on GitHub and reserved for external contributors—you do not need to modify VirtRig's simulation core to make a high-impact contribution.
+> **Last audited:** 2026-12-08 (`v0.6.0-rc.1` / `main`).  
+> All **16 open community issues** below (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`) are live on GitHub and reserved for external contributors—you do not need to modify VirtRig's simulation core to make a high-impact contribution.
 
 All contributions must follow VirtRig's engineering principles: **verify real problems first, reuse maintained Apache-2.0-compatible libraries before writing custom code, keep core dependencies minimal, never weaken OS security (Secure Boot / HVCI / SIP), and validate against real OS endpoints and independent clients.**
 
@@ -9,12 +9,13 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 
 ## Completed External Contributions
 
+- **Strict Configuration Validation & CLI Error Diagnostic Tests** — Completed by [@Tarun160706](https://github.com/Tarun160706) in [PR #22](https://github.com/WIKKIwk/VirtRig/pull/22) (closing [Issue #12](https://github.com/WIKKIwk/VirtRig/issues/12)).
 - **Modbus V1.1b3 Quantity & Bit-Packing Boundary Conformance Tests** — Completed by [@qorud02](https://github.com/qorud02) in [PR #9](https://github.com/WIKKIwk/VirtRig/pull/9) (closing [Issue #1](https://github.com/WIKKIwk/VirtRig/issues/1)).
 - **MT-SICS Precision, Unit & Negative-Weight Edge Tests** — Completed by [@suirindo](https://github.com/suirindo) in [PR #8](https://github.com/WIKKIwk/VirtRig/pull/8) (closing [Issue #2](https://github.com/WIKKIwk/VirtRig/issues/2)).
 
 ---
 
-## Open Beginner Issues (`good first issue` — 6 Live on GitHub)
+## Open Beginner Issues (`good first issue` — 5 Live on GitHub)
 
 | Issue | Skills | Summary & Local Spec |
 | :--- | :--- | :--- |
@@ -22,7 +23,6 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 | **[#4](https://github.com/WIKKIwk/VirtRig/issues/4)** | YAML, Modbus, Testing | Add synthetic Modbus energy meter YAML device profile (`CDAB` `FLOAT32`) ([spec](issues/04-good-first-energy-meter-yaml-profile.md)) |
 | **[#10](https://github.com/WIKKIwk/VirtRig/issues/10)** | YAML, Python, QA, Industrial | Add RS-232 / TCP industrial barcode scanner YAML profile & tests ([spec](issues/08-beginner-serial-barcode-scanner-yaml-profile.md)) |
 | **[#11](https://github.com/WIKKIwk/VirtRig/issues/11)** | YAML, Python, QA, Logistics | Add Zebra ZPL TCP port-9100 host-status (`~HI`/`~HS`) YAML profile ([spec](issues/09-beginner-zpl-label-printer-status-profile.md)) |
-| **[#12](https://github.com/WIKKIwk/VirtRig/issues/12)** | Python, QA, Pydantic | Expand strict config validation (`extra="forbid"`) & CLI diagnostic tests ([spec](issues/10-beginner-config-validation-and-error-diagnostics-tests.md)) |
 | **[#13](https://github.com/WIKKIwk/VirtRig/issues/13)** | Tech Docs, JSON, Research | Add verified schema `2.0` hardware catalog entries & recipes ([spec](issues/11-beginner-hardware-catalog-and-compatibility-recipes.md)) |
 
 ---
