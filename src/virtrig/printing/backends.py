@@ -1,0 +1,853 @@
+"""Pluggable print rendering backends (Pillow ZPL II & Epson ESC/POS rasterizers)."""
+
+from __future__ import annotations
+
+import html
+import textwrap
+import time
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Protocol
+
+from virtrig.printing.barcodes import (
+    render_1d_barcode,
+    render_datamatrix,
+    render_qr_code,
+    require_printing_extras,
+)
+from virtrig.printing.escpos_parser import (
+    EscPosBarcodeItem,
+    EscPosBitmapItem,
+    EscPosFeedItem,
+    EscPosLineItem,
+    EscPosQrItem,
+    parse_escpos,
+)
+from virtrig.printing.media import MediaConfig
+from virtrig.printing.models import (
+    DiagnosticSeverity,
+    RenderCompleteness,
+    RenderDiagnostic,
+    RenderedPage,
+    SecurityLimits,
+)
+from virtrig.printing.zpl_parser import (
+    ZplBarcodeElement,
+    ZplBitmapElement,
+    ZplBoxElement,
+    ZplCircleElement,
+    ZplLabel,
+    ZplTextElement,
+    parse_zpl,
+)
+
+
+class RenderBackend(Protocol):
+    """Protocol for pluggable local or external virtual print rendering backends."""
+
+    backend_name: str
+    language: str
+
+    def render(
+        self,
+        raw_bytes: bytes,
+        media: MediaConfig,
+        *,
+        limits: SecurityLimits | None = None,
+        include_pdf: bool = False,
+        include_svg: bool = False,
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        """Render raw printer command bytes into physical pages plus diagnostics."""
+        ...
+
+
+_UNICODE_FONT_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+)
+
+_BOLD_FONT_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+)
+
+
+_MONO_FONT_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "/System/Library/Fonts/Courier.ttc",
+    "C:/Windows/Fonts/consola.ttf",
+)
+
+_MONO_BOLD_FONT_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "C:/Windows/Fonts/consolab.ttf",
+)
+
+
+def _load_font(
+    size: int,
+    *,
+    bold: bool = False,
+    needs_unicode: bool = False,
+    monospace: bool = False,
+) -> Any:
+    """Load a scalable TrueType font safely, falling back to Pillow's built-in FreeType font."""
+    from PIL import ImageFont
+
+    clamped = max(8, min(240, int(size)))
+    if monospace:
+        candidates = _MONO_BOLD_FONT_CANDIDATES if bold else _MONO_FONT_CANDIDATES
+    else:
+        candidates = _BOLD_FONT_CANDIDATES if bold else _UNICODE_FONT_CANDIDATES
+    if monospace or bold or needs_unicode:
+        for path_str in candidates:
+            if Path(path_str).is_file():
+                try:
+                    return ImageFont.truetype(path_str, size=clamped)
+                except OSError:
+                    continue
+    return ImageFont.load_default(size=clamped)
+
+
+def _composite_bw(
+    canvas: Any,
+    patch: Any,
+    x: int,
+    y: int,
+    *,
+    reverse: bool = False,
+) -> None:
+    """Composite a grayscale ``L`` black-on-white ``patch`` onto ``canvas`` at ``(x, y)``."""
+    from PIL import ImageChops
+
+    pw, ph = patch.size
+    cw, ch = canvas.size
+    # Clip coordinates safely to canvas bounds
+    src_x0 = max(0, -x)
+    src_y0 = max(0, -y)
+    dst_x0 = max(0, x)
+    dst_y0 = max(0, y)
+    copy_w = min(pw - src_x0, cw - dst_x0)
+    copy_h = min(ph - src_y0, ch - dst_y0)
+    if copy_w <= 0 or copy_h <= 0:
+        return
+
+    src_crop = patch.crop((src_x0, src_y0, src_x0 + copy_w, src_y0 + copy_h))
+    dst_crop = canvas.crop((dst_x0, dst_y0, dst_x0 + copy_w, dst_y0 + copy_h))
+    if reverse:
+        # Invert canvas wherever patch has dark ink (< 128)
+        ink_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
+        inverted_dst = ImageChops.invert(dst_crop)
+        merged = dst_crop.copy()
+        merged.paste(inverted_dst, (0, 0), ink_mask)
+    else:
+        # Darken (thermal transfer deposits black ink onto white media)
+        merged = ImageChops.darker(dst_crop, src_crop)
+    canvas.paste(merged, (dst_x0, dst_y0))
+
+
+def _rotate_zpl_patch(patch: Any, orientation: str) -> Any:
+    """Apply ZPL field orientation: N=0, R=90 CW, I=180, B=270 CW."""
+    if orientation == "R":
+        return patch.rotate(-90, expand=True, fillcolor=255)
+    if orientation == "I":
+        return patch.rotate(180, expand=True, fillcolor=255)
+    if orientation == "B":
+        return patch.rotate(90, expand=True, fillcolor=255)
+    return patch
+
+
+def _is_clipped(
+    box: tuple[int, int, int, int],
+    printable: tuple[int, int, int, int],
+) -> bool:
+    left, top, right, bottom = box
+    p_left, p_top, p_right, p_bottom = printable
+    return left < p_left or top < p_top or right > p_right or bottom > p_bottom
+
+
+def _encode_png(image: Any, dpi: int) -> bytes:
+    buf = BytesIO()
+    image.save(buf, format="PNG", dpi=(dpi, dpi))
+    return buf.getvalue()
+
+
+def _encode_pdf(image: Any, dpi: int) -> bytes:
+    buf = BytesIO()
+    image.convert("RGB").save(buf, format="PDF", resolution=float(dpi))
+    return buf.getvalue()
+
+
+def _completeness_from_diagnostics(
+    diagnostics: list[RenderDiagnostic],
+    page_count: int,
+) -> RenderCompleteness:
+    if any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics) or page_count == 0:
+        return RenderCompleteness.FAILED
+    if any(
+        d.code
+        in (
+            "UNSUPPORTED_COMMAND",
+            "SECURITY_BLOCKED_COMMAND",
+            "BARCODE_RENDER_ERROR",
+            "MALFORMED_GF",
+            "MALFORMED_RASTER_IMAGE",
+            "UNTERMINATED_LABEL",
+        )
+        for d in diagnostics
+    ):
+        return RenderCompleteness.PARTIAL
+    return RenderCompleteness.COMPLETE
+
+
+class PillowZplBackend:
+    """Offline Apache-2.0-compatible ZPL II verified-subset rasterizer backed by Pillow."""
+
+    backend_name: str = "pillow-zpl"
+    language: str = "zpl"
+
+    def render(
+        self,
+        raw_bytes: bytes,
+        media: MediaConfig,
+        *,
+        limits: SecurityLimits | None = None,
+        include_pdf: bool = False,
+        include_svg: bool = False,
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        image_mod, _, _, _ = require_printing_extras()
+        from PIL import ImageDraw
+
+        sec = limits or SecurityLimits()
+        t_start = time.monotonic()
+        parsed = parse_zpl(raw_bytes, limits=sec)
+        diagnostics = list(parsed.diagnostics)
+
+        if not parsed.labels:
+            return [], diagnostics, RenderCompleteness.FAILED, 1
+
+        pages: list[RenderedPage] = []
+        total_copies = max(label.copies for label in parsed.labels)
+
+        for label in parsed.labels:
+            if time.monotonic() - t_start > sec.max_render_seconds:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="RENDER_TIMEOUT",
+                        message=(
+                            f"Rendering exceeded max_render_seconds ({sec.max_render_seconds}s)."
+                        ),
+                    )
+                )
+                break
+
+            page, page_diags = self._render_label(
+                label,
+                media=media,
+                limits=sec,
+                image_mod=image_mod,
+                image_draw_mod=ImageDraw,
+                include_pdf=include_pdf,
+                include_svg=include_svg,
+            )
+            diagnostics.extend(page_diags)
+            if page is not None:
+                pages.append(page)
+
+        completeness = _completeness_from_diagnostics(diagnostics, len(pages))
+        return pages, diagnostics, completeness, total_copies
+
+    def _render_label(
+        self,
+        label: ZplLabel,
+        *,
+        media: MediaConfig,
+        limits: SecurityLimits,
+        image_mod: Any,
+        image_draw_mod: Any,
+        include_pdf: bool,
+        include_svg: bool,
+    ) -> tuple[RenderedPage | None, list[RenderDiagnostic]]:
+        diags: list[RenderDiagnostic] = []
+        width_px = label.print_width_dots or media.width_dots
+        height_px = label.label_length_dots or media.height_dots
+
+        if width_px * height_px > limits.max_pixels:
+            diags.append(
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="RASTER_TOO_LARGE",
+                    message=(
+                        f"Requested label raster {width_px}x{height_px} exceeds "
+                        f"max_pixels ({limits.max_pixels})."
+                    ),
+                )
+            )
+            return None, diags
+
+        canvas = image_mod.new("L", (width_px, height_px), 255)
+        ox = media.origin_x_dots + media.mm_to_dots(media.margin_left_mm)
+        oy = media.origin_y_dots + media.mm_to_dots(media.margin_top_mm)
+        printable = (
+            media.mm_to_dots(media.margin_left_mm),
+            media.mm_to_dots(media.margin_top_mm),
+            max(1, width_px - media.mm_to_dots(media.margin_right_mm)),
+            max(1, height_px - media.mm_to_dots(media.margin_bottom_mm)),
+        )
+
+        clipped_any = False
+        extracted_texts: list[str] = []
+        element_boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+        svg_parts: list[str] = []
+        if include_svg:
+            svg_parts.append(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
+                f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
+                f'<rect width="100%" height="100%" fill="white"/>'
+            )
+
+        for elem in label.elements:
+            if isinstance(elem, ZplBoxElement):
+                x0 = ox + elem.x
+                y0 = oy + elem.y
+                w = max(1, elem.width)
+                h = max(1, elem.height)
+                t = max(1, min(elem.thickness, min(w, h)))
+                patch = image_mod.new("L", (w, h), 255)
+                draw = image_draw_mod.Draw(patch)
+                ink = 0 if elem.color == "B" else 255
+                radius = int((elem.rounding / 8.0) * (min(w, h) / 2.0)) if elem.rounding > 0 else 0
+                if t >= min(w, h):
+                    if radius > 0:
+                        draw.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=ink)
+                    else:
+                        draw.rectangle([0, 0, w - 1, h - 1], fill=ink)
+                else:
+                    if radius > 0:
+                        draw.rounded_rectangle(
+                            [0, 0, w - 1, h - 1], radius=radius, outline=ink, width=t
+                        )
+                    else:
+                        draw.rectangle([0, 0, w - 1, h - 1], outline=ink, width=t)
+                _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
+                box = (x0, y0, x0 + w, y0 + h)
+                element_boxes.append(("box", box))
+                if include_svg:
+                    fill = "black" if t >= min(w, h) and elem.color == "B" else "none"
+                    stroke = "black" if elem.color == "B" else "white"
+                    svg_parts.append(
+                        f'<rect x="{x0}" y="{y0}" width="{w}" height="{h}" '
+                        f'fill="{fill}" stroke="{stroke}" stroke-width="{t}" rx="{radius}"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^GB",
+                            message=(
+                                f"Graphic box {box} extends outside printable area {printable}."
+                            ),
+                        )
+                    )
+
+            elif isinstance(elem, ZplCircleElement):
+                x0 = ox + elem.x
+                y0 = oy + elem.y
+                d = max(3, elem.diameter)
+                t = max(1, min(elem.thickness, d // 2))
+                patch = image_mod.new("L", (d, d), 255)
+                draw = image_draw_mod.Draw(patch)
+                ink = 0 if elem.color == "B" else 255
+                draw.ellipse([0, 0, d - 1, d - 1], outline=ink, width=t)
+                _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
+                box = (x0, y0, x0 + d, y0 + d)
+                element_boxes.append(("circle", box))
+                if include_svg:
+                    r = d / 2.0
+                    svg_parts.append(
+                        f'<circle cx="{x0 + r:.1f}" cy="{y0 + r:.1f}" r="{r:.1f}" '
+                        f'fill="none" stroke="black" stroke-width="{t}"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^GC",
+                            message=f"Graphic circle {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, ZplBitmapElement):
+                x0 = ox + elem.x
+                y0 = oy + elem.y
+                bw = elem.bytes_per_row * 8
+                bh = elem.total_rows
+                if bw * bh > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="^GF",
+                            message=f"Bitmap {bw}x{bh} skipped due to pixel limit.",
+                        )
+                    )
+                    continue
+                patch = image_mod.new("L", (bw, bh), 255)
+                px = patch.load()
+                for row in range(bh):
+                    row_off = row * elem.bytes_per_row
+                    for byte_i in range(elem.bytes_per_row):
+                        idx = row_off + byte_i
+                        if idx >= len(elem.bitmap_bytes):
+                            break
+                        val = elem.bitmap_bytes[idx]
+                        for bit in range(8):
+                            if val & (0x80 >> bit):
+                                px[byte_i * 8 + bit, row] = 0
+                _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
+                box = (x0, y0, x0 + bw, y0 + bh)
+                element_boxes.append(("bitmap", box))
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^GF",
+                            message=f"Graphic bitmap {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, ZplTextElement):
+                extracted_texts.append(elem.text)
+                needs_uni = any(ord(c) > 127 for c in elem.text)
+                font = _load_font(
+                    elem.font_height,
+                    bold=(elem.font_name == "0"),
+                    needs_unicode=needs_uni,
+                )
+                lines = [elem.text]
+                if elem.block_width is not None:
+                    avg_char = max(4.0, elem.font_height * 0.55)
+                    chars_per_line = max(1, int(elem.block_width / avg_char))
+                    wrapped: list[str] = []
+                    for para in elem.text.split("\\&"):
+                        wrapped.extend(textwrap.wrap(para, width=chars_per_line) or [""])
+                    lines = wrapped[: elem.block_max_lines]
+
+                line_step = max(8, elem.font_height + elem.block_line_spacing)
+                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
+                widths = []
+                for ln in lines:
+                    bbox = measure_draw.textbbox((0, 0), ln, font=font)
+                    widths.append(max(1, bbox[2] - bbox[0]))
+                patch_w = max(elem.block_width or 1, max(widths, default=1) + 4)
+                patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
+
+                patch = image_mod.new("L", (patch_w, patch_h), 255)
+                draw = image_draw_mod.Draw(patch)
+                for l_idx, ln in enumerate(lines):
+                    lw = widths[l_idx]
+                    if elem.block_width and elem.block_align == "C":
+                        tx = max(0, (patch_w - lw) // 2)
+                    elif elem.block_width and elem.block_align == "R":
+                        tx = max(0, patch_w - lw)
+                    else:
+                        tx = 0
+                    draw.text((tx, l_idx * line_step), ln, fill=0, font=font)
+
+                rotated = _rotate_zpl_patch(patch, elem.orientation)
+                x0 = ox + elem.x
+                y0 = oy + elem.y - (rotated.height if elem.is_baseline else 0)
+                _composite_bw(canvas, rotated, x0, y0, reverse=elem.reverse)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append(("text", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<text x="{x0}" y="{y0 + elem.font_height}" '
+                        f'font-family="sans-serif" font-size="{elem.font_height}" '
+                        f'fill="black">{html.escape(elem.text)}</text>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^FD",
+                            message=f"Text {elem.text!r} box {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, ZplBarcodeElement):
+                extracted_texts.append(elem.data)
+                try:
+                    if elem.symbology == "qr":
+                        bc_img = render_qr_code(
+                            elem.data,
+                            scale=elem.magnification,
+                            error_correction=elem.error_correction,
+                        )
+                    elif elem.symbology == "datamatrix":
+                        bc_img = render_datamatrix(elem.data, scale=elem.magnification)
+                    else:
+                        bars = render_1d_barcode(
+                            elem.symbology,
+                            elem.data,
+                            module_width=elem.module_width,
+                            height_px=elem.height,
+                        )
+                        if elem.print_interpretation:
+                            hri_font = _load_font(max(12, min(22, elem.height // 3)))
+                            m_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
+                            tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
+                            tw, th = tb[2] - tb[0], tb[3] + 4
+                            total_w = max(bars.width, tw + 8)
+                            total_h = bars.height + th + 6
+                            bc_img = image_mod.new("L", (total_w, total_h), 255)
+                            d = image_draw_mod.Draw(bc_img)
+                            bx = (total_w - bars.width) // 2
+                            tx = (total_w - tw) // 2
+                            if elem.interpretation_above:
+                                d.text((tx, 2), elem.data, fill=0, font=hri_font)
+                                bc_img.paste(bars, (bx, th + 4))
+                            else:
+                                bc_img.paste(bars, (bx, 0))
+                                d.text((tx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                        else:
+                            bc_img = bars
+                except Exception as exc:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="BARCODE_RENDER_ERROR",
+                            command=f"barcode:{elem.symbology}",
+                            message=f"Failed to encode {elem.symbology} ({elem.data!r}): {exc}",
+                        )
+                    )
+                    continue
+
+                rotated = _rotate_zpl_patch(bc_img, elem.orientation)
+                x0 = ox + elem.x
+                y0 = oy + elem.y
+                _composite_bw(canvas, rotated, x0, y0, reverse=elem.reverse)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append((f"barcode:{elem.symbology}", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x0}" y="{y0}" width="{rotated.width}" '
+                        f'height="{rotated.height}" fill="none" stroke="#666" '
+                        f'stroke-dasharray="4 2"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command=f"barcode:{elem.symbology}",
+                            message=(
+                                f"Barcode {elem.symbology} box {box} extends outside "
+                                f"printable area {printable}."
+                            ),
+                        )
+                    )
+
+        svg_text: str | None = None
+        if include_svg:
+            svg_parts.append("</svg>")
+            svg_text = "\n".join(svg_parts)
+
+        dpi = media.effective_dpi
+        png_bytes = _encode_png(canvas, dpi)
+        pdf_bytes = _encode_pdf(canvas, dpi) if include_pdf else None
+        page = RenderedPage(
+            page_index=label.label_index,
+            width_px=width_px,
+            height_px=height_px,
+            dpi=dpi,
+            width_mm=media.dots_to_mm(width_px),
+            height_mm=media.dots_to_mm(height_px),
+            png_bytes=png_bytes,
+            pdf_bytes=pdf_bytes,
+            svg_text=svg_text,
+            clipped=clipped_any,
+            extracted_texts=tuple(extracted_texts),
+            element_boxes=tuple(element_boxes),
+        )
+        return page, diags
+
+
+class PillowEscPosBackend:
+    """Offline Apache-2.0-compatible Epson ESC/POS continuous-roll rasterizer."""
+
+    backend_name: str = "pillow-escpos"
+    language: str = "escpos"
+
+    def render(
+        self,
+        raw_bytes: bytes,
+        media: MediaConfig,
+        *,
+        limits: SecurityLimits | None = None,
+        include_pdf: bool = False,
+        include_svg: bool = False,
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        image_mod, _, _, _ = require_printing_extras()
+        from PIL import ImageDraw
+
+        sec = limits or SecurityLimits()
+        parsed = parse_escpos(raw_bytes, limits=sec)
+        diagnostics = list(parsed.diagnostics)
+        if not parsed.receipts:
+            return [], diagnostics, RenderCompleteness.FAILED, 1
+
+        width_px = media.width_dots
+        max_h_px = min(media.max_height_dots, max(100, sec.max_pixels // max(1, width_px)))
+        m_left = media.mm_to_dots(media.margin_left_mm)
+        m_right = media.mm_to_dots(media.margin_right_mm)
+        m_top = media.mm_to_dots(media.margin_top_mm)
+        m_bottom = media.mm_to_dots(media.margin_bottom_mm)
+        printable_w = max(32, width_px - m_left - m_right)
+        base_font_px = max(14, round(media.dots_per_mm * 2.5))  # ~20 px @ 203 DPI
+
+        pages: list[RenderedPage] = []
+
+        for receipt in parsed.receipts:
+            # Render onto a bounded tall scratch buffer, then crop to exact content height
+            scratch = image_mod.new("L", (width_px, max_h_px), 255)
+            draw = ImageDraw.Draw(scratch)
+            cursor_y = m_top
+            clipped_any = False
+            extracted: list[str] = []
+            boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+
+            for item in receipt.items:
+                if cursor_y >= max_h_px - m_bottom:
+                    clipped_any = True
+                    diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            message=f"Receipt content exceeded max height ({max_h_px} px).",
+                        )
+                    )
+                    break
+
+                if isinstance(item, EscPosFeedItem):
+                    cursor_y += item.dots + item.lines * (base_font_px + 6)
+
+                elif isinstance(item, EscPosLineItem):
+                    line_text = "".join(s.text for s in item.spans)
+                    extracted.append(line_text)
+                    # Measure each span to compute aligned starting x
+                    span_patches: list[tuple[Any, bool]] = []
+                    total_w = 0
+                    max_h = base_font_px + 4
+                    for span in item.spans:
+                        fsize = int(base_font_px * (0.8 if span.font_b else 1.0))
+                        needs_uni = any(ord(c) > 127 for c in span.text)
+                        font = _load_font(
+                            fsize,
+                            bold=span.bold,
+                            needs_unicode=needs_uni,
+                            monospace=True,
+                        )
+                        tb = draw.textbbox((0, 0), span.text or " ", font=font)
+                        sw = max(1, tb[2] - tb[0] + 2)
+                        sh = max(fsize + 4, tb[3] + 4)
+                        sp = image_mod.new("L", (sw, sh), 0 if span.invert else 255)
+                        sd = ImageDraw.Draw(sp)
+                        fg = 255 if span.invert else 0
+                        sd.text((0, 0), span.text, fill=fg, font=font)
+                        if span.underline > 0:
+                            uy = sh - 2
+                            sd.line([(0, uy), (sw, uy)], fill=fg, width=span.underline)
+                        if span.width_scale > 1 or span.height_scale > 1:
+                            sp = sp.resize(
+                                (sw * span.width_scale, sh * span.height_scale),
+                                resample=image_mod.Resampling.NEAREST,
+                            )
+                        span_patches.append((sp, span.invert))
+                        total_w += sp.width
+                        max_h = max(max_h, sp.height)
+
+                    if item.align == "center":
+                        start_x = m_left + max(0, (printable_w - total_w) // 2)
+                    elif item.align == "right":
+                        start_x = m_left + max(0, printable_w - total_w)
+                    else:
+                        start_x = m_left
+
+                    if total_w > printable_w:
+                        clipped_any = True
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="CONTENT_CLIPPED",
+                                message=(
+                                    f"Receipt line {line_text!r} ({total_w}px) exceeds "
+                                    f"printable width ({printable_w}px)."
+                                ),
+                            )
+                        )
+
+                    cur_x = start_x
+                    for sp, is_inv in span_patches:
+                        y_off = cursor_y + (max_h - sp.height)
+                        if is_inv:
+                            scratch.paste(sp, (cur_x, y_off))
+                        else:
+                            _composite_bw(scratch, sp, cur_x, y_off)
+                        cur_x += sp.width
+                    boxes.append(("text", (start_x, cursor_y, start_x + total_w, cursor_y + max_h)))
+                    cursor_y += max_h + 4
+
+                elif isinstance(item, EscPosBarcodeItem):
+                    extracted.append(item.data)
+                    try:
+                        bars = render_1d_barcode(
+                            item.symbology,
+                            item.data,
+                            module_width=item.module_width,
+                            height_px=item.height_dots,
+                        )
+                    except Exception as exc:
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="BARCODE_RENDER_ERROR",
+                                command=f"GS k ({item.symbology})",
+                                message=f"Failed to render ESC/POS barcode {item.data!r}: {exc}",
+                            )
+                        )
+                        continue
+                    bx = (
+                        m_left + max(0, (printable_w - bars.width) // 2)
+                        if item.align == "center"
+                        else (
+                            m_left + max(0, printable_w - bars.width)
+                            if item.align == "right"
+                            else m_left
+                        )
+                    )
+                    _composite_bw(scratch, bars, bx, cursor_y)
+                    b_end_y = cursor_y + bars.height
+                    if item.hri_position in (2, 3):
+                        hri_font = _load_font(max(12, base_font_px - 4))
+                        tb = draw.textbbox((0, 0), item.data, font=hri_font)
+                        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+                        draw.text(
+                            (m_left + max(0, (printable_w - tw) // 2), b_end_y + 2),
+                            item.data,
+                            fill=0,
+                            font=hri_font,
+                        )
+                        b_end_y += th + 6
+                    boxes.append(
+                        (f"barcode:{item.symbology}", (bx, cursor_y, bx + bars.width, b_end_y))
+                    )
+                    if bars.width > printable_w:
+                        clipped_any = True
+                    cursor_y = b_end_y + 8
+
+                elif isinstance(item, EscPosQrItem):
+                    extracted.append(item.data)
+                    try:
+                        qr_img = render_qr_code(
+                            item.data,
+                            scale=item.module_size,
+                            error_correction=item.error_correction,
+                        )
+                    except Exception as exc:
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="BARCODE_RENDER_ERROR",
+                                command="GS ( k",
+                                message=f"Failed to render ESC/POS QR code: {exc}",
+                            )
+                        )
+                        continue
+                    qx = (
+                        m_left + max(0, (printable_w - qr_img.width) // 2)
+                        if item.align == "center"
+                        else (
+                            m_left + max(0, printable_w - qr_img.width)
+                            if item.align == "right"
+                            else m_left
+                        )
+                    )
+                    _composite_bw(scratch, qr_img, qx, cursor_y)
+                    boxes.append(
+                        ("barcode:qr", (qx, cursor_y, qx + qr_img.width, cursor_y + qr_img.height))
+                    )
+                    cursor_y += qr_img.height + 10
+
+                elif isinstance(item, EscPosBitmapItem):
+                    bw = item.width_bytes * 8
+                    bh = item.height_dots
+                    bmp_img = image_mod.new("L", (bw, bh), 255)
+                    px = bmp_img.load()
+                    for row in range(bh):
+                        row_off = row * item.width_bytes
+                        for bi in range(item.width_bytes):
+                            val = item.bitmap_bytes[row_off + bi]
+                            for bit in range(8):
+                                if val & (0x80 >> bit):
+                                    px[bi * 8 + bit, row] = 0
+                    bx = (
+                        m_left + max(0, (printable_w - bw) // 2)
+                        if item.align == "center"
+                        else m_left
+                    )
+                    _composite_bw(scratch, bmp_img, bx, cursor_y)
+                    boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))
+                    cursor_y += bh + 6
+
+            final_h = min(max_h_px, max(64, cursor_y + m_bottom))
+            final_img = scratch.crop((0, 0, width_px, final_h))
+            if receipt.cut_performed:
+                # Draw subtle dashed paper-cut line at the bottom edge of the receipt
+                cd = ImageDraw.Draw(final_img)
+                for cx in range(0, width_px, 12):
+                    cd.line(
+                        [(cx, final_h - 2), (min(width_px, cx + 6), final_h - 2)],
+                        fill=160,
+                        width=1,
+                    )
+
+            dpi = media.effective_dpi
+            pages.append(
+                RenderedPage(
+                    page_index=receipt.receipt_index,
+                    width_px=width_px,
+                    height_px=final_h,
+                    dpi=dpi,
+                    width_mm=media.dots_to_mm(width_px),
+                    height_mm=media.dots_to_mm(final_h),
+                    png_bytes=_encode_png(final_img, dpi),
+                    pdf_bytes=_encode_pdf(final_img, dpi) if include_pdf else None,
+                    clipped=clipped_any,
+                    extracted_texts=tuple(extracted),
+                    element_boxes=tuple(boxes),
+                    cut_performed=receipt.cut_performed,
+                )
+            )
+
+        completeness = _completeness_from_diagnostics(diagnostics, len(pages))
+        return pages, diagnostics, completeness, 1

@@ -56,6 +56,8 @@ class ComponentRegistry:
         registry.register_protocol("modbus_rtu", lambda opts: ModbusRtuAdapter(opts))
         registry.register_protocol("mt_sics", lambda opts: MtSicsScaleAdapter(opts))
         registry.register_protocol("replay", lambda opts: ReplayProtocolAdapter(opts))
+        registry.register_protocol("zpl_printer", cls._create_zpl_printer)
+        registry.register_protocol("escpos_printer", cls._create_escpos_printer)
         for mode in (
             "delimiter",
             "length_prefix",
@@ -117,6 +119,18 @@ class ComponentRegistry:
             registry.discover_plugins()
         return registry
 
+    @staticmethod
+    def _create_zpl_printer(options: dict[str, Any]) -> ProtocolAdapter:
+        from virtrig.printing.adapters import ZplPrinterAdapter
+
+        return ZplPrinterAdapter(options)
+
+    @staticmethod
+    def _create_escpos_printer(options: dict[str, Any]) -> ProtocolAdapter:
+        from virtrig.printing.adapters import EscPosPrinterAdapter
+
+        return EscPosPrinterAdapter(options)
+
     def register_protocol(self, name: str, factory: ProtocolFactory) -> None:
         self._protocols[name] = factory
 
@@ -170,6 +184,9 @@ class ComponentRegistry:
     ) -> VirtualDevice:
         """Assemble a VirtualDevice from a validated ``DeviceConfig``."""
         protocol = self.create_protocol(config.protocol, config.protocol_options)
+        bind_fn = getattr(protocol, "bind_device_id", None)
+        if callable(bind_fn):
+            bind_fn(config.id)
         framing_cfg = config.framing if config.framing is not None else protocol.default_framing()
         framer = self.create_framer(framing_cfg)
         transport = self.create_transport(

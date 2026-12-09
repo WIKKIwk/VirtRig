@@ -42,6 +42,22 @@ jobs:
       - name: Run pytest (unit + real network integration + cleanup)
         run: uv run pytest -v
 
+  test-printing-extra:
+    name: Test Optional Printing Extra (ubuntu-latest / Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install Python 3.12
+        run: uv python install 3.12
+      - name: Install dev + optional printing dependencies
+        run: uv sync --dev --extra printing --python 3.12
+      - name: Run Virtual Printing Lab test suite & synthetic demos
+        run: |
+          uv run pytest tests/test_virtual_printing.py -v
+          uv run python examples/printing/erp_label_demo.py --dpi 203
+          uv run python examples/printing/pos_receipt_demo.py
+
   dependency-license-audit:
     name: Dependency & License Audit
     runs-on: ubuntu-latest

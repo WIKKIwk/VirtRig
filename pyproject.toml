@@ -51,6 +51,14 @@ dependencies = [
     "pymodbus>=3.7,<4",
 ]
 
+[project.optional-dependencies]
+printing = [
+    "pillow>=11.0,<14",
+    "python-barcode>=0.15,<1",
+    "segno>=1.6,<2",
+    "zxing-cpp>=2.3,<4",
+]
+
 [project.urls]
 Homepage = "https://github.com/WIKKIwk/VirtRig"
 Repository = "https://github.com/WIKKIwk/VirtRig"
@@ -121,3 +129,7 @@ packages = ["virtrig"]
 module = ["tests.*"]
 disallow_untyped_defs = false
 disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+module = ["barcode", "barcode.*", "segno", "segno.*", "zxingcpp", "zxingcpp.*", "PIL", "PIL.*"]
+ignore_missing_imports = true
