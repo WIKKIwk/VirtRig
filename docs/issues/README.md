@@ -38,3 +38,6 @@ These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../
 | Draft | Spec File | Difficulty | Recommended Labels | Focus |
 | :--- | :--- | :--- | :--- | :--- |
 | Draft 20 | [`20-intermediate-telegraf-modbus-app-compat.md`](20-intermediate-telegraf-modbus-app-compat.md) | Intermediate | `help wanted`, `testing`, `documentation`, `modbus` | Unmodified InfluxData Telegraf `inputs.modbus` compatibility, coalescing & timeout recovery against `v0.6.0` |
+| Draft 21 | [`21-intermediate-tspl2-label-printer-backend.md`](21-intermediate-tspl2-label-printer-backend.md) | Intermediate | `help wanted`, `enhancement`, `protocol`, `printing` | TSC TSPL / TSPL2 parser & Pillow rendering backend (`tspl_printer`) |
+| Draft 22 | [`22-intermediate-binarykits-zpl-reference-backend.md`](22-intermediate-binarykits-zpl-reference-backend.md) | Intermediate | `help wanted`, `enhancement`, `testing`, `printing` | Optional `.NET` `BinaryKits.Zpl` external subprocess reference renderer & diff suite |
+| Draft 23 | [`23-beginner-printing-media-presets-and-epl2-profile.md`](23-beginner-printing-media-presets-and-epl2-profile.md) | Beginner | `good first issue`, `help wanted`, `enhancement`, `printing` | Additional industrial media presets and ZPL/ESC-POS command coverage tests |

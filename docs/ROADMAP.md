@@ -157,7 +157,15 @@
 
 ---
 
-## 17. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 17. Milestone 17 — Virtual Printing Lab (Completed)
+
+- [x] **Printer Ecosystem & Renderer Research (`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`, `docs/research/PRINT_RENDERER_COMPARISON.md`, `ADR-0007`):** Separated command languages, document formats, raster formats, transports, and job-management protocols; audited permissive vs. copyleft renderers; selected zero-core-bloat optional extra `virtrig[printing]` (`pillow`, `python-barcode`, `segno`, `zxing-cpp`).
+- [x] **Optional Printing Subsystem MVP (`src/virtrig/printing/`, `tests/test_virtual_printing.py`):** Implemented stateful `zpl_printer` (ZPL II subset -> PNG/PDF/SVG) and `escpos_printer` (Epson ESC/POS subset -> continuous roll PNG/PDF + `DLE EOT 1..4`), physical media presets (`30x20`–`A4`, `203`/`300`/`600` DPI), independent `zxing-cpp` decoding across 6 symbologies, explicit clipping & unsupported-command diagnostics, security bounds, bounded `PrintJobStore`, `PrintAssertions`, and read-only loopback `PrintJobInspectorServer`.
+- [x] **Industrial Demos, External Client Interop, & Hardware Hub (`examples/printing/`, `docs/portal/hardware-hub/virtual-printing-lab.md`, `docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md`):** Verified synthetic `50x70 mm` ERP label & `80 mm` POS receipt workflows, unmodified `python-escpos==3.1` & `simple-zpl2==0.3.0` TCP interop, rendering benchmarks, golden reference PNGs, and 3 local contributor drafts (`docs/issues/21`–`23`) while preserving Issue #11 and Issue #5 untouched.
+
+---
+
+## 18. Next Recommended Steps (Requires Maintainer Action / Approval)
 
 - [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
