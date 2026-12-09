@@ -1,0 +1,117 @@
+name: Application Compatibility (Third-Party)
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Application compatibility suite to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - nodered
+          - homeassistant
+          - fuxa
+      repeats:
+        description: "Number of consecutive runs per suite (1-3)"
+        required: true
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-compat-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  app-compat:
+    name: App Compat (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [nodered, homeassistant, fuxa]
+    if: inputs.suite == 'all' || inputs.suite == matrix.suite
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python runtimes
+        run: |
+          uv python install 3.12
+          if [ "${{ matrix.suite }}" = "homeassistant" ]; then
+            uv python install 3.14
+          fi
+
+      - name: Set up Node.js 22
+        if: matrix.suite == 'nodered' || matrix.suite == 'fuxa'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Provision isolated environment (${{ matrix.suite }})
+        run: |
+          START_TS=$(date +%s)
+          python3 scripts/app_compat/run.py "${{ matrix.suite }}" \
+            --cache-dir "${RUNNER_TEMP}/virtrig-app-compat-cache" \
+            --provision-only
+          END_TS=$(date +%s)
+          echo "PROVISION_SECONDS=$((END_TS - START_TS))" >> "$GITHUB_ENV"
+          du -sh "${RUNNER_TEMP}/virtrig-app-compat-cache"/* | tee "${RUNNER_TEMP}/cache-sizes.txt"
+
+      - name: Execute compatibility suite (${{ matrix.suite }})
+        run: |
+          mkdir -p "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}"
+          /usr/bin/time -v -o "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}/resource-usage.txt" \
+            python3 scripts/app_compat/run.py "${{ matrix.suite }}" \
+              --cache-dir "${RUNNER_TEMP}/virtrig-app-compat-cache" \
+              --artifacts-dir "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}" \
+              --repeats "${{ inputs.repeats }}" \
+              --timeout-seconds 120
+
+      - name: Sanitize and summarize artifacts (${{ matrix.suite }})
+        if: always()
+        run: |
+          ART_DIR="${RUNNER_TEMP}/artifacts/${{ matrix.suite }}"
+          if [ -d "$ART_DIR" ]; then
+            python3 -c 'import re, sys; from pathlib import Path; root = Path(sys.argv[1]); pats = [(re.compile(r"/home/[A-Za-z0-9._-]+/"), "<HOME>/"), (re.compile(r"/Users/[A-Za-z0-9._-]+/"), "<HOME>/")]; [p.write_text(re.sub(pats[1][0], pats[1][1], re.sub(pats[0][0], pats[0][1], p.read_text(encoding="utf-8", errors="replace"))), encoding="utf-8") for p in root.rglob("*") if p.is_file() and p.suffix in (".log", ".txt", ".xml", ".json")]' "$ART_DIR"
+            echo "### ${{ matrix.suite }} Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Provision time: \`${PROVISION_SECONDS:-?}s\`" >> "$GITHUB_STEP_SUMMARY"
+            if [ -f "${RUNNER_TEMP}/cache-sizes.txt" ]; then
+              echo "- Cache disk footprint:" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              cat "${RUNNER_TEMP}/cache-sizes.txt" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -f "$ART_DIR/resource-usage.txt" ]; then
+              MAX_RSS=$(grep -i "Maximum resident set size" "$ART_DIR/resource-usage.txt" | awk -F: '{print $2}' | xargs || true)
+              ELAPSED=$(grep -i "Elapsed (wall clock)" "$ART_DIR/resource-usage.txt" | awk -F': ' '{print $2}' | xargs || true)
+              echo "- Execution wall clock: \`${ELAPSED:-?}\`" >> "$GITHUB_STEP_SUMMARY"
+              echo "- Peak RSS (runner process): \`${MAX_RSS:-?} KiB\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -f "$ART_DIR/summary.json" ]; then
+              echo '```json' >> "$GITHUB_STEP_SUMMARY"
+              cat "$ART_DIR/summary.json" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+      - name: Upload sanitized test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-compat-${{ matrix.suite }}
+          path: ${{ runner.temp }}/artifacts/${{ matrix.suite }}
+          retention-days: 7
+          if-no-files-found: ignore
