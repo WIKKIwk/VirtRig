@@ -1,0 +1,11 @@
+{
+  "name": "FUXA",
+  "repository": "https://github.com/frangoteam/FUXA",
+  "tag": "v1.3.6",
+  "version": "1.3.6-3098",
+  "commit": "56f9703520a5983b1d446c4e587e1c74ae2b97d7",
+  "tarball_url": "https://github.com/frangoteam/FUXA/archive/56f9703520a5983b1d446c4e587e1c74ae2b97d7.tar.gz",
+  "tarball_sha256": "e60667e584cddd1957f6f2e2cefaa30637fb8d5a9a917047d6653b3775aed9db",
+  "modbus_driver_package": "modbus-serial",
+  "modbus_driver_version": "8.0.19"
+}

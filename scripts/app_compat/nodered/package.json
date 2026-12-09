@@ -1,0 +1,10 @@
+{
+  "name": "virtrig-nodered-app-compat",
+  "private": true,
+  "description": "Isolated version-pinned Node-RED environment for VirtRig v0.6.0 compatibility tests",
+  "dependencies": {
+    "node-red": "5.0.10",
+    "node-red-contrib-modbus": "5.62.1",
+    "node-red-node-serialport": "2.1.1"
+  }
+}

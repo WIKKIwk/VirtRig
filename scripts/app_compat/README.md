@@ -1,0 +1,47 @@
+# Third-Party Application Compatibility Suites (`scripts/app_compat/`)
+
+Reproducible, automated integration suites verifying the **published PyPI `virtrig==0.6.0` package** against unmodified third-party industrial and automation applications over real local TCP sockets and POSIX PTY serial endpoints.
+
+## Design Principles
+
+- **Published package verification:** Every test asserts `virtrig==0.6.0` is imported from an isolated `site-packages` virtual environment (never the editable repository working tree).
+- **Zero upstream modifications:** No source edits, no `virtrig` imports, and no monkey-patching inside any external application.
+- **Version-pinned isolated environments:** Managed via standard package managers (`uv`, `npm`) and SHA-256 checksum verification (`fuxa/manifest.json`) inside `.cache/app_compat/` (gitignored).
+- **Deterministic synchronization:** Uses bounded readiness and state polling (`poll_until`) instead of blind fixed sleeps, with guaranteed process-group and PTY symlink teardown.
+
+## Applications & Execution Modes
+
+| Suite | Application & Exact Pins | Execution Mode | Protocols & Transports |
+| :--- | :--- | :--- | :--- |
+| `nodered` | Node-RED `5.0.10`, `node-red-contrib-modbus@5.62.1`, `node-red-node-serialport@2.1.1` | **Full application server** (`node-red` CLI + HTTP runtime) | `modbus_tcp` (`tcp`), `mt_sics` (`pty`, LF `\n` framing) |
+| `homeassistant` | Home Assistant Core `2026.12.1`, `pymodbus==3.13.1`, `modbus-connection[tmodbus]==4.12.8`, `tmodbus==1.1.0` | **Headless Core component bootstrap** (`homeassistant.bootstrap.async_from_config_dict` in an isolated Python 3.14 process, without `home-assistant-frontend` / `default_config` extras) | `modbus_tcp` (`tcp`: `FLOAT32` `CDAB`, `UINT16`, Coil `verify: {}`) |
+| `fuxa` | FUXA `v1.3.6-3098` (`56f9703520`), `modbus-serial@8.0.19` | **Full application server** (`node main.js` Web SCADA/HMI + native REST API) | `modbus_tcp` (`tcp`: `Float32` `ABCD`, `UInt16`, Coil) + `modbus_rtu` (`pty`) |
+
+## Prerequisites
+
+- **OS:** Linux or macOS (`pty` tests require POSIX; Windows cannot run POSIX PTY suites).
+- **Tools on `PATH`:** `python3` (3.9+), `uv` (provisions Python `3.12` and `3.14`), `node` (`v22.x`) & `npm`, `curl`, `tar`.
+- **Network access:** Needed on first run to fetch `virtrig==0.6.0`, npm packages, Home Assistant wheels, and the SHA-256-verified FUXA tarball into `.cache/app_compat/`. Subsequent runs reuse the local cache automatically.
+
+## Commands
+
+Run a single application suite:
+
+```bash
+python3 scripts/app_compat/run.py nodered
+python3 scripts/app_compat/run.py homeassistant
+python3 scripts/app_compat/run.py fuxa
+```
+
+Run all three suites, optionally with repeated runs and sanitized log/JSON artifacts:
+
+```bash
+python3 scripts/app_compat/run.py all
+python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-app-compat
+```
+
+Force clean re-provisioning of cached environments:
+
+```bash
+python3 scripts/app_compat/run.py all --reprovision
+```
