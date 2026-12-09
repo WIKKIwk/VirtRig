@@ -35,7 +35,12 @@ async def test_pytest_async_harness_fixture_with_all_profiles(
     virtrig_harness: Callable[..., Any],
 ) -> None:
     """Verifies all standalone YAML profiles load, start, and answer real TCP requests."""
-    for name in ("generic_tcp.yaml", "modbus_tcp.yaml", "mt_sics_scale.yaml"):
+    for name in (
+        "generic_tcp.yaml",
+        "modbus_tcp.yaml",
+        "modbus_energy_meter.yaml",
+        "mt_sics_scale.yaml",
+    ):
         cfg = EngineConfig.from_file(PROFILES_DIR / name)
         assert len(cfg.devices) == 1
 
@@ -144,3 +149,51 @@ def test_sync_harness_thread_safe_state_events_and_disconnect(
         matched = sim.assert_event_occurred("frame.received", device_id="temp-sensor", min_count=5)
         assert len(matched) >= 5
         assert sim.disconnect_clients("temp-sensor") == 1
+
+
+async def test_modbus_energy_meter_profile_real_tcp(
+    virtrig_harness: Callable[..., Any],
+) -> None:
+    """Verifies FLOAT32 ABCD/CDAB meter reads and read-only calibration protection."""
+    import math
+
+    from pymodbus.exceptions import ModbusIOException
+
+    sim: SimulationHarness = await virtrig_harness(PROFILES_DIR / "modbus_energy_meter.yaml")
+    host, port = sim.get_address("energy-meter-1")
+    client = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+    assert await client.connect()
+    try:
+        rd_input = await client.read_input_registers(0, count=8, device_id=1)
+        assert not rd_input.isError()
+
+        voltage = client.convert_from_registers(
+            rd_input.registers[0:2], data_type=client.DATATYPE.FLOAT32, word_order="big"
+        )
+        current = client.convert_from_registers(
+            rd_input.registers[2:4], data_type=client.DATATYPE.FLOAT32, word_order="big"
+        )
+        power = client.convert_from_registers(
+            rd_input.registers[4:6], data_type=client.DATATYPE.FLOAT32, word_order="little"
+        )
+        frequency = client.convert_from_registers(
+            rd_input.registers[6:8], data_type=client.DATATYPE.FLOAT32, word_order="big"
+        )
+        assert isinstance(voltage, float) and math.isclose(voltage, 230.5, rel_tol=1e-4)
+        assert isinstance(current, float) and math.isclose(current, 12.4, rel_tol=1e-4)
+        assert isinstance(power, float) and math.isclose(power, 2858.2, rel_tol=1e-4)
+        assert isinstance(frequency, float) and math.isclose(frequency, 50.0, rel_tol=1e-4)
+
+        wr_rw = await client.write_register(10, 5, device_id=1)
+        assert not wr_rw.isError()
+        rd_rw = await client.read_holding_registers(10, count=1, device_id=1)
+        assert not rd_rw.isError()
+        assert rd_rw.registers == [5]
+
+        for ro_addr in (0, 1, 2):
+            wr_ro = await client.write_register(ro_addr, 999, device_id=1)
+            assert not isinstance(wr_ro, ModbusIOException)
+            assert wr_ro.isError()
+            assert getattr(wr_ro, "exception_code", None) == 2
+    finally:
+        client.close()

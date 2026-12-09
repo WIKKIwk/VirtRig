@@ -1,0 +1,63 @@
+# Synthetic Modbus TCP single-phase energy meter profile
+# Protocol: Modbus TCP (MODBUS Application Protocol Specification V1.1b3)
+# Run locally: virtrig run examples/profiles/modbus_energy_meter.yaml
+#
+# Synthetic register map (no proprietary vendor table):
+# - Input registers (FC 0x04):
+#     0..1: Voltage (V), FLOAT32 ABCD
+#     2..3: Current (A), FLOAT32 ABCD
+#     4..5: Active power (W), FLOAT32 CDAB (word-swapped)
+#     6..7: Grid frequency (Hz), FLOAT32 ABCD
+# - Holding registers (FC 0x03 / 0x06 / 0x10):
+#     0:    Calibration CT ratio, UINT16 (read-only -> 0x02 on write)
+#     1..2: Calibration gain factor, FLOAT32 ABCD (read-only -> 0x02 on write)
+#     10:   Demand integration interval (min), UINT16 (read/write)
+#     12..13: Meter identifier, STRING (read-only -> 0x02 on write)
+#
+# Unsupported: vendor-proprietary function codes (65-72, 100-110),
+# Modbus RTU/serial framing, and Modbus Security over TLS.
+
+seed: 42
+devices:
+  - id: energy-meter-1
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5021
+    protocol_options:
+      unit_ids: [1]
+      typed_input_registers:
+        - address: 0
+          data_type: float32
+          value: 230.5
+          order: ABCD
+        - address: 2
+          data_type: float32
+          value: 12.4
+          order: ABCD
+        - address: 4
+          data_type: float32
+          value: 2858.2
+          order: CDAB
+        - address: 6
+          data_type: float32
+          value: 50.0
+          order: ABCD
+      typed_holding_registers:
+        - address: 0
+          data_type: uint16
+          value: 1000
+          read_only: true
+        - address: 1
+          data_type: float32
+          value: 1.0
+          order: ABCD
+          read_only: true
+        - address: 10
+          data_type: uint16
+          value: 1
+        - address: 12
+          data_type: string
+          value: "EM01"
+          read_only: true
