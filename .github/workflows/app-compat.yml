@@ -38,8 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [nodered, homeassistant, fuxa]
-    if: inputs.suite == 'all' || inputs.suite == matrix.suite
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["nodered","homeassistant","fuxa"]' || format('["{0}"]', inputs.suite)) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
