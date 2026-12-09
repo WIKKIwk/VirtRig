@@ -149,7 +149,15 @@
 
 ---
 
-## 16. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 16. Milestone 16 — Reproducible Application Testing (Completed)
+
+- [x] **Milestone 15 Evidence Audit & Documentation Corrections (`docs/audits/APPLICATION_COMPATIBILITY_REPORT.md`, `docs/portal/hardware-hub/applications.md`):** Audited prior findings, distinguished full server execution (Node-RED, FUXA) from headless Core component execution (Home Assistant Core), removed unverified Linux claims pending CI dispatch, and documented omitted upstream pins (`modbus-connection[tmodbus]==4.12.8` and FUXA `modbus-serial@8.0.19`).
+- [x] **Isolated Version-Pinned Automated Suites (`scripts/app_compat/`):** Built `python3 scripts/app_compat/run.py {nodered|homeassistant|fuxa|all}` testing published PyPI `virtrig==0.6.0` with readiness/state polling, bidirectional writes, timeout/outage fault injection, stale-value/`unavailable` detection, full end-to-end Node-RED LF (`\n`) MT-SICS PTY verification, and clean process/symlink teardown (`9 / 9` repeated passes, `0` flakes).
+- [x] **Manual Least-Privilege CI Workflow (`.github/workflows/app-compat.yml`):** Added a separate `workflow_dispatch` matrix workflow (`permissions: contents: read`, `timeout-minutes: 20`, resource telemetry, sanitized artifacts) keeping routine contributor PR checks fast.
+
+---
+
+## 17. Next Recommended Steps (Requires Maintainer Action / Approval)
 
 - [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.

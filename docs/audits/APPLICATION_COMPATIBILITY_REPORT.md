@@ -120,3 +120,38 @@ Every friction point encountered during live execution was traced directly to up
 1. **VirtRig `v0.6.0` works out of the box** with unmodified Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6` across Modbus TCP, Modbus RTU over POSIX PTY, and MT-SICS over POSIX PTY—including live state changes, bidirectional writes, timeout injection, forced disconnects, and automatic reconnection.
 2. **Real applications expose real integration nuances** (FUXA coalesced reads vs. strict PLC register maps, Home Assistant `verify: {}` and `swap: word`, Node-RED `\n` serial framing, FUXA stale-value caching on timeout) that self-authored mock tests never catch.
 3. **Justified New Community Contribution Opportunity:** Testing Go-based telemetry collectors (`InfluxData Telegraf inputs.modbus` and `Prometheus modbus_exporter`, especially Telegraf's documented Modbus transaction-ID / coalescing edge cases) is drafted locally in [`docs/issues/20-intermediate-telegraf-modbus-app-compat.md`](../issues/20-intermediate-telegraf-modbus-app-compat.md) (not opened remotely without maintainer approval).
+
+---
+
+## 5. Milestone 16 Audit & Reproducible Automation Update (`2026-12-09`)
+
+### 5.1 Audit of Milestone 15 Evidence & Resolved Inconsistencies
+
+Auditing the Milestone 15 reports and regenerating the environments from scratch uncovered five evidence/documentation gaps that are now explicitly resolved:
+
+1. **Missing reproducible automation:** Milestone 15 ran ad-hoc commands in temporary directories that were discarded after execution. All three suites are now codified in [`scripts/app_compat/`](../../scripts/app_compat/) with pinned dependency manifests, SHA-256 tarball verification (`fuxa/manifest.json`), isolated PyPI `virtrig==0.6.0` verification, readiness/state polling, and deterministic process + PTY cleanup.
+2. **Node-RED LF (`\n`) framing verification scope:** In Milestone 15 §2.1, the 6-scenario run used `newline: "\\r\\n"` (which exhibited `\n` bleed-over on subsequent messages and `reply: '\n'` on timeout because `node-red-node-serialport@2.1.1` `25-serial.js` L549 checks only `c === splitc[0]`), while the `newline: "\\n"` check was run only in an ad-hoc snippet against a default `0.00 g` scale. Milestone 16 now verifies `newline: "\\n"` end-to-end inside `scripts/app_compat/nodered/test_nodered.py`: initial `S\r\n` -> `'S S      42.50 g\r\n'`, live weight update -> `'S S      88.25 g\r\n'`, consecutive read -> `'S S      88.25 g\r\n'` (zero leftover bytes), `drop_response` -> `{'reply': None, 'status': 'ERR_TIMEOUT'}` (zero leftover `\n`), and recovery -> `'S S      91.75 g\r\n'`.
+3. **Full application vs. headless component execution:** Milestone 15's Hardware Hub table did not distinguish execution modes. Documentation now explicitly classifies **Node-RED** (`node-red` server) and **FUXA** (`node main.js` SCADA server) as **full application server execution**, and **Home Assistant Core** (`homeassistant.bootstrap.async_from_config_dict` in an isolated Python `3.14` process) as **headless Core component execution** (because full `hass --skip-pip` without `home-assistant-frontend` + `default_config` wheels such as `numpy`, `haffmpeg`, and `aiohasupervisor` enters `recovery_mode`).
+4. **Unverified Linux OS claim:** Milestone 15's table noted `*(Linux compatible)*` before executing on Linux. The compatibility matrix now states `macOS arm64` as locally verified (`3 / 3` repeats) and references the manually triggered Linux CI workflow [`.github/workflows/app-compat.yml`](../../.github/workflows/app-compat.yml) (`ubuntu-latest`) separately until executed.
+5. **Omitted upstream install details:** Re-provisioning from scratch confirmed two required upstream installation steps omitted from Milestone 15 notes:
+   - Home Assistant `modbus` requires `modbus-connection[tmodbus]==4.12.8` (including the `[tmodbus]` extra, which installs `serialx==1.15.1`), not bare `modbus-connection==4.12.8`.
+   - FUXA `v1.3.6-3098` loads `modbus-serial@8.0.19` as an optional plugin (`server/runtime/plugins/index.js` L294), requiring `npm install --no-save modbus-serial@8.0.19` inside `server/`.
+
+### 5.2 Reproducible Suite Execution & Repeated-Run Reliability (`macOS arm64`)
+
+Command executed:
+
+```bash
+python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-m16-artifacts
+```
+
+| Suite | Execution Mode | Isolated Cache Footprint | Runs Passed | Min / Median / Max Duration | Orphan Processes / Leaked PTY Symlinks / Artifact Path Leaks |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`nodered`** (`5.0.10`) | Full server (`node-red`) | `131 MB` | **3 / 3** | `5.92s` / `6.80s` / `7.24s` | `0` / `0` / `0` |
+| **`homeassistant`** (`2026.12.1`) | Headless Core bootstrap | `628 MB` | **3 / 3** | `15.35s` / `15.44s` / `31.99s` *(cold `.pyc` on Run 1)* | `0` / n/a / `0` |
+| **`fuxa`** (`v1.3.6-3098`) | Full server (`node main.js`) | `315 MB` | **3 / 3** | `21.44s` / `21.50s` / `21.76s` | `0` / `0` / `0` |
+| **`virtrig==0.6.0` runner venv** | Isolated PyPI `site-packages` | `22 MB` | **9 / 9 total** | Cold provision (all 4 envs): `44.81s` | `0` / `0` / `0` |
+
+### 5.3 Manual CI Integration Architecture
+
+Added [`.github/workflows/app-compat.yml`](../../.github/workflows/app-compat.yml) as a separate, manually triggered (`workflow_dispatch`) workflow rather than a mandatory PR check (~1.1 GB of third-party runtimes should not block routine contributor PRs). The workflow enforces `permissions: contents: read`, zero secrets, bounded `timeout-minutes: 20` per matrix job (`nodered`, `homeassistant`, `fuxa`), `/usr/bin/time -v` + `du -sh` resource telemetry, and sanitized log/JUnit/JSON artifact uploads (`retention-days: 7`).
