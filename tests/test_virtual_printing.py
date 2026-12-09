@@ -168,7 +168,7 @@ class TestZplRenderingAndBarcodes:
             "^XA\n"
             "^CI28\n"
             "^FO10,10^GB380,44,44^FS\n"
-            "^FO20,20^FR^A0N,22,22^FDHeader O'zbekiston 24.5°C^FS\n"
+            "^FO20,22^FR^A0N,16,16^FDHeader O'zbekiston 24.5°C^FS\n"
             "^FO20,70^FB360,2,2,C^A0N,18,18^FDCentered Block Text^FS\n"
             "^FO300,130^A0R,20,20^FDROT90^FS\n"
             "^FO20,130^GC40,3,B^FS\n"
