@@ -1,8 +1,8 @@
 # Honest Public Adoption Baseline
 
-**Snapshot Date:** 2026-12-08 (UTC, updated after `v0.6.0` stable release & GitHub Pages public launch)  
+**Snapshot Date:** 2026-12-09 (UTC, updated during Milestone 15 Real-World Application Compatibility)  
 **Repository:** <https://github.com/WIKKIwk/VirtRig>  
-**Documentation Portal:** <https://wikkiwk.github.io/VirtRig/> (live HTTPS via GitHub Pages Actions; `73` canonical pages)  
+**Documentation Portal:** <https://wikkiwk.github.io/VirtRig/> (live HTTPS via GitHub Pages Actions; `74` canonical pages)  
 **PyPI Project:** <https://pypi.org/project/virtrig/>  
 **Latest Published Stable Release:** **`v0.6.0`** (`pip install virtrig`, published `2026-12-08` via OIDC Run `#47973850066`; supersedes `v0.6.0-rc.1`; previous stable `v0.5.0`)
 
@@ -29,7 +29,7 @@ VirtRig is a newly published public repository (created `2026-12-05T06:32:14Z`, 
 | Metric | Observed Value | Interpretation / Attribution |
 | :--- | :---: | :--- |
 | Stars | `2` (`WIKKIwk`, `oydin-din-din`) | `1` external star (`@oydin-din-din`) |
-| Forks | `4` (`suirindo/VirtRig`, `qorud02/VirtRig`, `Tarun160706/VirtRig`, `oydin-din-din/VirtRig`) | **4 confirmed external forks** (`3` resulted in merged PRs `#8`, `#9`, `#22`) |
+| Forks | `5` (`suirindo/VirtRig`, `qorud02/VirtRig`, `Tarun160706/VirtRig`, `oydin-din-din/VirtRig`, `yousseffaouzi/VirtRig`) | **5 confirmed external forks** (`3` resulted in merged PRs `#8`, `#9`, `#22`; `@yousseffaouzi` volunteered on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4) on `2026-12-09`) |
 | Watchers (`subscribers_count`) | `1` | Maintainer subscription (`WIKKIwk`) |
 | Total Contributors | `4` (`WIKKIwk`, `qorud02`, `suirindo`, `Tarun1607-TT` / `@Tarun160706`) | **3 confirmed unique external contributors** |
 | External Merged PRs | `3` (`#8`, `#9`, `#22`) | All independently verified through `13/13` CI and merged cleanly |

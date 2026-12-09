@@ -141,9 +141,18 @@
 
 ---
 
-## 15. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 15. Milestone 15 — Real-World Application Compatibility (Completed)
 
+- [x] **Real-World Industrial Application Survey (`docs/research/REAL_WORLD_APPLICATIONS.md`):** Audited 11 maintained open-source industrial/automation applications (Node-RED, Home Assistant Core, FUXA, Telegraf, Prometheus `modbus_exporter`, ThingsBoard Gateway, `mbpoll`, `cantools`/`can-utils`, Serial Studio, `tio`, openHAB) with live versions, licenses, and verified upstream GitHub issue evidence.
+- [x] **Unmodified Third-Party Application Verification (`docs/audits/APPLICATION_COMPATIBILITY_REPORT.md`):** Independently executed **Node-RED `5.0.10`** (`node-red-contrib-modbus@5.62.1` + `node-red-node-serialport@2.1.1`), **Home Assistant Core `2026.12.1`** (`homeassistant.components.modbus`), and **FUXA `v1.3.6-3098`** (`modbus-serial@8.0.19`) against **published PyPI `virtrig==0.6.0`** with zero source-code edits, zero VirtRig imports, and zero monkey-patching across `16 / 16` live scenarios (Modbus TCP, Modbus RTU over POSIX PTY, MT-SICS over POSIX PTY, live state changes, bidirectional writes, `drop_response`, forced disconnects, and automatic reconnection).
+- [x] **Evidence-Driven Gap Analysis & Hardware Hub Extension (`docs/portal/hardware-hub/applications.md`):** Classified 7 observed real-world integration nuances by root cause (application vs. OS vs. configuration alignment; zero VirtRig protocol defects uncovered), published reproducible application integration recipes in the Hardware Hub, and staged local draft `docs/issues/20-intermediate-telegraf-modbus-app-compat.md` while preserving all 16 open community issues.
+
+---
+
+## 16. Next Recommended Steps (Requires Maintainer Action / Approval)
+
+- [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
-- [ ] **Review & Optionally Publish Community Technical Drafts:** Review the 5 drafts in `docs/research/ORGANIC_ADOPTION_STRATEGY.md` and post any approved items manually.
+- [ ] **Review & Optionally Publish Community Technical Drafts & Local Draft 20:** Review the 5 drafts in `docs/research/ORGANIC_ADOPTION_STRATEGY.md` and `docs/issues/20-intermediate-telegraf-modbus-app-compat.md`.
 - [ ] **Community Support:** Review external contributor PRs on the `16` open community issues (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`).
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
