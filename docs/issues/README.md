@@ -30,3 +30,11 @@ These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../
 | [#19](https://github.com/WIKKIwk/VirtRig/issues/19) *(Open)* | [`17-advanced-windows11-signed-vcom-verification.md`](17-advanced-windows11-signed-vcom-verification.md) | Advanced | `help wanted`, `testing`, `documentation` | Windows 11 Secure Boot + HVCI signed VCOM verification |
 | [#20](https://github.com/WIKKIwk/VirtRig/issues/20) *(Open)* | [`18-advanced-linux-dummy-hcd-usb-cdc-acm-discovery.md`](18-advanced-linux-dummy-hcd-usb-cdc-acm-discovery.md) | Advanced | `help wanted`, `testing`, `documentation` | Linux `dummy_hcd` Level 3 USB CDC ACM discovery & hotplug |
 | [#21](https://github.com/WIKKIwk/VirtRig/issues/21) *(Open)* | [`19-advanced-ble-gatt-virtualization-bumble-prototype.md`](19-advanced-ble-gatt-virtualization-bumble-prototype.md) | Advanced | `help wanted`, `enhancement`, `architecture`, `protocol` | Optional BLE GATT virtualization plugin (`virtrig[bluetooth]` + Bumble) |
+
+---
+
+## Local Staged Drafts (Awaiting Maintainer Review — Not Yet Published on GitHub)
+
+| Draft | Spec File | Difficulty | Recommended Labels | Focus |
+| :--- | :--- | :--- | :--- | :--- |
+| Draft 20 | [`20-intermediate-telegraf-modbus-app-compat.md`](20-intermediate-telegraf-modbus-app-compat.md) | Intermediate | `help wanted`, `testing`, `documentation`, `modbus` | Unmodified InfluxData Telegraf `inputs.modbus` compatibility, coalescing & timeout recovery against `v0.6.0` |

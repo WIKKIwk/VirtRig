@@ -16,5 +16,8 @@ Every recipe below is backed by an **existing, automated, verified VirtRig imple
 | [Record, Redact & Replay](record-and-replay.md) | `replay` + `--record` / `import-trace` | `v0.5.0` | Linux, macOS, Windows |
 | [Fault Injection Scenarios](fault-injection.md) | Transport, Protocol & State Faults | `v0.5.0` | Linux, macOS, Windows |
 
+!!! tip "Connecting Existing Industrial Software?"
+    See **[Real-World Application Compatibility](../hardware-hub/applications.md)** for verified zero-code-change recipes connecting unmodified **Node-RED `5.0.10`**, **Home Assistant Core `2026.12.1`**, and **FUXA SCADA `v1.3.6`** to published `virtrig==0.6.0`.
+
 !!! note "Looking for More Device Profiles?"
     Additional community profiles (Modbus energy meter [#4](https://github.com/WIKKIwk/VirtRig/issues/4), RS-232 barcode scanner [#10](https://github.com/WIKKIwk/VirtRig/issues/10), ZPL port-9100 printer [#11](https://github.com/WIKKIwk/VirtRig/issues/11), virtual CAN ECU with DBC [#15](https://github.com/WIKKIwk/VirtRig/issues/15)) are intentionally reserved for external contributors. See [Contribute to Hardware Hub](../contributing/hardware-hub.md).

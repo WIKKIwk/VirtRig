@@ -23,6 +23,7 @@ nav = [
   ]},
   { "Hardware Hub" = [
     { "Catalog & Filter (35 Providers)" = "hardware-hub/index.md" },
+    { "Application Compatibility (3 Verified)" = "hardware-hub/applications.md" },
     { "Serial & Virtual COM" = "hardware-hub/categories/serial.md" },
     { "CAN Bus & SocketCAN" = "hardware-hub/categories/can.md" },
     { "Ethernet & Networking" = "hardware-hub/categories/network.md" },

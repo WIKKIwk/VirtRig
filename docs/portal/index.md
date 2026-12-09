@@ -49,6 +49,7 @@ You do not need to modify VirtRig's core engine to contribute. Add a declarative
 ## Explore the Portal
 
 - **[Hardware Hub (35 Providers)](hardware-hub/index.md)** — Filter by category, OS, capability level (`L1`/`L2`/`L3`), verification status, and privileges.
+- **[Real-World Application Compatibility](hardware-hub/applications.md)** — Verified integration recipes for unmodified Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA SCADA `v1.3.6` against published `virtrig==0.6.0`.
 - **[Verified Device Recipes](recipes/index.md)** — Copy-paste YAML profiles, independent clients, and failure simulations for Modbus TCP/RTU, MT-SICS scales, POSIX PTY, External Serial, Linux SocketCAN, and Replay.
 - **[Guides & Reference](reference/protocols.md)** — Protocols, transports, fault injection, `pytest` fixtures, CLI, Python SDK, cross-language interop, and industrial ERP/MES integration.
 - **[Community & Project](contributing/index.md)** — Open issues, architecture ADRs, security boundaries, release notes, and local preview instructions.
