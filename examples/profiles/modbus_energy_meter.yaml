@@ -1,0 +1,39 @@
+# Synthetic single-phase Modbus TCP energy meter; not a vendor register map.
+# Run locally: virtrig run examples/profiles/modbus_energy_meter.yaml
+# Addresses are zero-based; each FLOAT32 occupies two 16-bit registers.
+# Static illustrative measurements, not a physical power-system model.
+seed: 42
+devices:
+  - id: energy-meter
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5020
+    protocol_options:
+      unit_ids: [1]
+      typed_input_registers:
+        - address: 0  # RMS voltage (V)
+          data_type: float32
+          value: 230.0
+          order: ABCD
+        - address: 2  # RMS current (A)
+          data_type: float32
+          value: 5.0
+          order: CDAB
+        - address: 4  # Frequency (Hz)
+          data_type: float32
+          value: 50.0
+          order: ABCD
+      typed_holding_registers:
+        - address: 10  # Active power (W), illustrative power factor 0.8
+          data_type: float32
+          value: 920.0
+          order: CDAB
+          read_only: true
+        - address: 100  # Calibration gain (dimensionless)
+          data_type: float32
+          value: 1.0
+          order: ABCD
+      # Protect both words of the calibration value.
+      read_only_holding_registers: [100, 101]
