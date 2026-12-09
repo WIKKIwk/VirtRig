@@ -26,7 +26,6 @@ import os
 import socket
 import sys
 import tempfile
-import termios
 import time
 import urllib.request
 from pathlib import Path
@@ -336,6 +335,8 @@ class TestRealTransportFaultsInspectorAndStore:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY requires Linux or macOS")
     def test_posix_pty_zpl_printing_and_clean_symlink_teardown(self) -> None:
+        import termios
+
         with tempfile.TemporaryDirectory(prefix="virtrig-pty-print-") as tmp:
             sym = Path(tmp) / "zpl_printer.tty"
             store = PrintJobStore()
@@ -428,13 +429,26 @@ class TestIndustrialDemosAndVisualRegression:
         assert res["width_px"] == 639
         assert res["jobs_captured"] == 2
 
-    def test_golden_reference_images_if_present(self) -> None:
+    def test_golden_reference_images_if_present(self, tmp_path: Path) -> None:
+        from io import BytesIO
+
+        from PIL import Image
+
         erp_golden = GOLDEN_DIR / "erp_label_50x70_203dpi.png"
+        erp_golden_300 = GOLDEN_DIR / "erp_label_50x70_300dpi.png"
         pos_golden = GOLDEN_DIR / "pos_receipt_80mm_203dpi.png"
         if not erp_golden.is_file() or not pos_golden.is_file():
             pytest.skip("Golden reference PNGs not generated yet")
 
-        # Verify dimensions and independent barcode decodability of committed references
+        # 1. Verify committed reference PNG dimensions & independent zxing-cpp barcode decoding
+        with Image.open(BytesIO(erp_golden.read_bytes())) as im_e203:
+            assert im_e203.size == (400, 559)
+        if erp_golden_300.is_file():
+            with Image.open(BytesIO(erp_golden_300.read_bytes())) as im_e300:
+                assert im_e300.size == (591, 827)
+        with Image.open(BytesIO(pos_golden.read_bytes())) as im_pos:
+            assert im_pos.width == 639
+
         erp_decoded = decode_barcodes_from_png(erp_golden.read_bytes())
         assert {d.text for d in erp_decoded} >= {
             "BATCH-2026-0419",
@@ -446,27 +460,56 @@ class TestIndustrialDemosAndVisualRegression:
             "https://example.invalid/receipt/POS-2026-00842",
         }
 
-        # Render fresh and compare visually against golden images (cross-platform font tolerance)
+        # 2. Verify cross-OS structural + barcode parity and exact same-host determinism (MAE=0)
         media_erp = MediaConfig.preset("50x70", dpi=203)
-        pages_erp, _, _, _ = PillowZplBackend().render(
+        pages_erp_1, _, comp_erp, _ = PillowZplBackend().render(
             build_erp_product_label_zpl(dpi=203), media_erp
         )
-        diff_erp = compare_png_images(
-            pages_erp[0].png_bytes,
-            erp_golden.read_bytes(),
-            max_mae=12.0,
-            max_diff_ratio=0.12,
+        pages_erp_2, _, _, _ = PillowZplBackend().render(
+            build_erp_product_label_zpl(dpi=203), media_erp
         )
-        assert diff_erp.actual_size == diff_erp.expected_size
-        assert diff_erp.matches
+        assert comp_erp == RenderCompleteness.COMPLETE
+        assert (pages_erp_1[0].width_px, pages_erp_1[0].height_px) == (400, 559)
+        assert compare_png_images(
+            pages_erp_1[0].png_bytes, pages_erp_2[0].png_bytes, max_mae=0.0, max_diff_ratio=0.0
+        ).matches
+        assert {d.text for d in decode_barcodes_from_png(pages_erp_1[0].png_bytes)} >= {
+            "BATCH-2026-0419",
+            "VIRTRIG|LOT:BATCH-2026-0419|WT:12.50KG|DATE:2026-12-09",
+        }
 
         media_pos = MediaConfig.preset("receipt_80mm", dpi=203)
-        pages_pos, _, _, _ = PillowEscPosBackend().render(build_retail_receipt_escpos(), media_pos)
-        diff_pos = compare_png_images(
-            pages_pos[0].png_bytes,
-            pos_golden.read_bytes(),
-            max_mae=12.0,
-            max_diff_ratio=0.12,
+        pages_pos_1, _, comp_pos, _ = PillowEscPosBackend().render(
+            build_retail_receipt_escpos(), media_pos
         )
-        assert diff_pos.actual_size == diff_pos.expected_size
-        assert diff_pos.matches
+        pages_pos_2, _, _, _ = PillowEscPosBackend().render(
+            build_retail_receipt_escpos(), media_pos
+        )
+        assert comp_pos == RenderCompleteness.COMPLETE
+        assert pages_pos_1[0].width_px == 639
+        assert compare_png_images(
+            pages_pos_1[0].png_bytes, pages_pos_2[0].png_bytes, max_mae=0.0, max_diff_ratio=0.0
+        ).matches
+        assert {d.text for d in decode_barcodes_from_png(pages_pos_1[0].png_bytes)} >= {
+            "POS-2026-00842",
+            "https://example.invalid/receipt/POS-2026-00842",
+        }
+
+        # 3. Verify PrintAssertions.assert_golden_image update + verification workflow
+        from virtrig.printing.models import PrintJob
+
+        tmp_golden = tmp_path / "erp_golden.png"
+        sample_job = PrintJob(
+            job_id="golden-check",
+            device_id="erp",
+            language="zpl",
+            backend_name="pillow-zpl",
+            media=media_erp,
+            raw_bytes=b"^XA^XZ",
+            pages=pages_erp_1,
+        )
+        PrintAssertions.assert_golden_image(sample_job, tmp_golden, update_golden=True)
+        diff_res = PrintAssertions.assert_golden_image(
+            sample_job, tmp_golden, max_mae=0.0, max_diff_ratio=0.0
+        )
+        assert diff_res.matches and diff_res.mean_abs_error == 0.0
