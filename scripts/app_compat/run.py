@@ -87,7 +87,7 @@ def _is_provisioned(env_dir: Path, expected_fingerprint: str) -> bool:
         return False
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
-        return data.get("fingerprint") == expected_fingerprint
+        return bool(data.get("fingerprint") == expected_fingerprint)
     except Exception:
         return False
 

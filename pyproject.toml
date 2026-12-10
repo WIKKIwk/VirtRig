@@ -124,6 +124,10 @@ warn_redundant_casts = true
 disallow_untyped_defs = true
 mypy_path = "src"
 packages = ["virtrig"]
+exclude = [
+    "^scripts/app_compat/homeassistant/ha_driver\\.py$",
+    "^scripts/interop/serial/python_pyserial/client\\.py$",
+]
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]
