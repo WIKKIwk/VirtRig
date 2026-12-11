@@ -2,7 +2,7 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-09
+> **Last updated:** 2026-12-11
 
 ---
 
@@ -17,6 +17,10 @@
     - `virtrig-0.6.0-py3-none-any.whl` (`125,824` B): `bd4a82f21c1cdaf41dc39b3c94416acf0cc9c3edc188538f22f0870f353fa0a1`
     - `virtrig-0.6.0.tar.gz` (`477,639` B): `653a79a069c7dc7061fa5bb432e380a0a15c040e30ba976d347fc9c1928d0b16`
   - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_6_0.md`](docs/audits/RELEASE_VERIFICATION_V0_6_0.md) (`pip install virtrig` → `0.6.0`, `35` schema `2.0` catalog providers, runtime/SDK validation parity fix `f72e111`, Modbus TCP, MT-SICS PTY, external `SerialPortTransport`, `pytest11` `Mode.STRICT` `2/2`, and live upgrades `0.5.0` → `0.6.0` and `0.6.0rc1` → `0.6.0`).
+- **Milestone 19 Driverless Virtual Network Printing (`src/virtrig/printing/ipp.py`, `document_renderer.py`, `virtrig[printing-ipp]`, `ADR-0008`):**
+  - Completed upstream driverless IPP ecosystem research and provider comparison (`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`, `docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md`) covering IPP (`RFC 8010/8011`), IPP Everywhere (`PWG 5100.14`), CUPS `ippeveprinter`, PWG `ippsample`, `PAPPL`, `LPrint`, OpenPrinting Printer Applications, `pyipp`, `pypdfium2`, PWG Raster (`PWG 5102.4`), and DNS-SD/mDNS security boundaries.
+  - Added optional `virtrig[printing-ipp]` extra (`pillow>=11.0,<14`, `pypdfium2>=5.0,<6` — `0` core dependency changes, `0` OSV CVEs) plus `VirtualIppPrinter` wrapping upstream Apache-2.0 **CUPS `ippeveprinter`** with strictly loopback binding (`-n localhost` -> `127.0.0.1` + `[::1]` verified via `lsof`), `-r off` (mDNS disabled by default), `--no-web-forms`, generated PPD (`A4`, `A5`, `Letter`, `Legal`, custom sizes, color/monochrome, duplex), and process-isolated PDFium/Pillow/PWG-Raster document rendering feeding directly into `PrintJobStore`, `PrintAssertions`, and read-only `PrintJobInspectorServer` (preserving Issues `#5` & `#11` and Drafts `21`–`23` untouched).
+  - Verified live against CUPS `v2.3.4` `ipptool` (`get-printer-attributes.test`, `create-job.test`, `Print-Job`, `Create-Job` + `Send-Document`, `Cancel-Job`, `MEDIA_OUT` fault + recovery, `set_unavailable()` outage + same-port recovery) and unmodified **`pyipp==0.17.2`** (`33 / 33` passes across `3` repeated runs, `0` flakes, `0` orphan processes; `44.7 ms` in-process / `397.2 ms` isolated subprocess for 3-page A4 PDF @ 150 DPI), published `docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`, synthetic 3-page reference PDF & portal previews, and updated Hardware Hub Virtual Printing Lab docs.
 - **Milestone 17 Virtual Printing Lab (`src/virtrig/printing/`, `virtrig[printing]`, `ADR-0007`, `docs/portal/hardware-hub/virtual-printing-lab.md`):**
   - Completed primary-source printer ecosystem and open-source renderer research (`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`, `docs/research/PRINT_RENDERER_COMPARISON.md`) and documented modular architecture in `docs/decisions/ADR-0007-virtual-printing-lab-architecture.md` while strictly preserving community-reserved [Issue #11](https://github.com/WIKKIwk/VirtRig/issues/11) and [Issue #5](https://github.com/WIKKIwk/VirtRig/issues/5).
   - Built optional `virtrig[printing]` extra (`pillow==13.0.0`, `python-barcode==0.16.1`, `segno==1.6.6`, `zxing-cpp==3.2.1` — `0` core runtime dependency additions, `0` OSV vulnerabilities, `100%` permissive offline wheels) providing stateful `zpl_printer` (ZPL II subset -> PNG/PDF/SVG) and `escpos_printer` (Epson ESC/POS subset -> dynamic roll PNG/PDF + `DLE EOT 1..4` real-time status) over real TCP and POSIX PTY transports.

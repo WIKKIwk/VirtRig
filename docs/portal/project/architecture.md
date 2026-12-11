@@ -1,5 +1,5 @@
 ---
-description: "Headless asyncio architecture of VirtRig: transports, framing codecs, seeded fault injection, protocol adapters, DeviceStateStore, EventBus, and ADRs 0001-0006."
+description: "Headless asyncio architecture of VirtRig: transports, framing codecs, seeded fault injection, protocol adapters, DeviceStateStore, EventBus, and ADRs 0001-0008."
 ---
 # Architecture & Decision Records
 
@@ -37,3 +37,5 @@ Unmodified Client App (Python / Rust / Go / Node.js / C / C# / Java)
 - [`ADR-0004`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0004-control-api-architecture.md) — Optional localhost HTTP/JSON Control API proposal ([Issue #5](https://github.com/WIKKIwk/VirtRig/issues/5))
 - [`ADR-0005`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0005-virtual-hardware-provider-architecture.md) — Virtual Hardware Provider architecture
 - [`ADR-0006`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0006-documentation-portal-architecture.md) — Documentation portal & Hardware Hub architecture (Zensical + `catalog.json` generator)
+- [`ADR-0007`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md) — Virtual Printing Lab architecture (`virtrig[printing]` ZPL II & Epson ESC/POS)
+- [`ADR-0008`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md) — Driverless Virtual Network Printing via upstream CUPS `ippeveprinter` and process-isolated PDFium rendering (`virtrig[printing-ipp]`)

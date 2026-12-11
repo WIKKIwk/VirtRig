@@ -1,5 +1,5 @@
 ---
-description: "VirtRig Virtual Printing Lab: optional offline ZPL II and Epson ESC/POS virtual printers with exact physical media dimensions, PNG/PDF/SVG rendering, independent barcode verification, and fault simulation."
+description: "VirtRig Virtual Printing Lab: optional offline ZPL II, Epson ESC/POS, and driverless IPP virtual printers with exact physical media dimensions, PNG/PDF/SVG rendering, independent barcode verification, and fault simulation."
 ---
 # Virtual Printing Lab
 
@@ -13,15 +13,25 @@ description: "VirtRig Virtual Printing Lab: optional offline ZPL II and Epson ES
 ## Install Optional Printing Support
 
 ```bash
+# Industrial thermal label & receipt printing (ZPL II + Epson ESC/POS)
 pip install "virtrig[printing]"
+
+# Driverless network IPP & PDF / PWG Raster document rendering
+pip install "virtrig[printing-ipp]"
+
+# Both thermal and driverless IPP printing
+pip install "virtrig[printing,printing-ipp]"
 ```
 
-| Optional Package | Tested Version | License | Role in Virtual Printing Lab |
-| :--- | :---: | :--- | :--- |
-| **`pillow`** | `13.0.0` | `MIT-CMU` | Monochrome raster compositing, scalable FreeType fonts, PNG & PDF export |
-| **`python-barcode`** | `0.16.1` | `MIT` | Pure-Python 1D barcode encoding (Code 128, Code 39, EAN-13, UPC-A) |
-| **`segno`** | `1.6.6` | `BSD-3-Clause` | Pure-Python ISO/IEC 18004 QR Code encoding |
-| **`zxing-cpp`** | `3.2.1` | `Apache-2.0` | Data Matrix encoding + **independent C++ barcode decoder** for automated assertions |
+| Optional Extra | Package | Tested Version | License | Role in Virtual Printing Lab |
+| :--- | :--- | :---: | :--- | :--- |
+| `printing`, `printing-ipp` | **`pillow`** | `13.0.0` | `MIT-CMU` | Raster compositing, scalable FreeType fonts, monochrome conversion, PNG & PDF export |
+| `printing` | **`python-barcode`** | `0.16.1` | `MIT` | Pure-Python 1D barcode encoding (Code 128, Code 39, EAN-13, UPC-A) |
+| `printing` | **`segno`** | `1.6.6` | `BSD-3-Clause` | Pure-Python ISO/IEC 18004 QR Code encoding |
+| `printing` | **`zxing-cpp`** | `3.2.1` | `Apache-2.0` | Data Matrix encoding + **independent C++ barcode decoder** for automated assertions |
+| `printing-ipp` | **`pypdfium2`** | `5.15.2` | `Apache-2.0 / BSD-3-Clause` | Offline Google PDFium page rasterizer, exact MediaBox dimension reader, and text extractor |
+
+For live **IPP** endpoints (`VirtualIppPrinter`), VirtRig reuses upstream Apache-2.0 **CUPS `ippeveprinter`** instead of reinventing an IPP server stack (preinstalled on macOS at `/usr/bin/ippeveprinter`; install `sudo apt-get install cups-ipp-utils` on Debian/Ubuntu Linux).
 
 ---
 
@@ -33,8 +43,9 @@ VirtRig distinguishes **verified subsets** from full manufacturer firmware emula
 | :--- | :--- | :--- | :--- | :--- |
 | **`zpl_printer`** (ZPL II subset) | `PillowZplBackend` (`PNG`, `PDF`, `SVG`) | `^XA`/`^XZ`, `^PW`, `^LL`, `^LH`, `^FO`, `^FT`, `^CF`, `^A` (`N`/`R`/`I`/`B`), `^FD`, `^FS`, `^FB`, `^FH`, `^FR`, `^GB`, `^GC`, `^GF` (`A`/`B`), `^BY`, `^BC` (Code 128), `^B3` (Code 39), `^BE` (EAN-13), `^BU` (UPC-A), `^BQ` (QR Code), `^BX` (Data Matrix), `^PQ`, `^CI28` (UTF-8), `^FX` | Raw TCP (`127.0.0.1`), POSIX PTY, unmodified **`simple-zpl2==0.3.0`** | Approximates Zebra fonts with FreeType; host-file commands (`^DF`/`^XG`/`^XF`) rejected for isolation; does not emulate Link-OS firmware or physical printhead burn. |
 | **`escpos_printer`** (Epson ESC/POS subset) | `PillowEscPosBackend` (`PNG`, `PDF`) | `ESC @`, `ESC a` (align), `ESC E` (bold), `ESC -` (underline), `ESC M`, `ESC !`, `GS !` (size), `GS B` (invert), `ESC d`/`LF`/`ESC J` (feed), `ESC t` (codepages), `GS v 0` (raster bitmap), `GS h`/`GS w`/`GS H`/`GS k` (Code 128, Code 39, EAN-13, UPC-A), `GS ( k` (QR Code), `GS V` (cut), `DLE EOT 1..4` (real-time status) | Raw TCP (`127.0.0.1`), POSIX PTY, unmodified **`python-escpos==3.1`** (`Network`) | Dynamic continuous roll height capped by `max_height_mm`; does not emulate model-specific EEPROM NV logos or hardware cutter micro-timing. |
+| **`VirtualIppPrinter`** (IPP 2.0 via upstream CUPS `ippeveprinter`) | Process-isolated **`pypdfium2`** (`PDF`) + **`pwg_raster`** (`RaS2`) + **`Pillow`** (`PNG`/`JPEG`/`text/plain`) | `Get-Printer-Attributes`, `Validate-Job`, `Print-Job`, `Create-Job`, `Send-Document`, `Cancel-Job`, `Get-Job-Attributes`, `Get-Jobs`; `A4`, `A5`, `Letter`, `Legal`, custom media; portrait/landscape; color/monochrome; duplex; simulated faults & outages | Loopback IPP (`ipp://localhost:<port>/ipp/print`), CUPS `ipptool` (`2.3.4`), unmodified **`pyipp==0.17.2`** | `ippeveprinter` is POSIX-native (macOS/Linux; WSL2/container on Windows). `application/postscript` rejected safely (no Ghostscript). Does **not** claim PWG IPP Everywhere™ certification or auto-register OS queues. |
 
-> **Out of Scope for Built-in Renderers:** TSPL2, EPL2, CPCL, HP PCL 5/6, PostScript, PDF Direct Printing, and OS-native USB/IPP driver enumeration. For IPP Everywhere workflows, pair VirtRig with Apache-2.0 external providers such as PWG `ippsample` (`ippserver`), `PAPPL`, or `LPrint` listed in the [Hardware Hub](index.md).
+> **Out of Scope for Built-in Renderers:** TSPL2, EPL2, CPCL, HP PCL 5/6, PostScript execution, and automatic OS printer queue mutation / LAN mDNS broadcast (mDNS is disabled by default via `-r off`).
 
 ---
 
@@ -50,7 +61,8 @@ Supported presets (`MediaConfig.preset(name, dpi=...)`) plus arbitrary custom mi
 | `100x150` | `100 × 150 mm` | Gap label (`3 mm`) | `799 × 1199` | `1181 × 1772` | `2362 × 3543` |
 | `receipt_58mm` | `58 mm` roll (`48 mm` printable) | Continuous receipt | `464 × dynamic` | `685 × dynamic` | `1370 × dynamic` |
 | `receipt_80mm` | `80 mm` roll (`72 mm` printable) | Continuous receipt | `639 × dynamic` | `945 × dynamic` | `1890 × dynamic` |
-| `a4` / `a5` | `210 × 297 mm` / `148 × 210 mm` | Cut sheet | `1678 × 2374` / `1183 × 1678` | `2480 × 3508` / `1748 × 2480` | *(clamped by `max_pixels`)* |
+| `a4` / `a5` | `210 × 297 mm` / `148 × 210 mm` | Cut sheet (`iso_a4_210x297mm`, `iso_a5_148x210mm`) | `1678 × 2374` / `1183 × 1678` | `2480 × 3508` / `1748 × 2480` | *(clamped by `max_pixels`)* |
+| `letter` / `legal` | `215.9 × 279.4 mm` / `215.9 × 355.6 mm` | Cut sheet (`na_letter_8.5x11in`, `na_legal_8.5x14in`) | `1725 × 2233` / `1725 × 2842` | `2550 × 3300` / `2550 × 4200` | *(clamped by `max_pixels`)* |
 
 ---
 
@@ -80,6 +92,50 @@ uv run --extra printing python examples/printing/pos_receipt_demo.py --out /tmp/
 ```
 
 ![Synthetic 80mm ESC/POS Retail Receipt at 203 DPI](../assets/printing/pos_receipt_80mm_203dpi.png)
+
+### 3. Driverless IPP Multi-Page ERP Dispatch Packet (`A4 Portrait` + `A4 Landscape` + `Monochrome`, `150 DPI`)
+
+Submitted live over `ipp://localhost:<port>/ipp/print` to `VirtualIppPrinter` (CUPS `ippeveprinter`), rasterized in an isolated PDFium worker subprocess, and verified with exact PDF `/MediaBox` dimensions (`595.28 × 841.89 pt` = `210.0 × 297.0 mm`):
+
+```bash
+uv run --extra printing-ipp python examples/printing/ipp_document_workflow.py
+```
+
+| `Page 1 — A4 Color Invoice` (`1241 × 1754 px`) | `Page 3 — A4 Landscape QA Cert` (`1754 × 1241 px`) | `Page 1 — Monochrome Mode` (`L`, `1241 × 1754 px`) |
+| :---: | :---: | :---: |
+| ![IPP A4 Color Invoice Page 1](../assets/printing/ipp_a4_invoice_page1_150dpi.png) | ![IPP A4 Landscape QA Page 3](../assets/printing/ipp_a4_landscape_qa_page3_150dpi.png) | ![IPP A4 Monochrome Invoice Page 1](../assets/printing/ipp_a4_invoice_mono_150dpi.png) |
+
+#### Driverless IPP Capability Levels (Honest OS Boundaries)
+
+| Level | Description | Support & Security Model |
+| :---: | :--- | :--- |
+| **L1** | Explicit printer URI (`ipp://localhost:<port>/ipp/print`) | **Verified live** with CUPS `ipptool` (`2.3.4`) and `pyipp==0.17.2` on macOS; loopback-only (`127.0.0.1` + `[::1]`), `-r off`, `--no-web-forms`, zero host privileges. Supported on Linux with `cups-ipp-utils`. |
+| **L2** | Standard OS queue registration (`lpadmin -m everywhere` or Windows Inbox IPP Class Driver) | **User opt-in only.** VirtRig never mutates host OS printer queues or installs drivers automatically. |
+| **L3** | Automatic LAN mDNS/DNS-SD discovery (`_ipp._tcp`) | **Disabled by default** (`enable_mdns=False` -> `-r off`) to prevent exposing virtual test printers on shared networks. |
+
+#### Quick Driverless IPP Python Snippet
+
+```python
+from virtrig.printing import IppPrinterConfig, PrintAssertions, PrinterStatus, PrintJobStore, VirtualIppPrinter
+
+store = PrintJobStore()
+cfg = IppPrinterConfig(
+    printer_name="VirtRig Office IPP",
+    default_media="a4",
+    supported_media=("a4", "a5", "letter", "legal"),
+    render_dpi=150,
+    enable_mdns=False,          # Loopback-only, no LAN mDNS broadcast
+    isolate_render_process=True, # Untrusted PDFs rendered in bounded child process
+)
+
+with VirtualIppPrinter(cfg, store=store) as printer:
+    print("Send IPP jobs to:", printer.uri)  # ipp://localhost:<port>/ipp/print
+    # Simulate paper-out fault or complete network outage, then recover:
+    printer.set_status(PrinterStatus.MEDIA_OUT)
+    printer.set_status(PrinterStatus.READY)
+    printer.set_unavailable(True)
+    printer.set_unavailable(False)
+```
 
 ---
 
@@ -137,7 +193,7 @@ with PrintJobInspectorServer(store, host="127.0.0.1", port=8765) as inspector:
 
 ## Verification Evidence & Architecture References
 
-- **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md)
+- **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md) & [`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md)
 - **Open-Source Renderer Comparison:** [`docs/research/PRINT_RENDERER_COMPARISON.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINT_RENDERER_COMPARISON.md)
-- **Architecture Decision Record:** [`docs/decisions/ADR-0007-virtual-printing-lab-architecture.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md)
-- **Verification & Benchmark Report:** [`docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md)
+- **Architecture Decision Records:** [`ADR-0007`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md) & [`ADR-0008`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md)
+- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md) & [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md)
