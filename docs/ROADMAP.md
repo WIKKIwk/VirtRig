@@ -182,7 +182,15 @@
 
 ---
 
-## 20. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 20. Milestone 21 — Native Printer Discovery & OS Integration (Completed on `main`)
+
+- [x] **Native OS Printing Research & Capability Model (`docs/research/NATIVE_PRINTER_INTEGRATION.md`):** Audited Linux CUPS (`lpadmin -m everywhere`, `pdftopdf`, Avahi), macOS CUPS/Bonjour/AirPrint (`_universal._sub._ipp._tcp`), Windows inbox Microsoft IPP Class Driver / WPP, PAPPL, and L1/L2/L3 capability boundaries.
+- [x] **Safe OS Integration Helpers, Dual Opt-In mDNS Gate & CLI Ergonomics (`src/virtrig/printing/os_integration.py`, `src/virtrig/cli.py`, `ce8c7e1`):** Added `CupsQueueManager` (overwrite refusal, guaranteed `lpadmin -x` cleanup), `detect_os_printing_capabilities()`, `virtrig printing doctor|ipp`, dual opt-in `enable_mdns` + `allow_network_discovery` guardrail, and exact floating-point PPD media geometry fixing macOS CUPS `Validate-Job` `media-col` matching.
+- [x] **Live Disposable OS L2/L3 Verification, Audit & Drafts (`tests/test_native_os_printing.py`, `docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md`, `docs/issues/24`–`25`):** Verified live Linux CUPS L2 + Avahi L3 and macOS CUPS L2 (including OS-pipeline barcode & QR preservation decoded by `zxing-cpp`) in CI Run `#48712669512` (`16/16`), updated Virtual Printing Lab docs, and staged Drafts `24`–`25` while preserving Drafts `20`–`23` and all open community issues/PRs.
+
+---
+
+## 21. Next Recommended Steps (Requires Maintainer Action / Approval)
 
 - [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.

@@ -107,11 +107,52 @@ uv run --extra printing-ipp python examples/printing/ipp_document_workflow.py
 
 #### Driverless IPP Capability Levels (Honest OS Boundaries)
 
-| Level | Description | Support & Security Model |
-| :---: | :--- | :--- |
-| **L1** | Explicit printer URI (`ipp://localhost:<port>/ipp/print`) | **Verified live** with CUPS `ipptool` (`2.3.4`) and `pyipp==0.17.2` on macOS; loopback-only (`127.0.0.1` + `[::1]`), `-r off`, `--no-web-forms`, zero host privileges. Supported on Linux with `cups-ipp-utils`. |
-| **L2** | Standard OS queue registration (`lpadmin -m everywhere` or Windows Inbox IPP Class Driver) | **User opt-in only.** VirtRig never mutates host OS printer queues or installs drivers automatically. |
-| **L3** | Automatic LAN mDNS/DNS-SD discovery (`_ipp._tcp`) | **Disabled by default** (`enable_mdns=False` -> `-r off`) to prevent exposing virtual test printers on shared networks. |
+| Level | Description | Linux (`Ubuntu 24.04` CUPS `2.4`) | macOS (CUPS) | Windows (`10`/`11`) |
+| :---: | :--- | :--- | :--- | :--- |
+| **L1** | Explicit printer URI (`ipp://localhost:<port>/ipp/print`) | **Verified Live** (`ipptool`, `pyipp`) | **Verified Live** (`ipptool`, `pyipp`) | Documented *(client to Linux/WSL2 IPP URI; native server unsupported)* |
+| **L2** | Native OS driverless queue (`lpadmin -m everywhere` / `lp` / `lpr` / `cancel`) | **Verified Live** *(disposable CI `#48712669512`, `cups` + `cups-bsd`)* | **Verified Live** *(disposable CI `#48712669512` CLI/CUPS; GUI dialogs unverified)* | **Unverified Live** *(Microsoft IPP Class Driver PowerShell recipe below)* |
+| **L3** | Automatic DNS-SD/mDNS discovery (`_ipp._tcp`, `ippfind`) | **Verified Live** *(opt-in disposable CI `avahi-daemon` + `ippfind`; disabled by default)* | **Not Verified Live** *(disabled by default to avoid LAN Bonjour broadcast)* | **Unverified Live** |
+
+!!! note "Published `v0.7.0-rc.1` vs. `main` Development Features"
+    `VirtualIppPrinter` (L1) and offline PDF/PWG Raster rendering are included in published **`v0.7.0-rc.1`** (`pip install --pre "virtrig[printing-ipp]==0.7.0rc1"`). The CLI commands `virtrig printing doctor` / `virtrig printing ipp`, `CupsQueueManager`, dual opt-in mDNS discovery guards, and exact floating-point PPD media dimensions for macOS CUPS `Validate-Job` are verified on **`main`** ahead of the next release.
+
+#### Native OS Printing Quick Workflow (`main`)
+
+```bash
+# 1. Inspect host OS printing tools & optional extras (read-only)
+virtrig printing doctor
+
+# 2. Start a loopback virtual IPP printer with read-only local browser inspector
+virtrig printing ipp --name "VirtRig-Office" --media a4 --inspector
+
+# 3. Register a temporary driverless CUPS queue on Linux or macOS (opt-in)
+lpadmin -p virtrig_tmp -E -v ipp://localhost:<port>/ipp/print -m everywhere
+lp -d virtrig_tmp -o media=iso_a4_210x297mm /path/to/invoice.pdf
+
+# 4. Always remove temporary queues cleanly when finished
+lpadmin -x virtrig_tmp
+```
+
+For Windows clients connecting to a WSL2 or Linux-hosted VirtRig IPP printer (elevated PowerShell, inbox Microsoft IPP Class Driver — zero unsigned drivers):
+
+```powershell
+Add-Printer -Name "VirtRig_IPP" -DriverName "Microsoft IPP Class Driver" -PortName "http://<linux-or-wsl-host>:<port>/ipp/print"
+# Remove cleanly when finished:
+Remove-Printer -Name "VirtRig_IPP"
+```
+
+#### Synthetic OS-Pipeline Barcode & QR Invoice Preview
+
+Rendered after passing through the full driverless IPP/PDF pipeline and independently barcode-decoded (`Code128: OS-L2-128`, `QRCode: VIRTRIG|OS-L2|VERIFIED`) via `zxing-cpp`:
+
+![OS-Pipeline A4 Invoice with Code 128 and QR Code](../assets/printing/ipp_os_invoice_barcode_qr_150dpi.png)
+
+#### Troubleshooting Native OS Printing
+
+- **Ubuntu `lpr: command not found`:** Install `cups-bsd` alongside `cups`, `cups-client`, and `cups-ipp-utils`.
+- **CUPS `lpadmin: Forbidden`:** Add your user to the `lpadmin` group (Linux) or `_lpadmin` (macOS) in a disposable/authorized test environment; VirtRig never invokes `sudo`.
+- **mDNS discovery blocked:** Enabling discovery requires **both** `enable_mdns=True` and `allow_network_discovery=True` on `IppPrinterConfig` (use only on isolated lab networks).
+- **Security boundary:** Subprocess PDF rendering (`_render_worker`) enforces crash/CPU/file/timeout bounds, not an OS kernel sandbox (`seccomp`/AppArmor/Seatbelt). VirtRig does not claim PWG IPP Everywhere™, Apple AirPrint™, or Mopria™ certification.
 
 #### Quick Driverless IPP Python Snippet
 
@@ -199,7 +240,7 @@ with PrintJobInspectorServer(store, host="127.0.0.1", port=8765) as inspector:
 
 ## Verification Evidence & Architecture References
 
-- **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md) & [`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md)
+- **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md), [`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md), & [`docs/research/NATIVE_PRINTER_INTEGRATION.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/NATIVE_PRINTER_INTEGRATION.md)
 - **Open-Source Renderer Comparison:** [`docs/research/PRINT_RENDERER_COMPARISON.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINT_RENDERER_COMPARISON.md)
 - **Architecture Decision Records:** [`ADR-0007`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md) & [`ADR-0008`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md)
-- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md), [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md), [`PRINTING_RELIABILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md), & [`PRINTING_SECURITY_AUDIT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md)
+- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md), [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md), [`PRINTING_RELIABILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md), [`PRINTING_SECURITY_AUDIT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md), & [`OS_PRINTING_COMPATIBILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md)

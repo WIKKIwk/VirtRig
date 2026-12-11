@@ -20,6 +20,7 @@ VirtRig runs across **Linux, macOS, and Windows** on Python `3.11`, `3.12`, and 
 | **Virtual Printing Lab — ZPL II & ESC/POS (`virtrig[printing]`, `v0.7.0-rc.1`)** | Full (TCP & PTY) | Full (TCP & PTY) | Full (TCP; PTY unsupported) | Cross-platform CI (`ubuntu`/`macos`/`windows`), `1,000` ZPL + `1,000` ESC/POS stress |
 | **Document Renderer — PDF / PWG Raster / PNG (`virtrig[printing-ipp]`, `v0.7.0-rc.1`)** | Full | Full | Full | Cross-platform CI (`pypdfium2` + `Pillow` prebuilt wheels) |
 | **Live Virtual IPP Server (`VirtualIppPrinter` via CUPS `ippeveprinter`, `v0.7.0-rc.1`)** | Full L1 (`cups-ipp-utils`) | Full L1 (inbox `/usr/bin/ippeveprinter`) | **Unsupported natively** *(use WSL2/Linux container)* | Live macOS & Ubuntu CI (`ipptool` + `pyipp` + `100` multi-page IPP stress) |
+| **Native OS Driverless Queues & Discovery (`CupsQueueManager`, `virtrig printing`, `main`)** | **Verified L2** (`lpadmin -m everywhere`, `lp`/`lpr`/`cancel`) & **Opt-In L3** (`avahi-daemon` + `ippfind`) | **Verified L2** (`lpadmin -m everywhere`, `lp`/`lpr`/`cancel`; GUI dialogs & L3 unverified) | **Client L1/L2 Unverified** *(Microsoft IPP Class Driver PowerShell guide; Draft 24)* | Disposable Linux & macOS CI Run [`#48712669512`](https://github.com/WIKKIwk/VirtRig/actions/runs/48712669512) |
 
 ---
 

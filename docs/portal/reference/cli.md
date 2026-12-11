@@ -18,6 +18,8 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | `virtrig hardware list [--category ...] [--platform ...] [--level L1\|L2\|L3] [--json]` | `v0.6.0` | Filter and inspect the bundled 35-provider Hardware Catalog |
 | `virtrig hardware doctor [--json]` | `v0.6.0` | Run read-only, zero-privilege OS virtual hardware capability checks (6 states) |
 | `virtrig hardware show <solution_id> [--json]` | `v0.6.0` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
+| `virtrig printing doctor [--json]` | `main` *(upcoming `v0.7.0`)* | Read-only check of VirtRig printing extras (`[printing]`, `[printing-ipp]`) and host OS CUPS/IPP tools |
+| `virtrig printing ipp [--name ...] [--port 0] [--media a4] [--dpi 150] [--inspector] [--register-cups-queue NAME] [--duration SEC]` | `main` *(upcoming `v0.7.0`)* | Start a loopback-only virtual IPP printer with optional read-only browser inspector and opt-in temporary CUPS queue |
 
 !!! note "Optional Virtual Printing Lab (`v0.7.0-rc.1`)"
     Installing `virtrig[printing]==0.7.0rc1` automatically registers `zpl_printer` and `escpos_printer` protocol adapters (visible in `virtrig plugins --json` and runnable via `virtrig run` or the Python SDK). Installing `virtrig[printing-ipp]==0.7.0rc1` adds `VirtualIppPrinter` and `render_document_bytes` under `virtrig.printing`.

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Native OS Printer Integration & Controlled Discovery (`src/virtrig/printing/os_integration.py`, `virtrig printing doctor|ipp`, `tests/test_native_os_printing.py`, `docs/research/NATIVE_PRINTER_INTEGRATION.md`, `docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md`):** Added read-only `detect_os_printing_capabilities()`, safe opt-in temporary CUPS driverless queue manager (`CupsQueueManager` refusing overwrites and restoring original OS queues on exit), copy-pasteable Linux/macOS/Windows registration helpers, `virtrig printing doctor|ipp` CLI subcommands, dual opt-in mDNS discovery guard (`enable_mdns=True` requires `allow_network_discovery=True`), live disposable Linux CUPS L2 + Avahi L3 and macOS CUPS L2 CI verification (`#48712669512`), and 2 staged contributor drafts (`docs/issues/24`–`25`).
+
+### Fixed
+- **Exact Floating-Point PPD Media Dimensions (`src/virtrig/printing/ipp.py`, `ce8c7e1`):** Emitted 2-decimal floating-point PDF/PPD points (`595.28 × 841.89 pt` for A4 -> exact `21000 × 29700` hundredths-mm) in `generate_ipp_ppd()` so macOS CUPS `Validate-Job` accepts exact ISO `media-col` requests cleanly.
+
 ## [0.7.0-rc.1] - 2026-12-11 (Public Pre-Release Candidate)
 
 Backward-compatible pre-release candidate introducing the optional Virtual Printing Lab (`virtrig[printing]`) and driverless IPP virtual network printing (`virtrig[printing-ipp]`) with zero new mandatory core runtime dependencies. Preserves `v0.6.0` as the current stable release (`pip install virtrig`).
