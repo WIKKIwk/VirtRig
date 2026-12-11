@@ -46,22 +46,29 @@ jobs:
         run: uv run pytest -v
 
   test-printing-extra:
-    name: Test Optional Printing Extra (ubuntu-latest / Python 3.12)
-    runs-on: ubuntu-latest
+    name: Test Optional Printing Extras (${{ matrix.os }} / Python 3.12)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Install Python 3.12
         run: uv python install 3.12
-      - name: Install upstream CUPS IPP tools (ippeveprinter & ipptool)
+      - name: Install upstream CUPS IPP tools on Linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cups-ipp-utils
       - name: Install dev + optional printing & IPP dependencies
         run: uv sync --dev --extra printing --extra printing-ipp --python 3.12
-      - name: Run Virtual Printing Lab (ZPL, ESC/POS & IPP) tests & synthetic demos
+      - name: Run Virtual Printing Lab (ZPL, ESC/POS, IPP & Security) tests
         run: |
-          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py -v
+          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py tests/test_printing_reliability_and_security.py -v
+      - name: Run synthetic industrial & IPP workflow demos
+        run: |
           uv run python examples/printing/erp_label_demo.py --dpi 203
           uv run python examples/printing/pos_receipt_demo.py
           uv run python examples/printing/ipp_document_workflow.py

@@ -1,5 +1,5 @@
 ---
-description: "Verified Linux, macOS, and Windows platform compatibility matrix for VirtRig v0.6.0 transports (TCP, POSIX PTY, external serial, Linux SocketCAN) and OS boundaries."
+description: "Verified Linux, macOS, and Windows platform compatibility matrix for VirtRig v0.6.0 stable and v0.7.0-rc.1 Virtual Printing Lab (ZPL, ESC/POS, and driverless IPP)."
 ---
 # Platform Compatibility & Honest Boundaries
 
@@ -16,7 +16,10 @@ VirtRig runs across **Linux, macOS, and Windows** on Python `3.11`, `3.12`, and 
 | **External Serial (`transport.type: serial`, `v0.6.0+`)** | Verified (POSIX) | Verified (POSIX) | **Experimental** *(Win32 prototypes & `CancelIoEx` unit-tested; live signed COM bench open in [Issue #19](https://github.com/WIKKIwk/VirtRig/issues/19))* | `test_serial_port_transport.py` |
 | **Linux SocketCAN (`transport.type: socketcan`, `v0.6.0+`)** | Verified (`vcan0` Classical CAN) | **Unsupported** *(clear `RuntimeError`)* | **Unsupported** *(clear `RuntimeError`)* | CI Interop (`can-utils`, `python-can 4.6.1`, Tutorial 3) |
 | **Hardware Catalog & Doctor (`virtrig hardware`, `v0.6.0+`)** | Full | Full | Full | CI 13/13 + isolated PyPI acceptance |
-| **`pytest11` Plugin & `SyncSimulationHarness`** | Full | Full | Full | CI 13/13 (`pytest 8.x/9.x`, `Mode.STRICT` & `Mode.AUTO`) |
+| **`pytest11` Plugin & `SyncSimulationHarness`** | Full | Full | Full | CI (`pytest 8.x/9.x`, `Mode.STRICT` & `Mode.AUTO`) |
+| **Virtual Printing Lab — ZPL II & ESC/POS (`virtrig[printing]`, `v0.7.0-rc.1`)** | Full (TCP & PTY) | Full (TCP & PTY) | Full (TCP; PTY unsupported) | Cross-platform CI (`ubuntu`/`macos`/`windows`), `1,000` ZPL + `1,000` ESC/POS stress |
+| **Document Renderer — PDF / PWG Raster / PNG (`virtrig[printing-ipp]`, `v0.7.0-rc.1`)** | Full | Full | Full | Cross-platform CI (`pypdfium2` + `Pillow` prebuilt wheels) |
+| **Live Virtual IPP Server (`VirtualIppPrinter` via CUPS `ippeveprinter`, `v0.7.0-rc.1`)** | Full L1 (`cups-ipp-utils`) | Full L1 (inbox `/usr/bin/ippeveprinter`) | **Unsupported natively** *(use WSL2/Linux container)* | Live macOS & Ubuntu CI (`ipptool` + `pyipp` + `100` multi-page IPP stress) |
 
 ---
 

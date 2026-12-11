@@ -1,5 +1,5 @@
 ---
-description: "Complete VirtRig v0.6.0 CLI command reference: virtrig init, validate, run, scenario, plugins, import-trace, and hardware list/doctor/show."
+description: "Complete VirtRig CLI command reference (v0.6.0 stable & v0.7.0-rc.1): virtrig init, validate, run, scenario, plugins, import-trace, and hardware list/doctor/show."
 ---
 # CLI Reference (`virtrig`)
 
@@ -18,6 +18,9 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | `virtrig hardware list [--category ...] [--platform ...] [--level L1\|L2\|L3] [--json]` | `v0.6.0` | Filter and inspect the bundled 35-provider Hardware Catalog |
 | `virtrig hardware doctor [--json]` | `v0.6.0` | Run read-only, zero-privilege OS virtual hardware capability checks (6 states) |
 | `virtrig hardware show <solution_id> [--json]` | `v0.6.0` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
+
+!!! note "Optional Virtual Printing Lab (`v0.7.0-rc.1`)"
+    Installing `virtrig[printing]==0.7.0rc1` automatically registers `zpl_printer` and `escpos_printer` protocol adapters (visible in `virtrig plugins --json` and runnable via `virtrig run` or the Python SDK). Installing `virtrig[printing-ipp]==0.7.0rc1` adds `VirtualIppPrinter` and `render_document_bytes` under `virtrig.printing`.
 
 ## Common CLI Workflows
 

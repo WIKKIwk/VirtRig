@@ -1,5 +1,5 @@
 ---
-description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, previous stable v0.5.0, and SHA-256 verification audits."
+description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.1 (Virtual Printing Lab & IPP), previous stable v0.5.0, and SHA-256 audits."
 ---
 # Release Notes & Version History
 
@@ -8,6 +8,14 @@ VirtRig follows [Semantic Versioning](https://semver.org/) and publishes verifie
 ---
 
 ## Current Published Releases
+
+### `v0.7.0-rc.1` (Public Pre-Release Candidate — `2026-12-11`)
+- **Install:** `pip install --pre "virtrig[printing]==0.7.0rc1"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc1"` *(preserves `v0.6.0` as default stable)*
+- **Links:** [PyPI `0.7.0rc1`](https://pypi.org/project/virtrig/0.7.0rc1/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.1) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.1.md) · [Reliability Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md) · [Security Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md)
+- **Highlights:**
+  - Optional **Virtual Printing Lab** (`virtrig[printing]`): stateful `zpl_printer` (ZPL II subset) and `escpos_printer` (Epson ESC/POS subset) with exact millimeter media rendering (`30×20` through `A4`/`A5`/`Letter`/`Legal`/custom), independent `zxing-cpp` decoding across 6 barcode symbologies, bounded FIFO `PrintJobStore`, `PrintAssertions`, and read-only loopback `PrintJobInspectorServer` (IPv4 & IPv6).
+  - Optional **Driverless Virtual Network Printing** (`virtrig[printing-ipp]`): `VirtualIppPrinter` wrapping upstream Apache-2.0 CUPS `ippeveprinter` (`-n localhost`, `-r off`, `--no-web-forms`) + process-isolated `pypdfium2` PDF & PWG Raster document renderer.
+  - Zero new mandatory core runtime dependencies; 100% backward compatible with `v0.6.0` (verified against unmodified Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098`).
 
 ### `v0.6.0` (Current Stable Release — `2026-12-08`)
 - **Install:** `pip install virtrig` *(no `--pre` required)*

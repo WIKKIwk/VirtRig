@@ -1,5 +1,5 @@
 ---
-description: "Python SDK reference for VirtRig v0.6.0: SimulationEngine, SyncSimulationHarness, EngineConfig, hardware catalog APIs, SerialPortTransport, and SocketCanTransport."
+description: "Python SDK reference for VirtRig v0.6.0 stable and v0.7.0-rc.1: SimulationEngine, SyncSimulationHarness, hardware catalog APIs, Serial/SocketCAN transports, and optional virtrig.printing."
 ---
 # Python SDK Reference
 
@@ -17,6 +17,8 @@ VirtRig exposes a strictly typed (`py.typed`, `mypy --strict`) Python API from t
 | `load_hardware_catalog`, `diagnose_host_hardware`, `HardwareCatalog`, `HostHardwareReport` | Read-only schema `2.0` provider catalog & 6-state host capability inspection | `v0.6.0` |
 | `SerialPortTransport`, `normalize_windows_com_port` | External OS serial port transport (`virtrig.transport.serial_port`) | `v0.6.0` |
 | `SocketCanTransport`, `CanFrame`, `encode_can_frame`, `decode_can_frame`, `discover_socketcan_interfaces` | Linux SocketCAN transport & frame codecs (`virtrig.transport.socketcan`) | `v0.6.0` |
+| `ZplPrinterAdapter`, `EscPosPrinterAdapter`, `MediaConfig`, `PrintJobStore`, `PrintAssertions`, `PrintJobInspectorServer` | Optional thermal Virtual Printing Lab (`virtrig.printing`, requires `virtrig[printing]`) | `v0.7.0-rc.1` |
+| `VirtualIppPrinter`, `IppPrinterConfig`, `detect_ippeveprinter`, `render_document_bytes`, `build_synthetic_pdf` | Optional driverless IPP printer & isolated PDF/PWG Raster renderer (`virtrig.printing`, requires `virtrig[printing-ipp]`) | `v0.7.0-rc.1` |
 
 ## Minimal Programmatic Example
 

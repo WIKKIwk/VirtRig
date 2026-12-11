@@ -173,7 +173,16 @@
 
 ---
 
-## 19. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 19. Milestone 20 — `v0.7.0-rc.1` Release Qualification & Publication (In Progress)
+
+- [x] **Printing Stress & Reliability Qualification (`scripts/printing_stress_qualification.py`, `tests/test_printing_reliability_and_security.py`, `docs/audits/PRINTING_RELIABILITY_REPORT.md`):** Executed `1,000` ZPL + `1,000` ESC/POS + `100` multi-page IPP PDF jobs + mixed concurrent + start/stop/recovery cycles (`fd_delta = 0`, `0` orphans, `0` spool leftovers) and regression-tested `1420fd7`/`6274213` disconnect races.
+- [x] **Security Qualification (`docs/audits/PRINTING_SECURITY_AUDIT.md`):** Audited all printing subsystems, remediated `SEC-P1`–`SEC-P6`, and documented explicit subprocess vs. kernel-sandbox boundaries.
+- [x] **Backward Compatibility & Third-Party App Qualification:** Verified `v0.6.0 -> 0.7.0rc1` upgrade, all existing YAML profiles, and unmodified Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098` suites against the exact `0.7.0rc1` wheel (`3/3` PASS).
+- [ ] **Cross-Platform CI, Tag `v0.7.0-rc.1`, OIDC Publication & Post-Publish PyPI Acceptance:** Gate-verified publication preserving `v0.6.0` as Latest stable.
+
+---
+
+## 20. Next Recommended Steps (Requires Maintainer Action / Approval)
 
 - [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.

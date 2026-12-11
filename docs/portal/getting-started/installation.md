@@ -1,5 +1,5 @@
 ---
-description: "Install VirtRig v0.6.0 stable from PyPI, upgrade from v0.5.0 or v0.6.0-rc.1, build with Docker, or set up a local uv contributor environment on Linux, macOS, and Windows."
+description: "Install VirtRig v0.6.0 stable or v0.7.0-rc.1 pre-release (including optional virtrig[printing] and virtrig[printing-ipp] extras) from PyPI, Docker, or local uv."
 ---
 # Installation & Release Channels
 
@@ -12,6 +12,7 @@ VirtRig requires **Python 3.11+** (verified on Python `3.11`, `3.12`, and `3.13`
 | Channel | Install Command | Included Capabilities | Recommended For |
 | :--- | :--- | :--- | :--- |
 | **Stable (`v0.6.0`, Latest)** | `pip install virtrig` | All transports (`tcp`, `pty`, `serial`, Linux `socketcan`), protocols (`generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`), `virtrig hardware list\|doctor\|show` (35-provider schema `2.0` catalog), strict CLI/runtime/SDK validation, fault injection, JSONL recording/redaction, `tshark` importer, `pytest11` plugin | All production CI suites and local hardware testing (no `--pre` flag required) |
+| **Pre-Release (`v0.7.0-rc.1`)** | `pip install --pre "virtrig==0.7.0rc1"`<br>`pip install --pre "virtrig[printing]==0.7.0rc1"`<br>`pip install --pre "virtrig[printing-ipp]==0.7.0rc1"` | Everything in `v0.6.0` plus the optional **Virtual Printing Lab** (`zpl_printer`, `escpos_printer`, `zxing-cpp` barcode verification) and **Driverless Virtual IPP Printing** (`VirtualIppPrinter` via upstream CUPS `ippeveprinter`, process-isolated `pypdfium2` PDF & PWG Raster rendering) | Developers evaluating thermal label/receipt and driverless IPP virtual printing ahead of `v0.7.0` final |
 | **Previous Stable (`v0.5.0`)** | `pip install "virtrig==0.5.0"` | `tcp`, `pty`, `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics`, `replay`, fault injection, recording/redaction, `pytest11` (pre-Hardware Hub / pre-`serial` / pre-`socketcan`) | Pinned legacy environments before upgrading to `v0.6.0` |
 | **Development (`main`)** | `pip install "git+https://github.com/WIKKIwk/VirtRig.git"` | Latest merged commits on `main` ahead of the next release tag | Contributors testing upcoming changes |
 

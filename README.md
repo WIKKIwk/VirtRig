@@ -13,7 +13,9 @@
 VirtRig is an open-source, headless hardware simulation and integration testing platform for Python 3.11+. Define stateful virtual PLCs, weighing scales, serial devices, and Linux virtual CAN nodes in YAML or Python, expose them over real operating-system endpoints, and inject reproducible wire-level failures in local development and CI—without physical hardware.
 
 ```bash
-pip install virtrig
+pip install virtrig                                       # Stable v0.6.0 (core: 3 runtime deps)
+pip install --pre "virtrig[printing]==0.7.0rc1"           # Pre-release: ZPL II & ESC/POS Virtual Printing Lab
+pip install --pre "virtrig[printing-ipp]==0.7.0rc1"       # Pre-release: Driverless IPP & PDF/PWG Raster rendering
 ```
 
 ## Why VirtRig?
@@ -29,6 +31,7 @@ VirtRig closes that gap by running stateful virtual devices behind real local OS
 - **Industrial protocol simulation:** Built-in stateful adapters for verified subsets of Modbus TCP, Modbus RTU (CRC-16 over TCP or PTY), METTLER TOLEDO MT-SICS weighing scales (Level 0/1), Generic TCP, and bounded trace replay.
 - **Deterministic fault injection:** Inject reproducible transport, protocol, and state faults (`delay`, `timeout`, `drop_response`, `partial_response`, `malformed_payload`, `protocol_error`, `disconnect`, `unavailable`, and OS-level `connection_refused`) using an explicit RNG seed.
 - **Traffic recording and replay:** Record simulated-device traffic to bounded, regex-redacted JSON Lines (`--record` / `--redact`), or import authorized external `tshark -T json` TCP captures (`virtrig import-trace`) for deterministic replay.
+- **Optional Virtual Printing Lab (`v0.7.0-rc.1` pre-release):** Offline ZPL II & Epson ESC/POS virtual printers (`virtrig[printing]`) with exact physical media rendering, `zxing-cpp` barcode decoding, and loopback-only driverless IPP printing (`virtrig[printing-ipp]` via upstream CUPS `ippeveprinter` + process-isolated PDFium rendering on Linux/macOS; PDF/document rendering cross-platform). Zero new core runtime dependencies.
 - **Cross-language integration testing:** Independently verified with zero-VirtRig-import clients across Python, C, Rust, Go, Node.js, C#, and Java, plus auto-registered `pytest` fixtures (`virtrig_sync`, `virtrig_harness`, `virtrig_modbus_plc`, `virtrig_mt_sics_scale`).
 
 ## Quick Start
@@ -61,8 +64,8 @@ VirtRig strictly separates built-in transports from external OS providers and au
 
 | Tier | Coverage & Boundaries | Platforms |
 | :--- | :--- | :--- |
-| **Built-in & Verified** | Transports: `tcp`, `pty` (explicit path; not auto-enumerated by `list_ports`), Linux `socketcan` (`vcan0` verified; refuses physical `can0` by default).<br>Protocols (verified subsets): `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics` (Level 0/1), `replay`.<br>Diagnostics: `virtrig hardware list\|doctor\|show`. | Linux, macOS, Windows<br>(`pty`: Linux/macOS; `socketcan`: Linux) |
-| **External Provider Integrations** | Connect `transport.type: serial` unprivileged to user-provisioned OS serial/COM ports (Linux `dummy_hcd` CDC ACM, `tty0tty`, `socat`, or user-installed Microsoft-signed Windows virtual COM pairs), or compose with `vcan`/`vxcan`, `ser2net`, `toxiproxy`, and `ippsample`. Live Windows 11 signed COM and `dummy_hcd` benches are open community tasks ([#19](https://github.com/WIKKIwk/VirtRig/issues/19), [#20](https://github.com/WIKKIwk/VirtRig/issues/20)). | Depends on external provider |
+| **Built-in & Verified** | Transports: `tcp`, `pty` (explicit path; not auto-enumerated by `list_ports`), Linux `socketcan` (`vcan0` verified; refuses physical `can0` by default).<br>Protocols (verified subsets): `generic_tcp`, `modbus_tcp`, `modbus_rtu`, `mt_sics` (Level 0/1), `replay`.<br>Optional `v0.7.0-rc.1` printing extras: `zpl_printer` (ZPL II subset), `escpos_printer` (ESC/POS subset), offline PDF/PWG Raster rendering (`pypdfium2`).<br>Diagnostics: `virtrig hardware list\|doctor\|show`. | Linux, macOS, Windows<br>(`pty`: Linux/macOS; `socketcan`: Linux) |
+| **External Provider Integrations** | Connect `transport.type: serial` unprivileged to user-provisioned OS serial/COM ports, compose with `vcan`/`vxcan`, `ser2net`, `toxiproxy`, or wrap upstream CUPS `ippeveprinter` (`VirtualIppPrinter`, Linux/macOS L1 loopback IPP; not native Windows). Live Windows 11 signed COM and `dummy_hcd` benches are open community tasks ([#19](https://github.com/WIKKIwk/VirtRig/issues/19), [#20](https://github.com/WIKKIwk/VirtRig/issues/20)). | Depends on external provider |
 | **Research-Only (Cataloged)** | Audited upstream projects documented in the Hardware Hub without built-in VirtRig adapters yet: Google `Bumble` / `RootCanal` BLE ([#21](https://github.com/WIKKIwk/VirtRig/issues/21)), Linux `USB/IP` & `/dev/uhid`, `gpio-sim`, `i2c-stub`, `open62541`, and `pyllrp`. | Per provider in Hardware Hub |
 | **Unsupported** | Native Windows virtual COM driver creation and unsigned kernel drivers (`com0com` fails Windows 11 Secure Boot/HVCI Code 52), macOS arbitrary synthetic USB via DriverKit, electrical RS-232/RS-485/CAN physics, physical-wire MITM proxying, Modbus ASCII/file/FIFO/MEI, and MT-SICS Level 2/3. | — |
 

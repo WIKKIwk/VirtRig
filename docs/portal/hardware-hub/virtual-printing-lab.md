@@ -10,17 +10,17 @@ description: "VirtRig Virtual Printing Lab: optional offline ZPL II, Epson ESC/P
 
 ---
 
-## Install Optional Printing Support
+## Install Optional Printing Support (`v0.7.0-rc.1` Pre-Release)
 
 ```bash
 # Industrial thermal label & receipt printing (ZPL II + Epson ESC/POS)
-pip install "virtrig[printing]"
+pip install --pre "virtrig[printing]==0.7.0rc1"
 
 # Driverless network IPP & PDF / PWG Raster document rendering
-pip install "virtrig[printing-ipp]"
+pip install --pre "virtrig[printing-ipp]==0.7.0rc1"
 
 # Both thermal and driverless IPP printing
-pip install "virtrig[printing,printing-ipp]"
+pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc1"
 ```
 
 | Optional Extra | Package | Tested Version | License | Role in Virtual Printing Lab |
@@ -202,4 +202,4 @@ with PrintJobInspectorServer(store, host="127.0.0.1", port=8765) as inspector:
 - **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md) & [`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md)
 - **Open-Source Renderer Comparison:** [`docs/research/PRINT_RENDERER_COMPARISON.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINT_RENDERER_COMPARISON.md)
 - **Architecture Decision Records:** [`ADR-0007`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md) & [`ADR-0008`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md)
-- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md) & [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md)
+- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md), [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md), [`PRINTING_RELIABILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md), & [`PRINTING_SECURITY_AUDIT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md)
