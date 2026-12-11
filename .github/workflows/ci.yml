@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils avahi-daemon avahi-utils
+          sudo apt-get install -y --no-install-recommends cups cups-bsd cups-client cups-ipp-utils avahi-daemon avahi-utils
           sudo systemctl start avahi-daemon || true
           sudo systemctl start cups
           sudo usermod -aG lpadmin "$USER"

@@ -373,7 +373,24 @@ def test_disposable_os_cups_l2_full_workflow(tmp_path: Path) -> None:
             title="VirtRig-L2-Invoice",
         )
         assert job_id_1
-        jobs = pa.wait_for_jobs(1, timeout=20.0)
+        try:
+            jobs = pa.wait_for_jobs(1, timeout=20.0)
+        except TimeoutError as exc:
+            q_stat = queue.status()
+            lpq_out = subprocess.run(
+                ["lpstat", "-l", "-o"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            ipp_log = (
+                printer._log_path.read_text(encoding="utf-8", errors="replace")[-600:]
+                if printer._log_path and printer._log_path.exists()
+                else ""
+            )
+            raise AssertionError(
+                f"{exc}\nqueue_status={q_stat!r}\nlpstat_o={lpq_out!r}\nippeve_log={ipp_log!r}"
+            ) from exc
         pa.assert_complete(jobs[0])
         assert jobs[0].page_count == 2
 

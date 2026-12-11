@@ -328,6 +328,18 @@ class CupsQueueManager:
                 f"lpadmin registration failed (rc={res.returncode}): "
                 f"{(res.stderr or res.stdout).strip()}"
             )
+        # Explicitly enable and accept jobs on the temporary queue (macOS & Linux CUPS safety)
+        for tool_name in ("cupsenable", "cupsaccept"):
+            tool_bin = _find_tool(tool_name)
+            if tool_bin:
+                subprocess.run(
+                    [tool_bin, self.queue_name],
+                    capture_output=True,
+                    text=True,
+                    env=_clean_env(),
+                    timeout=5.0,
+                    check=False,
+                )
         self._registered = True
         return self
 
