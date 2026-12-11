@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MM_PER_INCH = 25.4
 DEFAULT_MAX_PIXELS = 16_000_000  # ~4000 x 4000 ceiling to prevent allocation bombs
+
+_PWG_CUSTOM_RE = re.compile(
+    r"^custom_[a-z0-9._-]+_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(mm|in)$",
+    re.IGNORECASE,
+)
+
+_PWG_STANDARD_MAP: dict[str, str] = {
+    "iso_a4_210x297mm": "a4",
+    "iso_a5_148x210mm": "a5",
+    "na_letter_8.5x11in": "letter",
+    "na_legal_8.5x14in": "legal",
+}
+
+_PRESET_TO_PWG: dict[str, str] = {v: k for k, v in _PWG_STANDARD_MAP.items()}
 
 
 class MediaType(StrEnum):
@@ -161,7 +176,7 @@ class MediaConfig(BaseModel):
         """Create a standard physical media configuration by preset name.
 
         Supported presets: ``30x20``, ``40x30``, ``50x70``, ``100x150``,
-        ``receipt_58mm``, ``receipt_80mm``, ``a4``, ``a5``.
+        ``receipt_58mm``, ``receipt_80mm``, ``a4``, ``a5``, ``letter``, ``legal``.
         """
         key = name.strip().lower().replace("-", "_").replace(" ", "_")
         presets: dict[str, dict[str, object]] = {
@@ -239,6 +254,28 @@ class MediaConfig(BaseModel):
                 "margin_bottom_mm": 5.0,
                 "gap_mm": 0.0,
             },
+            "letter": {
+                "name": "Letter",
+                "width_mm": 215.9,
+                "height_mm": 279.4,
+                "media_type": MediaType.SHEET,
+                "margin_left_mm": 5.0,
+                "margin_right_mm": 5.0,
+                "margin_top_mm": 5.0,
+                "margin_bottom_mm": 5.0,
+                "gap_mm": 0.0,
+            },
+            "legal": {
+                "name": "Legal",
+                "width_mm": 215.9,
+                "height_mm": 355.6,
+                "media_type": MediaType.SHEET,
+                "margin_left_mm": 5.0,
+                "margin_right_mm": 5.0,
+                "margin_top_mm": 5.0,
+                "margin_bottom_mm": 5.0,
+                "gap_mm": 0.0,
+            },
         }
         if key not in presets:
             supported = ", ".join(sorted(presets))
@@ -250,3 +287,52 @@ class MediaConfig(BaseModel):
             orientation=orientation,
             **spec,  # type: ignore[arg-type]
         )
+
+    def to_pwg_media_keyword(self) -> str:
+        """Return the PWG 5101.1 standardized media size keyword for this configuration."""
+        key = self.name.strip().lower().replace("-", "_").replace(" ", "_")
+        if key in _PRESET_TO_PWG:
+            return _PRESET_TO_PWG[key]
+        w_str = f"{self.width_mm:g}"
+        h_str = f"{self.height_mm:g}"
+        safe = re.sub(r"[^a-z0-9-]+", "-", key).strip("-") or "sheet"
+        return f"custom_{safe}_{w_str}x{h_str}mm"
+
+    @classmethod
+    def from_pwg_media_keyword(
+        cls,
+        keyword: str,
+        *,
+        dpi: int = 150,
+        orientation: Orientation = Orientation.PORTRAIT,
+    ) -> MediaConfig:
+        """Parse a PWG 5101.1 media size keyword into a ``MediaConfig``.
+
+        Supports standard keywords (``iso_a4_210x297mm``, ``iso_a5_148x210mm``,
+        ``na_letter_8.5x11in``, ``na_legal_8.5x14in``) and ``custom_*_<W>x<H>(mm|in)``.
+        """
+        norm = keyword.strip().lower()
+        if norm in _PWG_STANDARD_MAP:
+            return cls.preset(_PWG_STANDARD_MAP[norm], dpi=dpi, orientation=orientation)
+        match = _PWG_CUSTOM_RE.match(norm)
+        if match:
+            w_val = float(match.group(1))
+            h_val = float(match.group(2))
+            unit = match.group(3).lower()
+            if unit == "in":
+                w_val *= MM_PER_INCH
+                h_val *= MM_PER_INCH
+            return cls(
+                name=f"custom_{round(w_val)}x{round(h_val)}mm",
+                width_mm=round(w_val, 2),
+                height_mm=round(h_val, 2),
+                dpi=dpi,
+                media_type=MediaType.SHEET,
+                orientation=orientation,
+                margin_left_mm=5.0 if w_val > 25.0 else 0.0,
+                margin_right_mm=5.0 if w_val > 25.0 else 0.0,
+                margin_top_mm=5.0 if h_val > 25.0 else 0.0,
+                margin_bottom_mm=5.0 if h_val > 25.0 else 0.0,
+                gap_mm=0.0,
+            )
+        raise ValueError(f"Unsupported or unrecognized PWG media keyword: {keyword!r}")

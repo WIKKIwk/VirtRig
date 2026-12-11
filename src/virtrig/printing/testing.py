@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
-from virtrig.printing.barcodes import decode_barcodes_from_png, require_printing_extras
+from virtrig.printing.barcodes import decode_barcodes_from_png
 from virtrig.printing.models import DecodedBarcode, PrintJob, RenderCompleteness
 from virtrig.printing.store import PrintJobStore
 
@@ -31,12 +31,17 @@ def compare_png_images(
     max_diff_ratio: float = 0.02,
 ) -> VisualDiffResult:
     """Compare two rendered PNG images deterministically using MAE and differing pixel ratio."""
-    image_mod, _, _, _ = require_printing_extras()
-    from PIL import ImageChops
+    try:
+        from PIL import Image, ImageChops
+    except ImportError as exc:  # pragma: no cover - optional dependency guard
+        raise ImportError(
+            "Pillow is required for PNG visual comparison. "
+            'Install optional extras: pip install "virtrig[printing]" or "virtrig[printing-ipp]".'
+        ) from exc
 
     with (
-        image_mod.open(BytesIO(actual_png)) as a_raw,
-        image_mod.open(BytesIO(expected_png)) as e_raw,
+        Image.open(BytesIO(actual_png)) as a_raw,
+        Image.open(BytesIO(expected_png)) as e_raw,
     ):
         actual = a_raw.convert("L")
         expected = e_raw.convert("L")

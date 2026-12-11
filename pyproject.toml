@@ -58,6 +58,10 @@ printing = [
     "segno>=1.6,<2",
     "zxing-cpp>=2.3,<4",
 ]
+printing-ipp = [
+    "pillow>=11.0,<14",
+    "pypdfium2>=5.0,<6",
+]
 
 [project.urls]
 Homepage = "https://github.com/WIKKIwk/VirtRig"
@@ -135,5 +139,5 @@ disallow_untyped_defs = false
 disallow_untyped_calls = false
 
 [[tool.mypy.overrides]]
-module = ["barcode", "barcode.*", "segno", "segno.*", "zxingcpp", "zxingcpp.*", "PIL", "PIL.*"]
+module = ["barcode", "barcode.*", "segno", "segno.*", "zxingcpp", "zxingcpp.*", "PIL", "PIL.*", "pypdfium2", "pypdfium2.*"]
 ignore_missing_imports = true

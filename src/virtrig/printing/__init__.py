@@ -12,8 +12,23 @@ from virtrig.printing.barcodes import (
     decode_barcodes_from_image,
     decode_barcodes_from_png,
 )
+from virtrig.printing.document_renderer import (
+    ColorMode,
+    DocumentRenderOptions,
+    SyntheticPdfPage,
+    build_synthetic_pdf,
+    encode_pwg_raster_page,
+    render_document_bytes,
+)
 from virtrig.printing.escpos_parser import EscPosParsedJob, parse_escpos
 from virtrig.printing.inspector import PrintJobInspectorServer
+from virtrig.printing.ipp import (
+    IppPrinterConfig,
+    IppProviderInfo,
+    VirtualIppPrinter,
+    detect_ippeveprinter,
+    generate_ipp_ppd,
+)
 from virtrig.printing.media import MediaConfig, MediaType, Orientation
 from virtrig.printing.models import (
     DecodedBarcode,
@@ -31,10 +46,14 @@ from virtrig.printing.testing import PrintAssertions, VisualDiffResult, compare_
 from virtrig.printing.zpl_parser import ZplParsedJob, parse_zpl
 
 __all__ = [
+    "ColorMode",
     "DecodedBarcode",
     "DiagnosticSeverity",
+    "DocumentRenderOptions",
     "EscPosParsedJob",
     "EscPosPrinterAdapter",
+    "IppPrinterConfig",
+    "IppProviderInfo",
     "MediaConfig",
     "MediaType",
     "Orientation",
@@ -51,13 +70,20 @@ __all__ = [
     "RenderDiagnostic",
     "RenderedPage",
     "SecurityLimits",
+    "SyntheticPdfPage",
+    "VirtualIppPrinter",
     "VisualDiffResult",
     "ZplParsedJob",
     "ZplPrinterAdapter",
+    "build_synthetic_pdf",
     "compare_png_images",
     "decode_barcodes_from_image",
     "decode_barcodes_from_png",
+    "detect_ippeveprinter",
+    "encode_pwg_raster_page",
+    "generate_ipp_ppd",
     "get_printer_store",
     "parse_escpos",
     "parse_zpl",
+    "render_document_bytes",
 ]

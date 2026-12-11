@@ -118,7 +118,12 @@ class PrintJobStore:
             return candidate
 
         if include_raw:
-            raw_ext = "zpl" if job.language == "zpl" else "bin"
+            if job.language == "zpl":
+                raw_ext = "zpl"
+            elif job.raw_bytes.startswith(b"%PDF-"):
+                raw_ext = "pdf"
+            else:
+                raw_ext = "bin"
             raw_path = _safe_target(f"{safe_job}.{raw_ext}")
             raw_path.write_bytes(job.raw_bytes)
             written.append(raw_path)
