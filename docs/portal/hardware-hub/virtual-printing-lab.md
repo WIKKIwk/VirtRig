@@ -116,7 +116,13 @@ uv run --extra printing-ipp python examples/printing/ipp_document_workflow.py
 #### Quick Driverless IPP Python Snippet
 
 ```python
-from virtrig.printing import IppPrinterConfig, PrintAssertions, PrinterStatus, PrintJobStore, VirtualIppPrinter
+from virtrig.printing import (
+    IppPrinterConfig,
+    PrintAssertions,
+    PrinterStatus,
+    PrintJobStore,
+    VirtualIppPrinter,
+)
 
 store = PrintJobStore()
 cfg = IppPrinterConfig(
@@ -124,8 +130,8 @@ cfg = IppPrinterConfig(
     default_media="a4",
     supported_media=("a4", "a5", "letter", "legal"),
     render_dpi=150,
-    enable_mdns=False,          # Loopback-only, no LAN mDNS broadcast
-    isolate_render_process=True, # Untrusted PDFs rendered in bounded child process
+    enable_mdns=False,  # Loopback-only, no LAN mDNS broadcast
+    isolate_render_process=True,  # Untrusted PDFs rendered in bounded child process
 )
 
 with VirtualIppPrinter(cfg, store=store) as printer:

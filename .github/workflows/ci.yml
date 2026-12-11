@@ -53,13 +53,18 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Install Python 3.12
         run: uv python install 3.12
-      - name: Install dev + optional printing dependencies
-        run: uv sync --dev --extra printing --python 3.12
-      - name: Run Virtual Printing Lab test suite & synthetic demos
+      - name: Install upstream CUPS IPP tools (ippeveprinter & ipptool)
         run: |
-          uv run pytest tests/test_virtual_printing.py -v
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cups-ipp-utils
+      - name: Install dev + optional printing & IPP dependencies
+        run: uv sync --dev --extra printing --extra printing-ipp --python 3.12
+      - name: Run Virtual Printing Lab (ZPL, ESC/POS & IPP) tests & synthetic demos
+        run: |
+          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py -v
           uv run python examples/printing/erp_label_demo.py --dpi 203
           uv run python examples/printing/pos_receipt_demo.py
+          uv run python examples/printing/ipp_document_workflow.py
 
   dependency-license-audit:
     name: Dependency & License Audit
