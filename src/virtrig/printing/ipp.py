@@ -331,17 +331,17 @@ def generate_ipp_ppd(config: IppPrinterConfig) -> str:
     and declares color, duplex, and resolution support cleanly without duplicate IPP
     attributes.
     """
-    entries: list[tuple[str, str, int, int]] = []
+    entries: list[tuple[str, str, float, float]] = []
     seen_codes: set[str] = set()
     for preset in config.supported_media:
         code, label, w_mm, h_mm = _PPD_PRESET_NAMES[preset]
-        entries.append((code, label, round(w_mm / MM_PER_PT), round(h_mm / MM_PER_PT)))
+        entries.append((code, label, round(w_mm / MM_PER_PT, 2), round(h_mm / MM_PER_PT, 2)))
         seen_codes.add(code)
 
     default_code = _PPD_PRESET_NAMES[config.default_media][0]
     if default_code not in seen_codes:
         code, label, w_mm, h_mm = _PPD_PRESET_NAMES[config.default_media]
-        entries.insert(0, (code, label, round(w_mm / MM_PER_PT), round(h_mm / MM_PER_PT)))
+        entries.insert(0, (code, label, round(w_mm / MM_PER_PT, 2), round(h_mm / MM_PER_PT, 2)))
         seen_codes.add(code)
 
     for idx, custom in enumerate(config.custom_media, start=1):
@@ -350,8 +350,8 @@ def generate_ipp_ppd(config: IppPrinterConfig) -> str:
         if code in seen_codes:
             code = f"{code}{idx}"
         seen_codes.add(code)
-        w_pt = max(72, round(custom.width_mm / MM_PER_PT))
-        h_pt = max(72, round(custom.height_mm / MM_PER_PT))
+        w_pt = max(72.0, round(custom.width_mm / MM_PER_PT, 2))
+        h_pt = max(72.0, round(custom.height_mm / MM_PER_PT, 2))
         label = f"{custom.name} ({custom.width_mm:g}x{custom.height_mm:g}mm)"
         entries.append((code, label, w_pt, h_pt))
 
@@ -379,7 +379,9 @@ def generate_ipp_ppd(config: IppPrinterConfig) -> str:
         f"*DefaultPageSize: {default_code}",
     ]
     for code, label, w_pt, h_pt in entries:
-        lines.append(f'*PageSize {code}/{label}: "<</PageSize[{w_pt} {h_pt}]>>setpagedevice"')
+        lines.append(
+            f'*PageSize {code}/{label}: "<</PageSize[{w_pt:.2f} {h_pt:.2f}]>>setpagedevice"'
+        )
     lines.extend(
         [
             "*CloseUI: *PageSize",
@@ -389,7 +391,9 @@ def generate_ipp_ppd(config: IppPrinterConfig) -> str:
         ]
     )
     for code, label, w_pt, h_pt in entries:
-        lines.append(f'*PageRegion {code}/{label}: "<</PageSize[{w_pt} {h_pt}]>>setpagedevice"')
+        lines.append(
+            f'*PageRegion {code}/{label}: "<</PageSize[{w_pt:.2f} {h_pt:.2f}]>>setpagedevice"'
+        )
     lines.extend(
         [
             "*CloseUI: *PageRegion",
@@ -397,15 +401,15 @@ def generate_ipp_ppd(config: IppPrinterConfig) -> str:
         ]
     )
     for code, _label, w_pt, h_pt in entries:
-        m = 14 if min(w_pt, h_pt) > 100 else 0
-        lines.append(f'*ImageableArea {code}: "{m} {m} {w_pt - m} {h_pt - m}"')
+        m = 14.17 if min(w_pt, h_pt) > 100.0 else 0.0
+        lines.append(f'*ImageableArea {code}: "{m:.2f} {m:.2f} {w_pt - m:.2f} {h_pt - m:.2f}"')
     lines.append(f"*DefaultPaperDimension: {default_code}")
     for code, _label, w_pt, h_pt in entries:
-        lines.append(f'*PaperDimension {code}: "{w_pt} {h_pt}"')
+        lines.append(f'*PaperDimension {code}: "{w_pt:.2f} {h_pt:.2f}"')
 
     lines.extend(
         [
-            "*HWMargins: 14 14 14 14",
+            "*HWMargins: 14.17 14.17 14.17 14.17",
             '*MaxMediaWidth: "1191"',
             '*MaxMediaHeight: "1684"',
             "*ParamCustomPageSize Width: 1 points 72 1191",
