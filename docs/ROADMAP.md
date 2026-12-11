@@ -173,12 +173,12 @@
 
 ---
 
-## 19. Milestone 20 — `v0.7.0-rc.1` Release Qualification & Publication (In Progress)
+## 19. Milestone 20 — `v0.7.0-rc.1` Release Qualification & Publication (Completed)
 
 - [x] **Printing Stress & Reliability Qualification (`scripts/printing_stress_qualification.py`, `tests/test_printing_reliability_and_security.py`, `docs/audits/PRINTING_RELIABILITY_REPORT.md`):** Executed `1,000` ZPL + `1,000` ESC/POS + `100` multi-page IPP PDF jobs + mixed concurrent + start/stop/recovery cycles (`fd_delta = 0`, `0` orphans, `0` spool leftovers) and regression-tested `1420fd7`/`6274213` disconnect races.
 - [x] **Security Qualification (`docs/audits/PRINTING_SECURITY_AUDIT.md`):** Audited all printing subsystems, remediated `SEC-P1`–`SEC-P6`, and documented explicit subprocess vs. kernel-sandbox boundaries.
 - [x] **Backward Compatibility & Third-Party App Qualification:** Verified `v0.6.0 -> 0.7.0rc1` upgrade, all existing YAML profiles, and unmodified Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098` suites against the exact `0.7.0rc1` wheel (`3/3` PASS).
-- [ ] **Cross-Platform CI, Tag `v0.7.0-rc.1`, OIDC Publication & Post-Publish PyPI Acceptance:** Gate-verified publication preserving `v0.6.0` as Latest stable.
+- [x] **Cross-Platform CI, Tag `v0.7.0-rc.1`, OIDC Publication & Post-Publish PyPI Acceptance (`docs/audits/RELEASE_VERIFICATION_V0_7_0_RC1.md`):** Passed `16/16` CI (`#48709873009`), `2/2` Docs (`#48709872829`), published `virtrig==0.7.0rc1` via PyPI OIDC (`#48710185997`) and GitHub Pre-Release `v0.7.0-rc.1` with verified SHA-256 checksums while preserving `v0.6.0` as `Latest` stable, and passed `7/7` isolated live PyPI acceptance checks.
 
 ---
 
