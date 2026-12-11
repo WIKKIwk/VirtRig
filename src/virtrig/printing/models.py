@@ -67,6 +67,7 @@ class SecurityLimits(BaseModel):
 
     max_job_bytes: int = Field(default=2 * 1024 * 1024, ge=1024, le=32 * 1024 * 1024)
     max_pixels: int = Field(default=DEFAULT_MAX_PIXELS, ge=10_000, le=36_000_000)
+    max_total_pixels_per_job: int = Field(default=64_000_000, ge=10_000, le=256_000_000)
     max_copies_per_job: int = Field(default=50, ge=1, le=500)
     max_pages_per_job: int = Field(default=50, ge=1, le=500)
     max_elements_per_page: int = Field(default=2_000, ge=10, le=20_000)

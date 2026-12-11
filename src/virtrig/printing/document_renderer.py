@@ -344,6 +344,7 @@ def _render_pdf_in_process(
             )
 
         scale = options.dpi / PT_PER_INCH
+        cumulative_pixels = 0
         for idx in range(pages_to_render):
             page = doc[idx]
             try:
@@ -363,6 +364,19 @@ def _render_pdf_in_process(
                         )
                     )
                     return pages, diagnostics, RenderCompleteness.FAILED
+                if cumulative_pixels + est_px > limits.max_total_pixels_per_job:
+                    diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            code="MAX_TOTAL_PIXELS_EXCEEDED",
+                            message=(
+                                f"Cumulative job pixels ({cumulative_pixels + est_px}) exceed "
+                                f"max_total_pixels_per_job={limits.max_total_pixels_per_job}."
+                            ),
+                        )
+                    )
+                    return pages, diagnostics, RenderCompleteness.FAILED
+                cumulative_pixels += est_px
 
                 bitmap = page.render(scale=scale)
                 try:
@@ -517,6 +531,7 @@ def _render_pwg_raster_in_process(
     pages: list[RenderedPage] = []
     completeness = RenderCompleteness.COMPLETE
     data_len = len(raw_bytes)
+    cumulative_pixels = 0
 
     while pos + 1796 <= data_len:
         if len(pages) >= limits.max_pages_per_job:
@@ -553,6 +568,19 @@ def _render_pwg_raster_in_process(
                 )
             )
             return pages, diagnostics, RenderCompleteness.FAILED
+        if cumulative_pixels + (width * height) > limits.max_total_pixels_per_job:
+            diagnostics.append(
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="MAX_TOTAL_PIXELS_EXCEEDED",
+                    message=(
+                        f"Cumulative PWG Raster pixels ({cumulative_pixels + width * height}) "
+                        f"exceed max_total_pixels_per_job={limits.max_total_pixels_per_job}."
+                    ),
+                )
+            )
+            return pages, diagnostics, RenderCompleteness.FAILED
+        cumulative_pixels += width * height
 
         if bpc != 8 or bpp not in (8, 24):
             diagnostics.append(
@@ -979,6 +1007,31 @@ def render_document_bytes(
                         severity=DiagnosticSeverity.ERROR,
                         code="RENDER_WORKER_ERROR",
                         message=f"Isolated render worker exited ({proc.returncode}): {err_excerpt}",
+                    )
+                ],
+                render_duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        max_resp_bytes = max(8 * 1024 * 1024, lim.max_store_bytes * 2)
+        resp_size = resp_path.stat().st_size
+        if resp_size > max_resp_bytes:
+            return PrintJob(
+                job_id=job_id,
+                device_id=device_id,
+                language="ipp",
+                backend_name="isolated_render_worker",
+                media=media,
+                raw_bytes=raw_bytes,
+                completeness=RenderCompleteness.FAILED,
+                copies=min(max(1, opts.copies), lim.max_copies_per_job),
+                diagnostics=[
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="RENDER_OUTPUT_TOO_LARGE",
+                        message=(
+                            f"Isolated render worker output ({resp_size} B) exceeded "
+                            f"limit ({max_resp_bytes} B)."
+                        ),
                     )
                 ],
                 render_duration_ms=(time.perf_counter() - t0) * 1000.0,

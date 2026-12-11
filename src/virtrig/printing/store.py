@@ -112,7 +112,10 @@ class PrintJobStore:
         written: list[Path] = []
 
         def _safe_target(filename: str) -> Path:
-            candidate = (base / filename).resolve()
+            raw_path = base / filename
+            if raw_path.is_symlink():
+                raise ValueError(f"Refusing to write through symlink: {raw_path}")
+            candidate = raw_path.resolve()
             if candidate.parent != base:
                 raise ValueError(f"Refusing path outside output_dir: {candidate}")
             return candidate

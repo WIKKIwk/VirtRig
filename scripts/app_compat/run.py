@@ -99,18 +99,36 @@ def _write_marker(env_dir: Path, fingerprint: str, metadata: dict[str, Any]) -> 
     )
 
 
-def provision_virtrig(cache_root: Path, *, reprovision: bool) -> Path:
-    """Provision an isolated Python 3.12 venv containing published PyPI ``virtrig==0.6.0``."""
+def provision_virtrig(
+    cache_root: Path,
+    *,
+    reprovision: bool,
+    virtrig_wheel: Path | None = None,
+) -> tuple[Path, str]:
+    """Provision an isolated Python 3.12 venv with published ``virtrig==0.6.0`` or a local wheel."""
     _require_tool("uv")
-    venv_dir = cache_root / f"virtrig-{EXPECTED_VIRTRIG_VERSION}-venv"
-    py_bin = venv_dir / "bin" / "python"
-    fingerprint = f"virtrig=={EXPECTED_VIRTRIG_VERSION}|pytest>=8.2,<9|py3.12"
+    if virtrig_wheel is not None:
+        wheel_path = virtrig_wheel.resolve()
+        if not wheel_path.is_file():
+            raise FileNotFoundError(f"Wheel file not found: {wheel_path}")
+        wheel_sha = _sha256_file(wheel_path)
+        venv_dir = cache_root / f"virtrig-wheel-{wheel_sha[:12]}-venv"
+        py_bin = venv_dir / "bin" / "python"
+        fingerprint = f"wheel:{wheel_sha}|pytest>=8.2,<9|py3.12"
+        install_spec = str(wheel_path)
+        expected_ver: str | None = None
+    else:
+        venv_dir = cache_root / f"virtrig-{EXPECTED_VIRTRIG_VERSION}-venv"
+        py_bin = venv_dir / "bin" / "python"
+        fingerprint = f"virtrig=={EXPECTED_VIRTRIG_VERSION}|pytest>=8.2,<9|py3.12"
+        install_spec = f"virtrig=={EXPECTED_VIRTRIG_VERSION}"
+        expected_ver = EXPECTED_VIRTRIG_VERSION
 
     if reprovision and venv_dir.exists():
         shutil.rmtree(venv_dir)
 
     if not (_is_provisioned(venv_dir, fingerprint) and py_bin.exists()):
-        print(f"[provision] Creating isolated virtrig=={EXPECTED_VIRTRIG_VERSION} environment...")
+        print(f"[provision] Creating isolated VirtRig environment ({install_spec})...")
         _run_checked(["uv", "venv", "--clear", str(venv_dir), "--python", "3.12"])
         _run_checked(
             [
@@ -119,7 +137,7 @@ def provision_virtrig(cache_root: Path, *, reprovision: bool) -> Path:
                 "install",
                 "--python",
                 str(py_bin),
-                f"virtrig=={EXPECTED_VIRTRIG_VERSION}",
+                install_spec,
                 "pytest>=8.2,<9",
             ]
         )
@@ -131,10 +149,14 @@ def provision_virtrig(cache_root: Path, *, reprovision: bool) -> Path:
                 "print(importlib.metadata.version('virtrig'), virtrig.__file__)",
             ]
         ).stdout.strip()
-        if not ver_out.startswith(f"{EXPECTED_VIRTRIG_VERSION} "):
+        installed_ver = ver_out.split(" ", 1)[0]
+        if expected_ver is not None and installed_ver != expected_ver:
             raise RuntimeError(f"Unexpected virtrig version output: {ver_out!r}")
-        _write_marker(venv_dir, fingerprint, {"virtrig_version": EXPECTED_VIRTRIG_VERSION})
-    return venv_dir
+        _write_marker(venv_dir, fingerprint, {"virtrig_version": installed_ver})
+    else:
+        marker = json.loads((venv_dir / ".provisioned.json").read_text(encoding="utf-8"))
+        installed_ver = str(marker.get("virtrig_version", EXPECTED_VIRTRIG_VERSION))
+    return venv_dir, installed_ver
 
 
 def provision_nodered(cache_root: Path, *, reprovision: bool) -> Path:
@@ -282,6 +304,7 @@ def run_suite_once(
     suite: str,
     *,
     virtrig_venv: Path,
+    virtrig_version: str,
     cache_root: Path,
     artifacts_dir: Path | None,
     run_index: int,
@@ -291,6 +314,7 @@ def run_suite_once(
     test_file = SUITE_TEST_FILES[suite]
     env = os.environ.copy()
     env["VIRTRIG_APP_COMPAT_CACHE"] = str(cache_root)
+    env["VIRTRIG_APP_COMPAT_EXPECTED_VERSION"] = virtrig_version
 
     run_art_dir: Path | None = None
     cmd = [
@@ -381,6 +405,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Provision isolated environments and exit without executing tests.",
     )
+    parser.add_argument(
+        "--virtrig-wheel",
+        type=Path,
+        default=None,
+        help="Optional local .whl artifact to test instead of published PyPI virtrig==0.6.0.",
+    )
     args = parser.parse_args(argv)
 
     if args.repeats < 1:
@@ -395,7 +425,11 @@ def main(argv: list[str] | None = None) -> int:
     selected = list(SUITES) if args.target == "all" else [args.target]
 
     t_prov_start = time.monotonic()
-    virtrig_venv = provision_virtrig(cache_root, reprovision=args.reprovision)
+    virtrig_venv, installed_ver = provision_virtrig(
+        cache_root,
+        reprovision=args.reprovision,
+        virtrig_wheel=args.virtrig_wheel,
+    )
     for suite in selected:
         PROVISIONERS[suite](cache_root, reprovision=args.reprovision)
     provision_elapsed = round(time.monotonic() - t_prov_start, 2)
@@ -410,13 +444,11 @@ def main(argv: list[str] | None = None) -> int:
     for suite in selected:
         suite_runs: list[dict[str, Any]] = []
         for idx in range(1, args.repeats + 1):
-            print(
-                f"\n=== [{suite}] Run {idx}/{args.repeats} "
-                f"(virtrig=={EXPECTED_VIRTRIG_VERSION}) ==="
-            )
+            print(f"\n=== [{suite}] Run {idx}/{args.repeats} (virtrig=={installed_ver}) ===")
             rec = run_suite_once(
                 suite,
                 virtrig_venv=virtrig_venv,
+                virtrig_version=installed_ver,
                 cache_root=cache_root,
                 artifacts_dir=artifacts_dir,
                 run_index=idx,
@@ -436,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if artifacts_dir is not None:
         summary = {
-            "virtrig_version": EXPECTED_VIRTRIG_VERSION,
+            "virtrig_version": installed_ver,
             "platform": sys.platform,
             "provision_seconds": provision_elapsed,
             "repeats": args.repeats,

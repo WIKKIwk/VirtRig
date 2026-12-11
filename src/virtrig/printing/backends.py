@@ -237,6 +237,7 @@ class PillowZplBackend:
 
         pages: list[RenderedPage] = []
         total_copies = max(label.copies for label in parsed.labels)
+        cumulative_pixels = 0
 
         for label in parsed.labels:
             if time.monotonic() - t_start > sec.max_render_seconds:
@@ -246,6 +247,21 @@ class PillowZplBackend:
                         code="RENDER_TIMEOUT",
                         message=(
                             f"Rendering exceeded max_render_seconds ({sec.max_render_seconds}s)."
+                        ),
+                    )
+                )
+                break
+
+            est_w = label.print_width_dots or media.width_dots
+            est_h = label.label_length_dots or media.height_dots
+            if cumulative_pixels + (est_w * est_h) > sec.max_total_pixels_per_job:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="MAX_TOTAL_PIXELS_EXCEEDED",
+                        message=(
+                            f"Cumulative label pixels ({cumulative_pixels + est_w * est_h}) "
+                            f"exceed max_total_pixels_per_job ({sec.max_total_pixels_per_job})."
                         ),
                     )
                 )
@@ -262,6 +278,7 @@ class PillowZplBackend:
             )
             diagnostics.extend(page_diags)
             if page is not None:
+                cumulative_pixels += page.width_px * page.height_px
                 pages.append(page)
 
         completeness = _completeness_from_diagnostics(diagnostics, len(pages))

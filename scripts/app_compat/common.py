@@ -28,7 +28,7 @@ from typing import Any, TypeVar
 
 T = TypeVar("T")
 
-EXPECTED_VIRTRIG_VERSION = "0.6.0"
+EXPECTED_VIRTRIG_VERSION = os.environ.get("VIRTRIG_APP_COMPAT_EXPECTED_VERSION", "0.6.0")
 
 # Proxy-free HTTP opener for local loopback communication (127.0.0.1).
 # Prevents host/CI HTTP_PROXY or HTTPS_PROXY env vars from hijacking localhost tests.

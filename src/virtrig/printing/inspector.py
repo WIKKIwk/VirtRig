@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import html
 import json
+import re
+import socket
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +22,11 @@ from urllib.parse import unquote
 from virtrig.printing.store import PrintJobStore
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
 
 
 class PrintJobInspectorServer:
@@ -49,6 +56,8 @@ class PrintJobInspectorServer:
             raise RuntimeError("Inspector server is not running")
         addr = self._server.server_address
         host_str = addr[0].decode("ascii") if isinstance(addr[0], bytes) else str(addr[0])
+        if ":" in host_str:
+            return f"http://[{host_str}]:{addr[1]}"
         return f"http://{host_str}:{addr[1]}"
 
     @property
@@ -64,11 +73,27 @@ class PrintJobInspectorServer:
             def log_message(self, format: str, *args: Any) -> None:
                 return
 
-            def _send(self, code: int, content_type: str, body: bytes) -> None:
+            def _send(
+                self,
+                code: int,
+                content_type: str,
+                body: bytes,
+                *,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
                 self.send_response(code)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+                )
+                if extra_headers:
+                    for hk, hv in extra_headers.items():
+                        self.send_header(hk, hv)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -133,7 +158,15 @@ class PrintJobInspectorServer:
                     if found_raw is None:
                         self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Job not found")
                         return
-                    self._send(HTTPStatus.OK, "application/octet-stream", found_raw.raw_bytes)
+                    safe_name = _SAFE_FILENAME_RE.sub("_", found_raw.job_id).strip("._") or "job"
+                    self._send(
+                        HTTPStatus.OK,
+                        "application/octet-stream",
+                        found_raw.raw_bytes,
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{safe_name}.bin"'
+                        },
+                    )
                     return
 
                 if (
@@ -156,7 +189,10 @@ class PrintJobInspectorServer:
 
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
-        self._server = ThreadingHTTPServer((self.host, self._requested_port), _Handler)
+        server_cls: type[ThreadingHTTPServer] = (
+            _IPv6ThreadingHTTPServer if self.host == "::1" else ThreadingHTTPServer
+        )
+        self._server = server_cls((self.host, self._requested_port), _Handler)
         self._thread = threading.Thread(
             target=self._server.serve_forever,
             name="virtrig-print-inspector",

@@ -27,6 +27,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -49,7 +50,8 @@ from virtrig.printing.models import (
 from virtrig.printing.store import PrintJobStore
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
-_SAFE_PRINTER_NAME_RE = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
+# First char must be alphanumeric so printer_name can never be parsed as a CLI option flag (-x).
+_SAFE_PRINTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$")
 _PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 
 _FAULT_TO_IPP_REASON: dict[PrinterStatus, str] = {
@@ -462,6 +464,8 @@ class VirtualIppPrinter:
         self._fault_file: Path | None = None
         self._ppd_path: Path | None = None
         self._hook_wrapper: Path | None = None
+        self._log_path: Path | None = None
+        self._log_fh: Any = None
         self._proc: subprocess.Popen[str] | None = None
         self._stop_event = threading.Event()
         self._ingest_thread: threading.Thread | None = None
@@ -505,6 +509,7 @@ class VirtualIppPrinter:
                 self._inbox_dir.mkdir(mode=0o700)
                 self._fault_file = root / "fault.json"
                 self._ppd_path = root / "printer.ppd"
+                self._log_path = root / "ippeveprinter.log"
                 self._ppd_path.write_text(generate_ipp_ppd(self.config), encoding="utf-8")
 
                 hook_py = root / "hook.py"
@@ -570,9 +575,13 @@ class VirtualIppPrinter:
             cmd.extend(["-r", "off"])
         cmd.append(self.config.printer_name)
 
+        assert self._log_path is not None
+        # Write ippeveprinter output to a private temp file (never an unread PIPE, which
+        # would deadlock after ~64 KiB of log output under sustained multi-job workloads).
+        self._log_fh = self._log_path.open("w", encoding="utf-8")
         self._proc = subprocess.Popen(
             cmd,
-            stdout=subprocess.PIPE,
+            stdout=self._log_fh,
             stderr=subprocess.STDOUT,
             env=env,
             text=True,
@@ -581,7 +590,8 @@ class VirtualIppPrinter:
         deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
-                output = self._proc.stdout.read() if self._proc.stdout else ""
+                self._close_log_handle()
+                output = self._log_path.read_text(encoding="utf-8", errors="replace")
                 raise RuntimeError(
                     f"ippeveprinter exited prematurely (rc={self._proc.returncode}): "
                     f"{output.strip()[:400]}"
@@ -597,21 +607,24 @@ class VirtualIppPrinter:
             f"Timed out waiting {startup_timeout:.1f}s for ippeveprinter on 127.0.0.1:{self._port}"
         )
 
+    def _close_log_handle(self) -> None:
+        fh = self._log_fh
+        self._log_fh = None
+        if fh is not None:
+            with contextlib.suppress(OSError):
+                fh.close()
+
     def _terminate_process(self) -> None:
         proc = self._proc
         self._proc = None
-        if proc is None:
-            return
-        if proc.poll() is None:
+        if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=2.0)
-        if proc.stdout is not None:
-            with contextlib.suppress(OSError):
-                proc.stdout.close()
+        self._close_log_handle()
 
     def set_unavailable(self, unavailable: bool, *, startup_timeout: float = 5.0) -> None:
         """Simulate complete printer network outage (ConnectionRefusedError) and recovery."""
@@ -678,116 +691,129 @@ class VirtualIppPrinter:
             self.state.jobs_received += 1
 
         spool_raw = str(envelope.get("spool_file", ""))
-        spool_path = Path(spool_raw).resolve()
-        # Security guardrail: only read files inside our private spool directory
+        spool_candidate = Path(spool_raw)
+        # Security guardrail: reject symlinks and paths outside our private spool directory
+        if spool_candidate.is_symlink():
+            return
+        spool_path = spool_candidate.resolve()
         if self._spool_dir is None or spool_path.parent != self._spool_dir.resolve():
             return
 
-        content_type = str(envelope.get("content_type", "application/octet-stream"))
-        media_kw = str(envelope.get("media", ""))
-        orientation = _parse_orientation(str(envelope.get("orientation", "")))
-        color_mode = _parse_color_mode(
-            str(envelope.get("color_mode", "auto")),
-            color_supported=self.config.color_supported,
-        )
-        copies = int(str(envelope.get("copies", 1)))
-        job_name = str(envelope.get("job_name", ""))
-        fault_info = envelope.get("fault")
-
         try:
-            media = (
-                MediaConfig.from_pwg_media_keyword(media_kw, dpi=self.config.render_dpi)
-                if media_kw
-                else MediaConfig.preset(self.config.default_media, dpi=self.config.render_dpi)
+            content_type = str(envelope.get("content_type", "application/octet-stream"))
+            media_kw = str(envelope.get("media", ""))
+            orientation = _parse_orientation(str(envelope.get("orientation", "")))
+            color_mode = _parse_color_mode(
+                str(envelope.get("color_mode", "auto")),
+                color_supported=self.config.color_supported,
             )
-        except ValueError:
-            media = MediaConfig.preset(self.config.default_media, dpi=self.config.render_dpi)
+            copies = int(str(envelope.get("copies", 1)))
+            job_name = str(envelope.get("job_name", ""))
+            fault_info = envelope.get("fault")
 
-        file_size = spool_path.stat().st_size if spool_path.exists() else 0
-        if file_size > self.config.limits.max_job_bytes:
-            raw_bytes = b""
-            if spool_path.exists():
-                with spool_path.open("rb") as fh:
-                    raw_bytes = fh.read(min(file_size, 4096))
-            job = PrintJob(
-                job_id=job_id,
-                device_id=self.config.device_id,
-                language="ipp",
-                backend_name="ippeveprinter",
-                media=media,
-                raw_bytes=raw_bytes,
-                completeness=RenderCompleteness.FAILED,
-                printer_status_at_ingest=self.state.status,
-                copies=min(max(1, copies), self.config.limits.max_copies_per_job),
-                diagnostics=[
-                    RenderDiagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        code="MAX_JOB_BYTES_EXCEEDED",
-                        message=(
-                            f"IPP job size ({file_size} B) exceeds "
-                            f"max_job_bytes ({self.config.limits.max_job_bytes} B)."
-                        ),
-                    )
-                ],
-            )
-        elif isinstance(fault_info, dict):
-            raw_bytes = spool_path.read_bytes() if spool_path.exists() else b""
-            fault_status_str = str(fault_info.get("status", "offline"))
             try:
-                fault_status = PrinterStatus(fault_status_str)
+                media = (
+                    MediaConfig.from_pwg_media_keyword(media_kw, dpi=self.config.render_dpi)
+                    if media_kw
+                    else MediaConfig.preset(self.config.default_media, dpi=self.config.render_dpi)
+                )
             except ValueError:
-                fault_status = PrinterStatus.OFFLINE
-            job = PrintJob(
-                job_id=job_id,
-                device_id=self.config.device_id,
-                language="ipp",
-                backend_name="ippeveprinter",
-                media=media,
-                raw_bytes=raw_bytes,
-                completeness=RenderCompleteness.FAILED,
-                printer_status_at_ingest=fault_status,
-                copies=min(max(1, copies), self.config.limits.max_copies_per_job),
-                diagnostics=[
+                media = MediaConfig.preset(self.config.default_media, dpi=self.config.render_dpi)
+
+            file_size = spool_path.stat().st_size if spool_path.exists() else 0
+            if file_size > self.config.limits.max_job_bytes:
+                raw_bytes = b""
+                if spool_path.exists():
+                    with spool_path.open("rb") as fh:
+                        raw_bytes = fh.read(min(file_size, 4096))
+                job = PrintJob(
+                    job_id=job_id,
+                    device_id=self.config.device_id,
+                    language="ipp",
+                    backend_name="ippeveprinter",
+                    media=media,
+                    raw_bytes=raw_bytes,
+                    completeness=RenderCompleteness.FAILED,
+                    printer_status_at_ingest=self.state.status,
+                    copies=min(max(1, copies), self.config.limits.max_copies_per_job),
+                    diagnostics=[
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            code="MAX_JOB_BYTES_EXCEEDED",
+                            message=(
+                                f"IPP job size ({file_size} B) exceeds "
+                                f"max_job_bytes ({self.config.limits.max_job_bytes} B)."
+                            ),
+                        )
+                    ],
+                )
+            elif isinstance(fault_info, dict):
+                raw_bytes = spool_path.read_bytes() if spool_path.exists() else b""
+                fault_status_str = str(fault_info.get("status", "offline"))
+                try:
+                    fault_status = PrinterStatus(fault_status_str)
+                except ValueError:
+                    fault_status = PrinterStatus.OFFLINE
+                job = PrintJob(
+                    job_id=job_id,
+                    device_id=self.config.device_id,
+                    language="ipp",
+                    backend_name="ippeveprinter",
+                    media=media,
+                    raw_bytes=raw_bytes,
+                    completeness=RenderCompleteness.FAILED,
+                    printer_status_at_ingest=fault_status,
+                    copies=min(max(1, copies), self.config.limits.max_copies_per_job),
+                    diagnostics=[
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            code="PRINTER_FAULT",
+                            command=str(fault_info.get("reason", "")),
+                            message=(
+                                f"Job aborted due to simulated printer fault: {fault_status.value}"
+                            ),
+                        )
+                    ],
+                )
+            else:
+                raw_bytes = spool_path.read_bytes() if spool_path.exists() else b""
+                opts = DocumentRenderOptions(
+                    media=media,
+                    dpi=self.config.render_dpi,
+                    orientation=orientation,
+                    color_mode=color_mode,
+                    copies=copies,
+                    job_name=job_name,
+                    isolate_process=self.config.isolate_render_process,
+                )
+                job = render_document_bytes(
+                    raw_bytes,
+                    content_type,
+                    device_id=self.config.device_id,
+                    job_id=job_id,
+                    limits=self.config.limits,
+                    options=opts,
+                )
+                job.diagnostics.insert(
+                    0,
                     RenderDiagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        code="PRINTER_FAULT",
-                        command=str(fault_info.get("reason", "")),
-                        message=f"Job aborted due to simulated printer fault: {fault_status.value}",
-                    )
-                ],
-            )
-        else:
-            raw_bytes = spool_path.read_bytes() if spool_path.exists() else b""
-            opts = DocumentRenderOptions(
-                media=media,
-                dpi=self.config.render_dpi,
-                orientation=orientation,
-                color_mode=color_mode,
-                copies=copies,
-                job_name=job_name,
-                isolate_process=self.config.isolate_render_process,
-            )
-            job = render_document_bytes(
-                raw_bytes,
-                content_type,
-                device_id=self.config.device_id,
-                job_id=job_id,
-                limits=self.config.limits,
-                options=opts,
-            )
-            job.diagnostics.insert(
-                0,
-                RenderDiagnostic(
-                    severity=DiagnosticSeverity.INFO,
-                    code="IPP_JOB_METADATA",
-                    command=content_type,
-                    message=(
-                        f"job_name={job_name!r} media={media_kw or media.to_pwg_media_keyword()} "
-                        f"orientation={orientation.value if orientation else 'auto'} "
-                        f"color_mode={color_mode.value} copies={job.copies}"
+                        severity=DiagnosticSeverity.INFO,
+                        code="IPP_JOB_METADATA",
+                        command=content_type,
+                        message=(
+                            f"job_name={job_name!r} "
+                            f"media={media_kw or media.to_pwg_media_keyword()} "
+                            f"orientation={orientation.value if orientation else 'auto'} "
+                            f"color_mode={color_mode.value} copies={job.copies}"
+                        ),
                     ),
-                ),
-            )
+                )
+        finally:
+            # Clean up ingested spool file & any .prn sidecar to bound spool directory growth O(1)
+            with contextlib.suppress(OSError):
+                spool_path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                spool_path.with_suffix(".prn").unlink(missing_ok=True)
 
         with self._lock:
             self.store.add(job)
