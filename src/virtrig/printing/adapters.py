@@ -182,8 +182,8 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
                 ],
                 interrupted=interrupted,
             )
-            self.store.add(job)
             self._publish_state(state, last_job_id=job_id)
+            self.store.add(job)
             return job
 
         self.printer_state.status = PrinterStatus.PRINTING
@@ -246,6 +246,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
             render_duration_ms=duration_ms,
             interrupted=interrupted,
         )
+        self._publish_state(state, last_job_id=job_id)
         self.store.add(job)
         if self.output_dir is not None and pages:
             export_fmts: list[str] = ["png"]
@@ -255,7 +256,6 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
                 export_fmts.append("svg")
             self.store.export_job(job.job_id, self.output_dir, formats=tuple(export_fmts))
 
-        self._publish_state(state, last_job_id=job_id)
         return job
 
     async def on_connect(
