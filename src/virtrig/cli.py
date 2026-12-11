@@ -129,6 +129,72 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw_show.add_argument("solution_id", help="Solution ID from `virtrig hardware list`")
     p_hw_show.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
 
+    # virtrig printing {doctor,ipp}
+    p_print = subparsers.add_parser(
+        "printing",
+        help="Inspect OS printing capabilities or run a loopback virtual IPP printer",
+    )
+    print_sub = p_print.add_subparsers(dest="print_command", required=True)
+
+    p_print_doc = print_sub.add_parser(
+        "doctor",
+        help="Read-only check of VirtRig printing extras and host OS CUPS/IPP capabilities",
+    )
+    p_print_doc.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
+
+    p_print_ipp = print_sub.add_parser(
+        "ipp",
+        help="Start a loopback-only virtual IPP printer (optional inspector & temp queue)",
+    )
+    p_print_ipp.add_argument(
+        "--name",
+        default="VirtRig-IPP-Printer",
+        help="Printer name (default: VirtRig-IPP-Printer)",
+    )
+    p_print_ipp.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Unprivileged loopback TCP port (0 = ephemeral)",
+    )
+    p_print_ipp.add_argument(
+        "--media",
+        default="a4",
+        choices=["a4", "a5", "letter", "legal"],
+        help="Default sheet media preset (default: a4)",
+    )
+    p_print_ipp.add_argument(
+        "--dpi",
+        type=int,
+        default=150,
+        help="Rendered PNG resolution in DPI (72..600, default: 150)",
+    )
+    p_print_ipp.add_argument(
+        "--inspector",
+        action="store_true",
+        help="Also start optional read-only loopback PrintJobInspectorServer",
+    )
+    p_print_ipp.add_argument(
+        "--inspector-port",
+        type=int,
+        default=0,
+        help="Loopback port for read-only PrintJobInspectorServer (default: 0 = ephemeral)",
+    )
+    p_print_ipp.add_argument(
+        "--register-cups-queue",
+        default=None,
+        help=(
+            "Opt-in: register a temporary driverless CUPS queue (-m everywhere) and "
+            "automatically remove it on exit (disposable/authorized environments only)"
+        ),
+    )
+    p_print_ipp.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="Optional run duration in seconds before clean shutdown",
+    )
+
     # virtrig run <config>
     p_run = subparsers.add_parser("run", help="Start virtual devices and listen for connections")
     p_run.add_argument("config", help="Path to YAML or JSON configuration file")
@@ -519,6 +585,100 @@ async def _run_engine_async(
     return 0
 
 
+def _cmd_printing_doctor(*, as_json: bool) -> int:
+    from virtrig.printing.os_integration import detect_os_printing_capabilities
+
+    caps = detect_os_printing_capabilities()
+    if as_json:
+        print(json.dumps(caps.to_dict(), indent=2))
+        return 0
+
+    print(f"VirtRig Printing Doctor (platform={caps.platform})")
+    thermal_st = "installed" if caps.has_thermal_extra else "missing"
+    ipp_st = "installed" if caps.has_ipp_render_extra else "missing"
+    print(f"  virtrig[printing] (ZPL/ESC-POS): {thermal_st}")
+    print(f"  virtrig[printing-ipp] (PDF/IPP): {ipp_st}")
+    ipp_bin = caps.ippeveprinter_path or "not found"
+    cups_ver = caps.cups_version or "n/a"
+    print(f"  ippeveprinter: {ipp_bin} ({cups_ver})")
+    print(f"  ipptool / ippfind: {caps.ipptool_path or 'none'} / {caps.ippfind_path or 'none'}")
+    print(
+        f"  CUPS scheduler: {'running' if caps.cups_scheduler_running else 'stopped/unavailable'} "
+        f"(queues={len(caps.existing_queues)}, default={caps.default_queue or 'none'})"
+    )
+    print(f"  Capability hint: {caps.max_local_capability_hint}")
+    return 0
+
+
+def _cmd_printing_ipp(
+    *,
+    printer_name: str,
+    port: int,
+    default_media: str,
+    render_dpi: int,
+    enable_inspector: bool,
+    inspector_port: int,
+    register_cups_queue: str | None,
+    duration: float | None,
+) -> int:
+    import time
+
+    from virtrig.printing import (
+        CupsQueueManager,
+        IppPrinterConfig,
+        PrintJobInspectorServer,
+        PrintJobStore,
+        VirtualIppPrinter,
+        format_os_registration_instructions,
+    )
+
+    try:
+        cfg = IppPrinterConfig(
+            printer_name=printer_name,
+            port=port,
+            default_media=default_media,
+            render_dpi=render_dpi,
+        )
+    except ValidationError as exc:
+        print(f"Invalid IPP printer configuration: {exc}", file=sys.stderr)
+        return 1
+
+    store = PrintJobStore(limits=cfg.limits)
+    try:
+        with contextlib.ExitStack() as stack:
+            printer = stack.enter_context(VirtualIppPrinter(cfg, store=store))
+            print(f"READY ipp_uri={printer.uri}", flush=True)
+            if enable_inspector:
+                inspector = stack.enter_context(
+                    PrintJobInspectorServer(store, host="127.0.0.1", port=inspector_port)
+                )
+                print(f"INSPECTOR url={inspector.url}", flush=True)
+
+            if register_cups_queue is not None:
+                queue_mgr = stack.enter_context(CupsQueueManager(printer.uri, register_cups_queue))
+                print(
+                    f"CUPS_QUEUE registered={queue_mgr.queue_name} "
+                    "(temporary; auto-removed on exit)",
+                    flush=True,
+                )
+            else:
+                cmds = format_os_registration_instructions(printer.uri)
+                print(f"L2_LINUX_MACOS_REGISTER: {cmds['linux_cups_register']}", flush=True)
+                print(f"L2_WINDOWS_REGISTER: {cmds['windows_ipp_register']}", flush=True)
+
+            if duration is not None:
+                time.sleep(max(0.0, duration))
+            else:
+                while printer.is_running:
+                    time.sleep(0.25)
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError, RuntimeError, FileExistsError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -541,6 +701,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_hardware_doctor(as_json=args.as_json)
         if args.hw_command == "show":
             return _cmd_hardware_show(args.solution_id, as_json=args.as_json)
+        return 1
+    if args.command == "printing":
+        if args.print_command == "doctor":
+            return _cmd_printing_doctor(as_json=args.as_json)
+        if args.print_command == "ipp":
+            return _cmd_printing_ipp(
+                printer_name=args.name,
+                port=args.port,
+                default_media=args.media,
+                render_dpi=args.dpi,
+                enable_inspector=args.inspector,
+                inspector_port=args.inspector_port,
+                register_cups_queue=args.register_cups_queue,
+                duration=args.duration,
+            )
         return 1
     if args.command == "import-trace":
         try:

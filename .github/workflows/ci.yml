@@ -57,16 +57,27 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Install Python 3.12
         run: uv python install 3.12
-      - name: Install upstream CUPS IPP tools on Linux
+      - name: Install upstream CUPS IPP tools & disposable CUPS/Avahi on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cups-ipp-utils
+          sudo apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils avahi-daemon avahi-utils
+          sudo systemctl start avahi-daemon || true
+          sudo systemctl start cups
+          sudo usermod -aG lpadmin "$USER"
       - name: Install dev + optional printing & IPP dependencies
         run: uv sync --dev --extra printing --extra printing-ipp --python 3.12
       - name: Run Virtual Printing Lab (ZPL, ESC/POS, IPP & Security) tests
         run: |
-          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py tests/test_printing_reliability_and_security.py -v
+          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py tests/test_printing_reliability_and_security.py tests/test_native_os_printing.py -v
+      - name: Run disposable Linux CUPS L2 & Avahi L3 integration tests
+        if: runner.os == 'Linux'
+        run: |
+          sg lpadmin -c "VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 VIRTRIG_ALLOW_DISPOSABLE_MDNS_L3=1 uv run pytest tests/test_native_os_printing.py -v"
+      - name: Run disposable macOS CUPS L2 integration tests
+        if: runner.os == 'macOS'
+        run: |
+          VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 uv run pytest tests/test_native_os_printing.py -v
       - name: Run synthetic industrial & IPP workflow demos
         run: |
           uv run python examples/printing/erp_label_demo.py --dpi 203

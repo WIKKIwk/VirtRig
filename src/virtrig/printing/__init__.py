@@ -41,12 +41,20 @@ from virtrig.printing.models import (
     RenderedPage,
     SecurityLimits,
 )
+from virtrig.printing.os_integration import (
+    CupsQueueManager,
+    OsPrintingCapabilities,
+    detect_os_printing_capabilities,
+    discover_ipp_services_ippfind,
+    format_os_registration_instructions,
+)
 from virtrig.printing.store import PrintJobStore
 from virtrig.printing.testing import PrintAssertions, VisualDiffResult, compare_png_images
 from virtrig.printing.zpl_parser import ZplParsedJob, parse_zpl
 
 __all__ = [
     "ColorMode",
+    "CupsQueueManager",
     "DecodedBarcode",
     "DiagnosticSeverity",
     "DocumentRenderOptions",
@@ -57,6 +65,7 @@ __all__ = [
     "MediaConfig",
     "MediaType",
     "Orientation",
+    "OsPrintingCapabilities",
     "PillowEscPosBackend",
     "PillowZplBackend",
     "PrintAssertions",
@@ -80,7 +89,10 @@ __all__ = [
     "decode_barcodes_from_image",
     "decode_barcodes_from_png",
     "detect_ippeveprinter",
+    "detect_os_printing_capabilities",
+    "discover_ipp_services_ippfind",
     "encode_pwg_raster_page",
+    "format_os_registration_instructions",
     "generate_ipp_ppd",
     "get_printer_store",
     "parse_escpos",

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from virtrig.printing.document_renderer import (
     MM_PER_PT,
@@ -52,6 +52,7 @@ from virtrig.printing.store import PrintJobStore
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 # First char must be alphanumeric so printer_name can never be parsed as a CLI option flag (-x).
 _SAFE_PRINTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$")
+_SAFE_MDNS_SUBTYPE_RE = re.compile(r"^_[a-z0-9-]{1,31}$")
 _PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 
 _FAULT_TO_IPP_REASON: dict[PrinterStatus, str] = {
@@ -243,6 +244,8 @@ class IppPrinterConfig(BaseModel):
     color_supported: bool = Field(default=True)
     duplex_supported: bool = Field(default=True)
     enable_mdns: bool = Field(default=False)
+    allow_network_discovery: bool = Field(default=False)
+    mdns_subtypes: tuple[str, ...] = Field(default=("_print",))
     isolate_render_process: bool = Field(default=True)
     limits: SecurityLimits = Field(default_factory=SecurityLimits)
 
@@ -297,6 +300,27 @@ class IppPrinterConfig(BaseModel):
             if key not in cleaned:
                 cleaned.append(key)
         return tuple(cleaned)
+
+    @field_validator("mdns_subtypes")
+    @classmethod
+    def _validate_mdns_subtypes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not value:
+            raise ValueError("mdns_subtypes must not be empty")
+        for sub in value:
+            if not _SAFE_MDNS_SUBTYPE_RE.match(sub):
+                raise ValueError(
+                    f"Invalid DNS-SD subtype {sub!r}; expected {_SAFE_MDNS_SUBTYPE_RE.pattern!r}"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_discovery_opt_in(self) -> IppPrinterConfig:
+        if self.enable_mdns and not self.allow_network_discovery:
+            raise ValueError(
+                "Enabling mDNS/DNS-SD discovery requires explicit opt-in via both "
+                "enable_mdns=True and allow_network_discovery=True (controlled networks only)."
+            )
+        return self
 
 
 def generate_ipp_ppd(config: IppPrinterConfig) -> str:
@@ -573,6 +597,8 @@ class VirtualIppPrinter:
         ]
         if not self.config.enable_mdns:
             cmd.extend(["-r", "off"])
+        else:
+            cmd.extend(["-r", ",".join(self.config.mdns_subtypes)])
         cmd.append(self.config.printer_name)
 
         assert self._log_path is not None
