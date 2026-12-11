@@ -273,6 +273,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         state: DeviceStateStore,
         context: ConnectionContext,
     ) -> None:
+        self._sync_state_from_store(state)
         buf = self._buffers.pop(context.connection_id, None)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and bytes(buf).strip():
@@ -439,6 +440,7 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
         state: DeviceStateStore,
         context: ConnectionContext,
     ) -> None:
+        self._sync_state_from_store(state)
         buf = self._buffers.pop(context.connection_id, None)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and len(buf) > 0:
