@@ -1,0 +1,56 @@
+name: Maintainer candump qualification
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  live:
+    if: github.repository == 'WIKKIwk/VirtRig' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Stage the audited tree and locked wheels without repository credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=c237b9d9e621c541b392d831cf3319626f85d53a
+          repository=https://github.com/WIKKIwk/VirtRig.git
+          git init -q --bare objects
+          git -C objects fetch --no-tags --depth=1 "$repository" refs/pull/26/head
+          test "$(git -C objects rev-parse FETCH_HEAD)" = "$candidate"
+          test "$(git -C objects rev-parse "$candidate^{tree}")" = a05d876b85d33f3849d755a527de0554a236049f
+          git -C objects fetch --no-tags --depth=1 "$repository" "$GITHUB_SHA"
+          stage=$(mktemp -d /tmp/virtrig-qualification.XXXXXXXX)
+          echo "STAGE=$stage" >> "$GITHUB_ENV"
+          git -C objects archive "$GITHUB_SHA" scripts/interop/socketcan/verify_candump.py | tar -x -C "$stage"
+          git -C objects archive "$candidate" src pyproject.toml uv.lock | tar -x -C "$stage"
+          curl -fsSL --retry 3 https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz -o uv.tar.gz
+          echo 'aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  uv.tar.gz' | sha256sum -c -
+          tar -xzf uv.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          ./uv sync --directory "$stage" --locked --no-dev --no-install-project --no-build --python /usr/bin/python3.12 --link-mode copy
+          chmod -R a+rX "$stage"
+          echo "Staged $candidate for unprivileged verification"
+      - name: Provision a disposable virtual bus and run the isolated comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends can-utils
+          if ! sudo modprobe vcan; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe vcan
+          fi
+          sudo ip netns add virtrig25
+          trap 'sudo ip netns del virtrig25' EXIT
+          sudo ip -n virtrig25 link add dev vcan25 type vcan
+          sudo ip -n virtrig25 link set dev vcan25 mtu 72 up
+          sudo ip -n virtrig25 -details link show vcan25
+          cd "$STAGE"
+          sudo ip netns exec virtrig25 setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs \
+            env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/nonexistent PYTHONPATH="$STAGE/src" \
+            timeout 45 "$STAGE/.venv/bin/python" -B scripts/interop/socketcan/verify_candump.py
+          sudo ip netns del virtrig25
+          trap - EXIT
+          test ! -e /run/netns/virtrig25
+          echo "Namespace and vcan25 removed"
