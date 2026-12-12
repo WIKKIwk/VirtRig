@@ -72,7 +72,7 @@ def render_1d_barcode(
 
     mod = max(1, int(module_width))
     bar_h = max(16, int(height_px))
-    qz = max(mod * 4, int(quiet_zone_px))
+    qz = 0 if int(quiet_zone_px) <= 0 else max(mod * 4, int(quiet_zone_px))
 
     width_px = len(bits) * mod + 2 * qz
     img = image_mod.new("L", (width_px, bar_h), 255)

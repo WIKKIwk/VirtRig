@@ -12,7 +12,7 @@ from typing import Any
 from virtrig.config import FramingConfig
 from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
 from virtrig.printing.barcodes import require_printing_extras
-from virtrig.printing.media import MediaConfig
+from virtrig.printing.media import MediaConfig, Orientation
 from virtrig.printing.models import (
     DiagnosticSeverity,
     PrinterState,
@@ -53,7 +53,17 @@ def _resolve_media(options: dict[str, Any], default_preset: str) -> MediaConfig:
     dpi = int(options.get("dpi", 203))
     dpmm_raw = options.get("dpmm")
     dpmm = float(dpmm_raw) if dpmm_raw is not None else None
-    return MediaConfig.preset(preset_name, dpi=dpi, dpmm=dpmm)
+    orient_raw = options.get("orientation")
+    orientation = (
+        orient_raw
+        if isinstance(orient_raw, Orientation)
+        else (
+            Orientation(str(orient_raw).strip().lower())
+            if orient_raw is not None
+            else Orientation.PORTRAIT
+        )
+    )
+    return MediaConfig.preset(preset_name, dpi=dpi, dpmm=dpmm, orientation=orientation)
 
 
 def _resolve_limits(options: dict[str, Any]) -> SecurityLimits:

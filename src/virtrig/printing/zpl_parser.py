@@ -61,6 +61,7 @@ class ZplBarcodeElement:
     magnification: int = 4
     error_correction: str = "M"
     reverse: bool = False
+    is_baseline: bool = False
 
 
 @dataclass(frozen=True)
@@ -304,6 +305,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     magnification=int(field_barcode.get("magnification", 4)),  # type: ignore[call-overload]
                     error_correction=ecc,
                     reverse=field_reverse,
+                    is_baseline=field_baseline,
                 )
             )
         else:

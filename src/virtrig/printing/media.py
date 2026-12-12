@@ -110,6 +110,13 @@ class MediaConfig(BaseModel):
         return self.dpi
 
     @property
+    def effective_dpi_exact(self) -> float:
+        """Exact float DPI preserving native metric ``dpmm`` geometry in PDF/PNG metadata."""
+        if self.dpmm is not None:
+            return self.dpmm * MM_PER_INCH
+        return float(self.dpi)
+
+    @property
     def effective_width_mm(self) -> float:
         if self.orientation == Orientation.LANDSCAPE:
             return self.height_mm

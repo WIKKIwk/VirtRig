@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html
-import textwrap
 import time
 from io import BytesIO
 from pathlib import Path
@@ -125,8 +124,14 @@ def _composite_bw(
     y: int,
     *,
     reverse: bool = False,
+    erase_white: bool = False,
 ) -> None:
-    """Composite a grayscale ``L`` black-on-white ``patch`` onto ``canvas`` at ``(x, y)``."""
+    """Composite a grayscale ``L`` black-on-white ``patch`` onto ``canvas`` at ``(x, y)``.
+
+    When ``erase_white=True``, dark pixels (``< 128``) in ``patch`` act as a knockout
+    mask that erases existing black ink on ``canvas`` back to white (``255``), matching
+    ZPL ``^GB`` / ``^GC`` white-color semantics.
+    """
     from PIL import ImageChops
 
     pw, ph = patch.size
@@ -149,10 +154,71 @@ def _composite_bw(
         inverted_dst = ImageChops.invert(dst_crop)
         merged = dst_crop.copy()
         merged.paste(inverted_dst, (0, 0), ink_mask)
+    elif erase_white:
+        # Paint white (255) wherever patch shape mask has dark pixels (< 128)
+        erase_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
+        merged = dst_crop.copy()
+        merged.paste(255, (0, 0, copy_w, copy_h), erase_mask)
     else:
         # Darken (thermal transfer deposits black ink onto white media)
         merged = ImageChops.darker(dst_crop, src_crop)
     canvas.paste(merged, (dst_x0, dst_y0))
+
+
+def _wrap_text_to_pixels(
+    text: str,
+    max_width_px: int,
+    font: Any,
+    measure_draw: Any,
+) -> list[str]:
+    """Wrap ZPL ``^FB`` text using actual glyph pixel widths rather than heuristic char counts."""
+
+    def _text_w(s: str) -> int:
+        if not s:
+            return 0
+        bb = measure_draw.textbbox((0, 0), s, font=font)
+        return max(0, int(bb[2] - bb[0]))
+
+    def _split_long_token(token: str) -> list[str]:
+        parts: list[str] = []
+        cur = ""
+        for ch in token:
+            cand = cur + ch
+            if cur and _text_w(cand) > max_width_px:
+                parts.append(cur)
+                cur = ch
+            else:
+                cur = cand
+        if cur:
+            parts.append(cur)
+        return parts or [""]
+
+    out: list[str] = []
+    for para in text.split("\\&"):
+        words = para.split()
+        if not words:
+            out.append("")
+            continue
+        cur_line = ""
+        for word in words:
+            cand = f"{cur_line} {word}" if cur_line else word
+            if _text_w(cand) <= max_width_px:
+                cur_line = cand
+            elif not cur_line:
+                chunks = _split_long_token(word)
+                out.extend(chunks[:-1])
+                cur_line = chunks[-1]
+            else:
+                out.append(cur_line)
+                if _text_w(word) <= max_width_px:
+                    cur_line = word
+                else:
+                    chunks = _split_long_token(word)
+                    out.extend(chunks[:-1])
+                    cur_line = chunks[-1]
+        if cur_line:
+            out.append(cur_line)
+    return out or [""]
 
 
 def _rotate_zpl_patch(patch: Any, orientation: str) -> Any:
@@ -175,13 +241,13 @@ def _is_clipped(
     return left < p_left or top < p_top or right > p_right or bottom > p_bottom
 
 
-def _encode_png(image: Any, dpi: int) -> bytes:
+def _encode_png(image: Any, dpi: float) -> bytes:
     buf = BytesIO()
-    image.save(buf, format="PNG", dpi=(dpi, dpi))
+    image.save(buf, format="PNG", dpi=(float(dpi), float(dpi)))
     return buf.getvalue()
 
 
-def _encode_pdf(image: Any, dpi: int) -> bytes:
+def _encode_pdf(image: Any, dpi: float) -> bytes:
     buf = BytesIO()
     image.convert("RGB").save(buf, format="PDF", resolution=float(dpi))
     return buf.getvalue()
@@ -342,7 +408,8 @@ class PillowZplBackend:
                 t = max(1, min(elem.thickness, min(w, h)))
                 patch = image_mod.new("L", (w, h), 255)
                 draw = image_draw_mod.Draw(patch)
-                ink = 0 if elem.color == "B" else 255
+                is_white = elem.color == "W"
+                ink = 0  # Draw shape mask in dark ink; erase_white paints white onto canvas
                 radius = int((elem.rounding / 8.0) * (min(w, h) / 2.0)) if elem.rounding > 0 else 0
                 if t >= min(w, h):
                     if radius > 0:
@@ -356,7 +423,14 @@ class PillowZplBackend:
                         )
                     else:
                         draw.rectangle([0, 0, w - 1, h - 1], outline=ink, width=t)
-                _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
+                _composite_bw(
+                    canvas,
+                    patch,
+                    x0,
+                    y0,
+                    reverse=elem.reverse,
+                    erase_white=(is_white and not elem.reverse),
+                )
                 box = (x0, y0, x0 + w, y0 + h)
                 element_boxes.append(("box", box))
                 if include_svg:
@@ -386,9 +460,16 @@ class PillowZplBackend:
                 t = max(1, min(elem.thickness, d // 2))
                 patch = image_mod.new("L", (d, d), 255)
                 draw = image_draw_mod.Draw(patch)
-                ink = 0 if elem.color == "B" else 255
-                draw.ellipse([0, 0, d - 1, d - 1], outline=ink, width=t)
-                _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
+                is_white = elem.color == "W"
+                draw.ellipse([0, 0, d - 1, d - 1], outline=0, width=t)
+                _composite_bw(
+                    canvas,
+                    patch,
+                    x0,
+                    y0,
+                    reverse=elem.reverse,
+                    erase_white=(is_white and not elem.reverse),
+                )
                 box = (x0, y0, x0 + d, y0 + d)
                 element_boxes.append(("circle", box))
                 if include_svg:
@@ -457,36 +538,50 @@ class PillowZplBackend:
                     bold=(elem.font_name == "0"),
                     needs_unicode=needs_uni,
                 )
+                scale_x = (
+                    max(0.25, min(4.0, elem.font_width / float(elem.font_height)))
+                    if elem.font_width > 0 and elem.font_height > 0
+                    else 1.0
+                )
+                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
                 lines = [elem.text]
                 if elem.block_width is not None:
-                    avg_char = max(4.0, elem.font_height * 0.55)
-                    chars_per_line = max(1, int(elem.block_width / avg_char))
-                    wrapped: list[str] = []
-                    for para in elem.text.split("\\&"):
-                        wrapped.extend(textwrap.wrap(para, width=chars_per_line) or [""])
+                    unscaled_block_w = max(1, round(elem.block_width / scale_x))
+                    wrapped = _wrap_text_to_pixels(elem.text, unscaled_block_w, font, measure_draw)
                     lines = wrapped[: elem.block_max_lines]
 
                 line_step = max(8, elem.font_height + elem.block_line_spacing)
-                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
                 widths = []
                 for ln in lines:
                     bbox = measure_draw.textbbox((0, 0), ln, font=font)
                     widths.append(max(1, bbox[2] - bbox[0]))
-                patch_w = max(elem.block_width or 1, max(widths, default=1) + 4)
+                if elem.block_width is not None:
+                    unscaled_w = max(
+                        max(1, round(elem.block_width / scale_x)), max(widths, default=1)
+                    )
+                else:
+                    unscaled_w = max(widths, default=1) + 4
                 patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
 
-                patch = image_mod.new("L", (patch_w, patch_h), 255)
+                patch = image_mod.new("L", (unscaled_w, patch_h), 255)
                 draw = image_draw_mod.Draw(patch)
                 for l_idx, ln in enumerate(lines):
                     lw = widths[l_idx]
                     if elem.block_width and elem.block_align == "C":
-                        tx = max(0, (patch_w - lw) // 2)
+                        tx = max(0, (unscaled_w - lw) // 2)
                     elif elem.block_width and elem.block_align == "R":
-                        tx = max(0, patch_w - lw)
+                        tx = max(0, unscaled_w - lw)
                     else:
                         tx = 0
                     draw.text((tx, l_idx * line_step), ln, fill=0, font=font)
 
+                if abs(scale_x - 1.0) > 0.01:
+                    scaled_w = max(1, round(unscaled_w * scale_x))
+                    if elem.block_width is not None:
+                        scaled_w = max(elem.block_width, scaled_w)
+                    patch = patch.resize(
+                        (scaled_w, patch_h), resample=image_mod.Resampling.BILINEAR
+                    )
                 rotated = _rotate_zpl_patch(patch, elem.orientation)
                 x0 = ox + elem.x
                 y0 = oy + elem.y - (rotated.height if elem.is_baseline else 0)
@@ -527,6 +622,7 @@ class PillowZplBackend:
                             elem.data,
                             module_width=elem.module_width,
                             height_px=elem.height,
+                            quiet_zone_px=0,
                         )
                         if elem.print_interpretation:
                             hri_font = _load_font(max(12, min(22, elem.height // 3)))
@@ -560,7 +656,7 @@ class PillowZplBackend:
 
                 rotated = _rotate_zpl_patch(bc_img, elem.orientation)
                 x0 = ox + elem.x
-                y0 = oy + elem.y
+                y0 = oy + elem.y - (rotated.height if elem.is_baseline else 0)
                 _composite_bw(canvas, rotated, x0, y0, reverse=elem.reverse)
                 box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
                 element_boxes.append((f"barcode:{elem.symbology}", box))
@@ -590,8 +686,9 @@ class PillowZplBackend:
             svg_text = "\n".join(svg_parts)
 
         dpi = media.effective_dpi
-        png_bytes = _encode_png(canvas, dpi)
-        pdf_bytes = _encode_pdf(canvas, dpi) if include_pdf else None
+        exact_dpi = media.effective_dpi_exact
+        png_bytes = _encode_png(canvas, exact_dpi)
+        pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
         page = RenderedPage(
             page_index=label.label_index,
             width_px=width_px,
@@ -780,6 +877,17 @@ class PillowEscPosBackend:
                     )
                     if bars.width > printable_w:
                         clipped_any = True
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="CONTENT_CLIPPED",
+                                command=f"GS k ({item.symbology})",
+                                message=(
+                                    f"Receipt barcode ({bars.width}px) exceeds "
+                                    f"printable width ({printable_w}px)."
+                                ),
+                            )
+                        )
                     cursor_y = b_end_y + 8
 
                 elif isinstance(item, EscPosQrItem):
@@ -813,6 +921,19 @@ class PillowEscPosBackend:
                     boxes.append(
                         ("barcode:qr", (qx, cursor_y, qx + qr_img.width, cursor_y + qr_img.height))
                     )
+                    if qr_img.width > printable_w:
+                        clipped_any = True
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="CONTENT_CLIPPED",
+                                command="GS ( k",
+                                message=(
+                                    f"Receipt QR code ({qr_img.width}px) exceeds "
+                                    f"printable width ({printable_w}px)."
+                                ),
+                            )
+                        )
                     cursor_y += qr_img.height + 10
 
                 elif isinstance(item, EscPosBitmapItem):
@@ -834,6 +955,19 @@ class PillowEscPosBackend:
                     )
                     _composite_bw(scratch, bmp_img, bx, cursor_y)
                     boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))
+                    if bw > printable_w:
+                        clipped_any = True
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="CONTENT_CLIPPED",
+                                command="GS v 0",
+                                message=(
+                                    f"Receipt bitmap ({bw}px) exceeds "
+                                    f"printable width ({printable_w}px)."
+                                ),
+                            )
+                        )
                     cursor_y += bh + 6
 
             final_h = min(max_h_px, max(64, cursor_y + m_bottom))
@@ -849,6 +983,7 @@ class PillowEscPosBackend:
                     )
 
             dpi = media.effective_dpi
+            exact_dpi = media.effective_dpi_exact
             pages.append(
                 RenderedPage(
                     page_index=receipt.receipt_index,
@@ -857,8 +992,8 @@ class PillowEscPosBackend:
                     dpi=dpi,
                     width_mm=media.dots_to_mm(width_px),
                     height_mm=media.dots_to_mm(final_h),
-                    png_bytes=_encode_png(final_img, dpi),
-                    pdf_bytes=_encode_pdf(final_img, dpi) if include_pdf else None,
+                    png_bytes=_encode_png(final_img, exact_dpi),
+                    pdf_bytes=_encode_pdf(final_img, exact_dpi) if include_pdf else None,
                     clipped=clipped_any,
                     extracted_texts=tuple(extracted),
                     element_boxes=tuple(boxes),
