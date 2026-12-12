@@ -166,6 +166,8 @@ class TsplLabel:
     label_index: int
     width_mm: float | None = None
     height_mm: float | None = None
+    width_dots: int | None = None
+    height_dots: int | None = None
     gap_mm: float = 2.0
     gap_offset_mm: float = 0.0
     direction: int = 1  # 1 = normal direction
@@ -247,11 +249,9 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
         nonlocal current_label
         if current_label is None:
             return
-        if (
-            current_label.width_mm is None
-            and current_label.height_mm is None
-            and not current_label.elements
-        ):
+        has_size_mm = current_label.width_mm is not None and current_label.height_mm is not None
+        has_size_dots = current_label.width_dots is not None and current_label.height_dots is not None
+        if not has_size_mm and not has_size_dots and not current_label.elements:
             current_label = None
             return
         current_label.copies = max(1, copies)
@@ -289,18 +289,28 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
                 height = float(nums[1])
                 args_lower = args.lower().strip()
                 if " dot" in args_lower:
-                    # dot unit: keep raw values as printer dots, do not convert to mm
-                    pass
+                    # dot unit: keep raw values as printer dots
+                    label = _ensure_label()
+                    label.width_dots = int(round(width))
+                    label.height_dots = int(round(height))
+                    label.width_mm = None
+                    label.height_mm = None
                 elif "mm" in args_lower:
                     # mm unit: keep as millimetres (no conversion needed)
-                    pass
+                    label = _ensure_label()
+                    label.width_mm = round(width, 4)
+                    label.height_mm = round(height, 4)
+                    label.width_dots = None
+                    label.height_dots = None
                 else:
                     # No unit specified: default to inches per TSPL2 manual review
                     width *= 25.4
                     height *= 25.4
-                label = _ensure_label()
-                label.width_mm = round(width, 4)
-                label.height_mm = round(height, 4)
+                    label = _ensure_label()
+                    label.width_mm = round(width, 4)
+                    label.height_mm = round(height, 4)
+                    label.width_dots = None
+                    label.height_dots = None
             else:
                 result.diagnostics.append(
                     _unsupported(line_no, "SIZE", "Malformed SIZE (expected width and height).")
@@ -315,17 +325,19 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
                 if " dot" in args_lower:
                     # dot unit: keep raw value as printer dots
                     label.gap_mm = float(nums[0])
+                    label.gap_offset_mm = float(nums[1])
                 elif "mm" in args_lower:
                     # mm unit: keep as millimetres
                     label.gap_mm = float(nums[0])
+                    label.gap_offset_mm = float(nums[1])
                 elif "inch" in args_lower:
                     # inch unit: convert to millimetres
                     label.gap_mm = float(nums[0]) * 25.4
+                    label.gap_offset_mm = float(nums[1]) * 25.4
                 else:
                     # No unit specified: default to inches per TSPL2 manual review
                     label.gap_mm = float(nums[0]) * 25.4
-                if len(nums) >= 2:
-                    label.gap_offset_mm = float(nums[1])
+                    label.gap_offset_mm = float(nums[1]) * 25.4
             else:
                 result.diagnostics.append(
                     _unsupported(line_no, "GAP", "Malformed GAP (expected gap and offset).")

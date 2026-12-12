@@ -1091,7 +1091,10 @@ class PillowTsplBackend:
                 )
                 break
 
-            if label.width_mm is not None and label.height_mm is not None:
+            if label.width_dots is not None:
+                width_px = label.width_dots
+                height_px = label.height_dots
+            elif label.width_mm is not None and label.height_mm is not None:
                 width_px = media.mm_to_dots(label.width_mm)
                 height_px = media.mm_to_dots(label.height_mm)
             else:
@@ -1173,10 +1176,10 @@ class PillowTsplBackend:
     ) -> tuple[RenderedPage | None, list[RenderDiagnostic]]:
         diags: list[RenderDiagnostic] = []
         width_px = (
-            media.mm_to_dots(label.width_mm) if label.width_mm is not None else media.width_dots
+            label.width_dots if label.width_dots is not None else media.mm_to_dots(label.width_mm) if label.width_mm is not None else media.width_dots
         )
         height_px = (
-            media.mm_to_dots(label.height_mm) if label.height_mm is not None else media.height_dots
+            label.height_dots if label.height_dots is not None else media.mm_to_dots(label.height_mm) if label.height_mm is not None else media.height_dots
         )
         width_px = max(1, width_px)
         height_px = max(1, height_px)
