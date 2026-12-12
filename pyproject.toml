@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.25,<2"]
 build-backend = "hatchling.build"
 
 [project]
@@ -71,15 +71,29 @@ Issues = "https://github.com/WIKKIwk/VirtRig/issues"
 Changelog = "https://github.com/WIKKIwk/VirtRig/blob/main/CHANGELOG.md"
 
 [dependency-groups]
+build = ["hatchling>=1.25,<2"]
 dev = [
-    "pytest>=8.2,<9",
-    "pytest-asyncio>=0.23,<1",
+    "pytest>=9.0.3,<10",
+    "pytest-asyncio>=1.0,<2",
+    "psutil>=7,<8",
+    "types-psutil>=7,<8",
     "ruff>=0.6,<1",
     "mypy>=1.11,<2",
     "types-PyYAML>=6.0.12",
 ]
 docs = [
     "zensical>=0.1.5,<1",
+]
+
+# Keep isolated builds on the same reviewed backend closure as the build group.
+[tool.uv]
+build-constraint-dependencies = [
+    "hatchling==1.33.0",
+    "packaging==26.4",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "tomlkit==0.15.3",
+    "trove-classifiers==2026.9.21.13",
 ]
 
 [project.scripts]
@@ -103,6 +117,7 @@ include = [
     "/README.md",
     "/CHANGELOG.md",
     "/pyproject.toml",
+    "/uv.lock",
 ]
 
 [tool.pytest.ini_options]
