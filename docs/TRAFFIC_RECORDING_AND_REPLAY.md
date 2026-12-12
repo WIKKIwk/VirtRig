@@ -50,6 +50,47 @@ virtrig import-trace authorized_lab.json --device-port 502 -o lab_plc.jsonl --re
 
 ---
 
+## Import an authorized `candump -l` log
+
+```bash
+virtrig import-trace authorized.log --format candump -o lab_can.jsonl \
+  --request-id 123 --response-id 18DAF110 --redact SECRET --max-records 5000
+```
+
+The default remains `--format tshark` with `--device-port`. For `candump`, supply
+both ID lists (repeat each option as needed). IDs are hexadecimal, with or without
+`0x`. For example, these lines form one request and response:
+
+```text
+(1700000000.123456) vcan0 123#534543524554
+(1700000000.125456) vcan0 18DAF110##1AABB
+```
+
+- The offline importer needs no CAN hardware, privileges or extra packages. It reads the
+  [can-utils log format](https://github.com/linux-can/can-utils/blob/master/candump.c)
+  with six fractional timestamp digits and compact [data frames](https://github.com/linux-can/can-utils/blob/master/lib.c).
+  Three ID digits mean standard, eight mean extended. Use `#` for Classical CAN or
+  `##` followed by one flag digit (0–7, BRS/ESI and optional FDF) for CAN FD.
+  The SocketCAN encoder validates lengths and sets FDF for FD frames. RTR, error
+  frames, raw DLC suffixes, CAN XL, extra columns and drop notices are unsupported.
+- Direction uses **numeric** IDs, so standard and extended IDs with the same value
+  cannot have opposite directions. Request and response sets must be disjoint.
+  Other IDs are skipped. `load_replay_pairs` matches requests to responses in FIFO
+  order per interface, not by protocol semantics. Isolate one conversation per
+  interface first. Relative times are informational; replay does not model arbitration.
+  Live SocketCAN replay requires Linux; use an authorized `vcan0` test setup.
+- In Python, `import_candump_log(src, dst, request_ids={0x123}, response_ids={0x18DAF110})`
+  defaults to `max_input_bytes` of 50 MiB, `max_records` of 100,000 and
+  `max_frame_bytes` of 65,536. Extra records are skipped but still validated.
+  Lines over 256 bytes, malformed lines and selected frames too large for the
+  configured limit (16 or 72 bytes packed) fail without replacing the output.
+- Redact and inspect authorized traces **before committing or sharing**. Rules apply
+  to data bytes, not IDs, interface names or headers. A length-changing replacement
+  zeros the entire data field to preserve frame size (as in the example). To mask
+  just selected bytes, pass e.g. `redaction_rules=[RedactionRule(hex_pattern="5345")]`.
+
+---
+
 ## YAML Replay Profile Example
 
 ```yaml

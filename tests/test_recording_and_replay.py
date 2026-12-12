@@ -18,10 +18,12 @@ from virtrig import (
     SimulationHarness,
     TrafficRecorder,
     TransportConfig,
+    import_candump_log,
     import_tshark_json,
     load_replay_pairs,
 )
 from virtrig.cli import main as cli_main
+from virtrig.transport.socketcan import CanFrame, decode_can_frame
 
 
 async def test_jsonl_recording_and_redaction_frames_and_state_events(tmp_path: Path) -> None:
@@ -554,3 +556,123 @@ async def test_import_tshark_json_and_replay_with_independent_modbus_client(
 
     with pytest.raises(ValueError, match="max_input_bytes"):
         import_tshark_json(sec_in, sec_out, device_port=9000, max_input_bytes=10)
+
+
+def test_candump_replay_pairs(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_bytes(
+        b"(1700000000.999999)  vcan0 123#1122\r\n"
+        b"(1700000001.000000) vcan1 18DAF110#00\n"
+        b"(1700000001.000001) vcan0 455#\n"
+        b"(1700000001.000002) vcan0 18daf110##7" + b"12" * 64 + b"\n"
+        b"(1700000001.002000) vcan0 00000123#\n"
+        b"(1700000001.003000) vcan0 18DAF110##1aabb"
+    )
+    report = import_candump_log(src, dst, request_ids={0x123}, response_ids={0x18DAF110})
+    assert (report.records_written, report.skipped_packets, report.redacted_count) == (5, 1, 0)
+    rows = [json.loads(line) for line in dst.read_text().splitlines()]
+    assert all(row["schema_version"] == "1.0" for row in rows)
+    assert [row["bytes"] for row in rows] == [16, 16, 72, 16, 72]
+    assert [row["relative_ms"] for row in rows[:3]] == [0, 0.001, 0.003]
+    pairs = load_replay_pairs(dst)
+    assert len(pairs) == 2
+    assert decode_can_frame(pairs[0][0]) == CanFrame(0x123, b"\x11\x22")
+    assert decode_can_frame(pairs[0][1]) == CanFrame(
+        0x18DAF110,
+        b"\x12" * 64,
+        is_extended=True,
+        is_fd=True,
+        bitrate_switch=True,
+        error_state_indicator=True,
+    )
+    assert decode_can_frame(pairs[1][0]) == CanFrame(0x123, b"", is_extended=True)
+    assert decode_can_frame(pairs[1][1]) == CanFrame(
+        0x18DAF110, b"\xaa\xbb", is_extended=True, is_fd=True, bitrate_switch=True
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"bad timestamp",
+        b"(1.000000) can0 123#" + b" " * 256,
+        b"(1.000000) can0 800#",
+        b"(1.000000) can0 20000000#00",
+        b"(1.000000) can0 123#A",
+        b"(1.000000) can0 123#" + b"aa" * 9,
+        b"(1.000000) can0 123##",
+        b"(1.000000) can0 123##8FF",
+        b"(1.000000) can0 123##0" + b"aa" * 9,
+        b"(1.000000) can0 123#\xff",
+    ],
+)
+def test_candump_invalid_line(tmp_path: Path, line: bytes) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_bytes(b"(1.000000) vcan0 123#11\n" + line)
+    dst.write_text("previous trace")
+    with pytest.raises(ValueError, match="line 2"):
+        import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124})
+    assert dst.read_text() == "previous trace"
+
+
+def test_candump_limits_and_redaction(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    data = b"(1.000000) vcan0 123#534543524554\n(2.000000) vcan0 124##011\n"
+    src.write_bytes(data)
+    with pytest.raises(ValueError, match="max_input_bytes"):
+        import_candump_log(
+            src, dst, request_ids={0x123}, response_ids={0x124}, max_input_bytes=len(data) - 1
+        )
+    with pytest.raises(ValueError, match="max_frame_bytes"):
+        import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124}, max_frame_bytes=71)
+    with pytest.raises(ValueError, match="disjoint"):
+        import_candump_log(src, dst, request_ids={1}, response_ids={1})
+    report = import_candump_log(
+        src,
+        dst,
+        request_ids={0x123},
+        response_ids={0x124},
+        max_input_bytes=len(data),
+        max_records=1,
+        max_frame_bytes=16,
+        redaction_rules=[RedactionRule(hex_pattern="534543524554", replacement_hex="00" * 6)],
+    )
+    assert (report.records_written, report.skipped_packets, report.redacted_count) == (1, 1, 1)
+    text = dst.read_text()
+    assert "SECRET" not in text and "534543524554" not in text
+    row = json.loads(text)
+    assert row["redacted"] and decode_can_frame(bytes.fromhex(row["hex"])) == CanFrame(
+        0x123, b"\0" * 6
+    )
+
+
+def test_candump_cli(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_bytes(b"(1.000000) can0 123#534543524554\n(1.100000) can0 124#01\n")
+    args = ["import-trace", str(src), "-o", str(dst)]
+    with pytest.raises(SystemExit):
+        cli_main(args)
+    with pytest.raises(SystemExit):
+        cli_main([*args, "--format", "candump"])
+    assert (
+        cli_main(
+            [
+                *args,
+                "--format",
+                "candump",
+                "--request-id",
+                "0x122",
+                "--request-id",
+                "123",
+                "--response-id",
+                "124",
+                "--redact",
+                "SECRET",
+            ]
+        )
+        == 0
+    )
+    [(request, response)] = load_replay_pairs(dst)
+    assert decode_can_frame(request) == CanFrame(0x123, bytes(6))
+    assert decode_can_frame(response) == CanFrame(0x124, b"\x01")
+    assert "SECRET" not in dst.read_text()

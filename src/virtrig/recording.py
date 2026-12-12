@@ -28,9 +28,10 @@ import json
 import logging
 import re
 from collections import defaultdict, deque
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence, Set
+from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import TracebackType
 from typing import IO, Any, Literal
 
@@ -41,6 +42,13 @@ from virtrig.events import Event, EventBus
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
+from virtrig.transport.socketcan import (
+    CAN_EFF_MASK,
+    CANFD_BRS,
+    CANFD_ESI,
+    CanFrame,
+    encode_can_frame,
+)
 
 TRACE_SCHEMA_VERSION = "1.0"
 DEFAULT_MAX_RECORDS = 100_000
@@ -800,3 +808,121 @@ def import_tshark_json(
         redacted_count=redacted_count,
         skipped_packets=skipped,
     )
+
+
+_CANDUMP_LINE = re.compile(
+    rb"\(([0-9]{1,19})\.([0-9]{6})\)[ \t]+([!-~]{1,15})[ \t]+"
+    rb"([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#(?:#([0-7]))?((?:[0-9A-Fa-f]{2}){0,64})"
+)
+
+
+def _parse_candump_line(line: bytes) -> tuple[int, str, CanFrame]:
+    match = _CANDUMP_LINE.fullmatch(line)
+    if match is None:
+        raise ValueError("expected (epoch.usec) interface ID#data or ID##flagsdata")
+    seconds, micros, interface, identifier, flag_digit, payload = match.groups()
+    flags = int(flag_digit or b"0", 16)
+    frame = CanFrame(
+        arbitration_id=int(identifier, 16),
+        data=bytes.fromhex(payload.decode("ascii")),
+        is_extended=len(identifier) == 8,
+        is_fd=flag_digit is not None,
+        bitrate_switch=bool(flags & CANFD_BRS),
+        error_state_indicator=bool(flags & CANFD_ESI),
+    )
+    return int(seconds) * 1_000_000 + int(micros), interface.decode("ascii"), frame
+
+
+def import_candump_log(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    request_ids: Set[int],
+    response_ids: Set[int],
+    device_id: str = "imported-device",
+    redaction_rules: Sequence[RedactionRule] = (),
+    max_input_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_records: int = DEFAULT_MAX_RECORDS,
+    max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+) -> ImportTraceReport:
+    """Convert an authorized candump -l data log into SocketCAN replay records.
+
+    Numeric IDs select direction; load_replay_pairs pairs records FIFO per interface.
+    Only replace the destination after the entire input passes validation.
+    """
+    if not request_ids or not response_ids or not request_ids.isdisjoint(response_ids):
+        raise ValueError("request_ids and response_ids must be nonempty and disjoint")
+    if any(not 0 <= value <= CAN_EFF_MASK for value in request_ids | response_ids):
+        raise ValueError("CAN arbitration IDs must be in 0..0x1FFFFFFF")
+    if min(max_records, max_input_bytes, max_frame_bytes) < 0:
+        raise ValueError("Capture limits must be nonnegative")
+
+    src, dst = Path(input_path), Path(output_path)
+    if src.stat().st_size > max_input_bytes:
+        raise ValueError(f"Input capture exceeds max_input_bytes ({max_input_bytes})")
+    if dst.exists() and src.samefile(dst):
+        raise ValueError("Input and output must be different files")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    first_us: int | None = None
+    seq = skipped = redacted_count = consumed = 0
+    with TemporaryDirectory(dir=dst.parent) as staging:
+        temp = Path(staging) / "trace.jsonl"
+        with src.open("rb") as source, temp.open("w", encoding="utf-8") as output:
+            # Even a maximal FD line fits comfortably within 256 bytes.
+            for line_no, line in enumerate(iter(lambda: source.readline(257), b""), 1):
+                consumed += len(line)
+                if consumed > max_input_bytes:
+                    raise ValueError(f"Input capture exceeds max_input_bytes ({max_input_bytes})")
+                try:
+                    if len(line) > 256:
+                        raise ValueError("line exceeds 256 bytes")
+                    timestamp, interface, frame = _parse_candump_line(line.strip(b" \t\r\n"))
+                    # Check IDs and legal data lengths even for filtered frames.
+                    raw = encode_can_frame(frame)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid candump line {line_no}: {exc}") from exc
+                if seq >= max_records or (
+                    frame.arbitration_id not in request_ids
+                    and frame.arbitration_id not in response_ids
+                ):
+                    skipped += 1
+                    continue
+                if len(raw) > max_frame_bytes:
+                    raise ValueError(
+                        f"candump line {line_no} exceeds max_frame_bytes ({max_frame_bytes})"
+                    )
+
+                data = frame.data
+                redacted = False
+                for rule in redaction_rules:
+                    data, changed = rule.apply(data)
+                    redacted |= changed
+                    if len(data) != len(frame.data):
+                        # Never truncate a replacement or change the frame's data length.
+                        data = bytes(len(frame.data))
+                        break
+                if redacted:
+                    raw = encode_can_frame(replace(frame, data=data))
+                    redacted_count += 1
+                if first_us is None:
+                    first_us = timestamp
+                seq += 1
+                record = {
+                    "schema_version": TRACE_SCHEMA_VERSION,
+                    "seq": seq,
+                    "relative_ms": max(0, timestamp - first_us) / 1000,
+                    "kind": "frame.received"
+                    if frame.arbitration_id in request_ids
+                    else "frame.sent",
+                    "device_id": device_id,
+                    "connection_id": f"{device_id}-{interface}",
+                    "bytes": len(raw),
+                    "hex": raw.hex(),
+                    "preview": _ascii_preview(raw),
+                    "redacted": redacted,
+                }
+                output.write(json.dumps(record) + "\n")
+        # Do not expose the imported trace through a permissive default umask.
+        temp.chmod(0o600)
+        temp.replace(dst)
+    return ImportTraceReport(dst, seq, redacted_count, skipped)
