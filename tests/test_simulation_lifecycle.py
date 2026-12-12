@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import socket
 import sys
@@ -747,3 +748,80 @@ async def test_single_session_reports_both_close_and_handler_errors() -> None:
         await close_session(task, conn, abrupt=True)
     assert [str(e) for e in caught.value.exceptions] == ["descriptor", "handler"]
     assert task.done()
+
+
+async def test_engine_stop_joins_direct_event_close(tmp_path: Path) -> None:
+    engine = SimulationEngine()
+    bus, entered, joined = engine.events, asyncio.Event(), asyncio.Event()
+    draining = Barrier()
+    recorder = TrafficRecorder(bus, tmp_path / "overlap.jsonl").start()
+    handle = recorder._file
+    assert handle is not None
+
+    async def hold(event: Event) -> None:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await bus.close()  # Reentrant subscriber cleanup must not join itself.
+            await draining.pause()
+
+    bus.subscribe(hold)
+    await engine.start()
+    await asyncio.wait_for(entered.wait(), 3)
+    closing = asyncio.create_task(bus.close())
+    await draining.wait()
+    original = bus.close
+
+    async def join_close() -> None:
+        joined.set()
+        await original()
+        assert handle.closed
+
+    with patch.object(bus, "close", join_close):
+        stopping = asyncio.create_task(engine.stop())
+        await asyncio.wait_for(joined.wait(), 3)
+        draining.release.set()
+        await asyncio.wait_for(asyncio.gather(closing, stopping), 3)
+    assert not bus.pending_subscriber_tasks and recorder._file is None
+
+
+async def test_interrupted_registration_leaves_active_session_intact() -> None:
+    async with SimulationEngine(config("a")) as engine:
+        prior = engine.get_address("a")
+
+        def reject(device: Any) -> None:
+            assert device.address is None and not device.needs_cleanup
+            raise asyncio.CancelledError
+
+        # Registration has no await. Inject an interruption at the synchronous handoff.
+        with (
+            patch.object(engine.devices, "register", reject),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            engine.add_device(config("new").devices[0])
+        assert engine.devices.ids() == ["a"]
+        assert engine.get_address("a") == prior
+        engine.add_device(config("new").devices[0])
+        addresses = await engine.start()
+        assert addresses["a"] == prior and "new" in addresses
+    assert_released(list(addresses.values()))
+
+
+async def test_subscriber_schedule_error_releases_unscheduled_coroutine() -> None:
+    bus = EventBus()
+
+    async def subscriber() -> None:
+        pytest.fail("Rejected subscriber must never run")
+
+    pending = subscriber()
+    bus.subscribe(lambda _event: pending)
+    with (
+        patch("asyncio.ensure_future", side_effect=ValueError("rejected")),
+        pytest.raises(ValueError, match="rejected"),
+    ):
+        bus.emit("unavailable")
+    assert (
+        inspect.iscoroutine(pending) and inspect.getcoroutinestate(pending) == inspect.CORO_CLOSED
+    )
+    await bus.close()
