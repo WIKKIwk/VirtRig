@@ -174,11 +174,49 @@ async def test_concurrent_starts_and_cancelled_waiter(monkeypatch: pytest.Monkey
     with pytest.raises(asyncio.CancelledError):
         await cancelled
     barrier.release.set()
-    assert await owner == await joined == await engine.start()
+    addresses = await owner
+    addresses.clear()
+    assert await joined == await engine.start() == {"a": engine.get_address("a")}
     assert len(engine.events.history(kind="engine.started")) == 1
     await asyncio.gather(engine.stop(), engine.stop(), engine.stop())
     await engine.stop()
     assert len(engine.events.history(kind="engine.stopped")) == 1
+
+
+async def test_failed_start_joiners_wait_for_recorder_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = SimulationEngine(config("a"))
+    recorder = TrafficRecorder(engine.events, tmp_path / "failure.jsonl").start()
+    starting, draining = Barrier(), Barrier()
+    close = engine.events.close
+
+    async def fail(_state: Any) -> None:
+        await starting.pause()
+        raise OSError("protocol failed")
+
+    async def wait_to_close() -> None:
+        await draining.pause()
+        await close()
+
+    async def attempt() -> None:
+        with pytest.raises(OSError, match="protocol failed"):
+            await engine.start()
+        assert recorder._file is None
+
+    monkeypatch.setattr(engine.devices.get("a").protocol, "on_start", fail)
+    monkeypatch.setattr(engine.events, "close", wait_to_close)
+    owner = asyncio.create_task(attempt())
+    await starting.wait()
+    joined = asyncio.create_task(attempt())
+    starting.release.set()
+    try:
+        await draining.wait()
+        assert not owner.done() and not joined.done()
+    finally:
+        draining.release.set()
+        await asyncio.wait_for(asyncio.gather(owner, joined), 3)
+    assert not engine.is_running
 
 
 async def test_stop_during_start_cancels_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -535,7 +573,8 @@ async def test_cancel_before_start_child_runs_closes_recorder(tmp_path: Path) ->
     assert not engine.is_running and engine.devices.get("a").address is None
 
 
-async def test_cancelled_handoff_preserves_previously_running_listener() -> None:
+@pytest.mark.parametrize("queued", [False, True])
+async def test_cancelled_handoff_preserves_previously_running_listener(queued: bool) -> None:
     engine = SimulationEngine(config("prior", "new"))
     address = await engine.lifecycle.start_device("prior")
     fresh: list[TransportAddress] = []
@@ -543,7 +582,11 @@ async def test_cancelled_handoff_preserves_previously_running_listener() -> None
     def interrupt(event: Event) -> None:
         if event.kind == "engine.started":
             fresh.append(engine.get_address("new"))
-            owner.cancel()
+            if queued:
+                # Interrupt after allocation has returned but before the owner resumes.
+                asyncio.get_running_loop().call_soon(owner.cancel)
+            else:
+                owner.cancel()
 
     engine.events.subscribe(interrupt)
     try:
