@@ -162,8 +162,13 @@ class VirtualDevice:
         await self.transport.set_refusing_connections(refusing)
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
-        await self._cancel_all_streams()
-        closed = await self.transport.disconnect_all(abrupt=abrupt)
+        closed = 0
+
+        async def disconnect() -> None:
+            nonlocal closed
+            closed = await self.transport.disconnect_all(abrupt=abrupt)
+
+        await close_all(self._cancel_all_streams, disconnect)
         if self._event_bus is not None:
             self._event_bus.emit(
                 "device.clients_disconnected",
@@ -174,19 +179,26 @@ class VirtualDevice:
 
     async def _cancel_stream(self, connection_id: str) -> None:
         task = self._stream_tasks.pop(connection_id, None)
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        if task is not None:
+            await self._drain_streams([task])
 
     async def _cancel_all_streams(self) -> None:
         tasks = list(self._stream_tasks.values())
         self._stream_tasks.clear()
+        if tasks:
+            await self._drain_streams(tasks)
+
+    @staticmethod
+    async def _drain_streams(tasks: list[asyncio.Task[None]]) -> None:
         for task in tasks:
             if not task.done():
                 task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        errors = [error for error in results if isinstance(error, Exception)]
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup("Stream cleanup failed", errors)
 
     async def _handle_connection(self, conn: ClientConnection) -> None:
         with self._callback():
@@ -207,11 +219,15 @@ class VirtualDevice:
                 data={"peer": conn.peer_address},
             )
 
+        primary: BaseException | None = None
         try:
             greeting = await self.protocol.on_connect(self.state, ctx)
             if greeting is not None:
                 wire = self.framer.encode_frame(greeting)
-                await conn.send_bytes(wire)
+                try:
+                    await conn.send_bytes(wire)
+                except OSError:
+                    return
                 if self._event_bus is not None:
                     self._event_bus.emit(
                         "frame.sent",
@@ -262,23 +278,25 @@ class VirtualDevice:
                 keep_open = await self._process_frame(conn, frame, ctx)
                 if not keep_open:
                     break
-        except asyncio.CancelledError:
+        except Exception as exc:
+            primary = exc
             raise
-        except (ConnectionError, OSError):
-            pass
         finally:
-            await close_all(
-                lambda: self._cancel_stream(conn.connection_id),
-                lambda: self.protocol.on_disconnect(self.state, ctx),
-                lambda: conn.close(abrupt=False),
-            )
-            if self._event_bus is not None:
-                self._event_bus.emit(
-                    "connection.closed",
-                    device_id=self.device_id,
-                    connection_id=conn.connection_id,
-                    data={"peer": conn.peer_address},
+            # Transport shutdown cancels the handler deliberately. In that case
+            # disconnect failures still need to reach the joining transport.
+            with preserve_error(primary):
+                await close_all(
+                    lambda: self._cancel_stream(conn.connection_id),
+                    lambda: self.protocol.on_disconnect(self.state, ctx),
+                    lambda: conn.close(abrupt=False),
                 )
+                if self._event_bus is not None:
+                    self._event_bus.emit(
+                        "connection.closed",
+                        device_id=self.device_id,
+                        connection_id=conn.connection_id,
+                        data={"peer": conn.peer_address},
+                    )
 
     async def _process_frame(
         self,
@@ -403,25 +421,26 @@ class VirtualDevice:
         encode_frame: bool,
     ) -> None:
         interval_sec = max(0.005, interval_ms / 1000.0)
-        try:
-            while not conn.is_closing and self._running:
-                await self._clock.sleep(interval_sec)
-                if conn.is_closing or not self._running:
-                    break
+        while not conn.is_closing and self._running:
+            await self._clock.sleep(interval_sec)
+            if conn.is_closing or not self._running:
+                break
+            with self._callback():
                 payload = await producer()
-                if payload is None:
-                    break
-                wire = self.framer.encode_frame(payload) if encode_frame else payload
+            if payload is None:
+                break
+            wire = self.framer.encode_frame(payload) if encode_frame else payload
+            try:
                 await conn.send_bytes(wire)
-                if self._event_bus is not None:
-                    self._event_bus.emit(
-                        "frame.sent",
-                        device_id=self.device_id,
-                        connection_id=conn.connection_id,
-                        data={"stream": True, **format_wire_preview(wire)},
-                    )
-        except (asyncio.CancelledError, ConnectionError, OSError):
-            pass
+            except OSError:
+                return
+            if self._event_bus is not None:
+                self._event_bus.emit(
+                    "frame.sent",
+                    device_id=self.device_id,
+                    connection_id=conn.connection_id,
+                    data={"stream": True, **format_wire_preview(wire)},
+                )
 
     async def _send_partial(
         self,

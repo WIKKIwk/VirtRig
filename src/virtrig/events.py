@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
+from virtrig._cleanup import finish_cleanup
 from virtrig.clock import Clock, SystemClock
 
 EventHandler = Callable[["Event"], Awaitable[None] | None]
@@ -107,9 +108,11 @@ class EventBus:
                 try:
                     asyncio.get_running_loop()
                     task = asyncio.ensure_future(result)
-                except RuntimeError:
+                except BaseException as exc:
                     if inspect.iscoroutine(result):
                         result.close()
+                    if not isinstance(exc, RuntimeError):
+                        raise
                     _LOGGER.exception("Could not schedule subscriber for %s", kind)
                     continue
                 self._subscriber_tasks.add(task)
@@ -135,13 +138,22 @@ class EventBus:
             tasks = [task for task in self._subscriber_tasks if task is not asyncio.current_task()]
             for task in tasks:
                 task.cancel()
+
+            async def drain() -> None:
+                with ExitStack() as cleanup:
+                    for _, on_close in subscriptions:
+                        if on_close is not None:
+                            cleanup.callback(on_close)
+                    if tasks:
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                        self._subscriber_tasks.difference_update(tasks)
+
+            # A direct caller may be cancelled while a subscriber is finalizing.
+            # Detached recorder callbacks still belong to this close operation.
             if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-                self._subscriber_tasks.difference_update(tasks)
-            with ExitStack() as cleanup:
-                for _, on_close in subscriptions:
-                    if on_close is not None:
-                        cleanup.callback(on_close)
+                await finish_cleanup(drain())
+            else:
+                await drain()
         finally:
             self._closing = False
 

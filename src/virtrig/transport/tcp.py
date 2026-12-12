@@ -6,9 +6,10 @@ import asyncio
 import logging
 import sys
 import weakref
+from functools import partial
 from itertools import count
 
-from virtrig._cleanup import finish_cleanup, preserve_error, spawn
+from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn
 from virtrig.events import EventBus
 from virtrig.transport.base import (
     ClientConnection,
@@ -67,14 +68,15 @@ class TcpClientConnection(ClientConnection):
         if abrupt:
             self._writer.transport.abort()
             return
-        self._writer.close()
         try:
+            self._writer.close()
             async with asyncio.timeout(1.0):
                 await self._writer.wait_closed()
         except (TimeoutError, OSError):
             self._writer.transport.abort()
-        except asyncio.CancelledError:
-            self._writer.transport.abort()
+        except BaseException as exc:
+            with preserve_error(exc):
+                self._writer.transport.abort()
             raise
 
 
@@ -189,22 +191,33 @@ class AsyncioTcpTransport(Transport):
             logging.getLogger(__name__).error("TCP connection failed", exc_info=error)
 
     async def _close_listener_and_connections(self, *, abrupt: bool) -> None:
-        server, self._server = self._server, None
-        self._bound_address = None
-        if server is not None:
-            server.close()
+        server = self._server
         tasks = list(self._connection_tasks)
-        for task in tasks:
-            task.cancel()
-        await self.disconnect_all(abrupt=abrupt)
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        self._connection_tasks.clear()
-        self._active_connections.clear()
-        if server is not None:
-            await server.wait_closed()
-        failures = [error for error in results if isinstance(error, Exception)]
-        if failures:
-            raise ExceptionGroup("TCP connection cleanup failed", failures)
+
+        async def close_listener() -> None:
+            if server is not None:
+                server.close()
+            self._server = None
+            self._bound_address = None
+
+        async def disconnect() -> None:
+            for task in tasks:
+                task.cancel()
+            await self.disconnect_all(abrupt=abrupt)
+
+        async def join() -> None:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self._connection_tasks.difference_update(tasks)
+            self._active_connections.clear()
+            failures = [error for error in results if isinstance(error, Exception)]
+            if failures:
+                raise ExceptionGroup("TCP connection cleanup failed", failures)
+
+        async def wait_closed() -> None:
+            if server is not None and self._server is None:
+                await server.wait_closed()
+
+        await close_all(close_listener, disconnect, join, wait_closed)
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
@@ -266,8 +279,7 @@ class AsyncioTcpTransport(Transport):
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
         connections = list(self._active_connections.values())
-        for conn in connections:
-            await conn.close(abrupt=abrupt)
+        await close_all(*(partial(conn.close, abrupt=abrupt) for conn in connections))
         return len(connections)
 
     async def _handle_client(self, conn: TcpClientConnection) -> None:

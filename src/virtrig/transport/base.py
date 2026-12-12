@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from virtrig._cleanup import close_all
+
 
 @dataclass(frozen=True, slots=True)
 class TransportAddress:
@@ -79,14 +81,18 @@ async def close_session(
     """Drain a single-session transport even when its task never ran."""
     if task is not None:
         task.cancel()
-    try:
+
+    async def disconnect() -> None:
         if connection is not None:
             await connection.close(abrupt=abrupt)
-    finally:
+
+    async def join() -> None:
         if task is not None:
             (result,) = await asyncio.gather(task, return_exceptions=True)
             if isinstance(result, Exception):
                 raise result
+
+    await close_all(disconnect, join)
 
 
 class Transport(ABC):
