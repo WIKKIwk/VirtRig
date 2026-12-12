@@ -288,7 +288,9 @@ async def measure(
         "rss_at_cycle": checkpoints,
         "rss_high_sample_bytes": max(max_rss, after["rss_bytes"]),
     }
-    if any(v for k, v in delta.items() if k not in {"rss_bytes", "native_threads"}):
+    # Native pool workers and their handles may retire between phases.
+    # Keep raw values. Check process-wide growth across all phases below.
+    if any(v for k, v in delta.items() if k not in {"rss_bytes", "native_threads", "handles"}):
         raise AssertionError(f"Resources changed after phase: {result}")
     return result
 
@@ -364,14 +366,26 @@ def main() -> None:
     args = parser.parse_args()
     if not (1 <= args.cycles <= 100_000 and 1 <= args.trials <= 10_000):
         parser.error("Use 1..100000 cycles and 1..10000 trials")
-    with tempfile.TemporaryDirectory(prefix="virtrig_lifecycle_") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix="virtrig_lifecycle_") as directory,
+        tempfile.TemporaryFile() as external,
+    ):
+        # A lower process count does not prove we preserved unrelated handles.
+        token = os.urandom(32)
+        external.write(token)
+        external.flush()
         root = Path(directory)
         assert not tcp_pairs()
         result = asyncio.run(qualify(root, args.cycles, args.trials))
         result["established_after_loop_close"] = len(tcp_pairs())
         assert result["established_after_loop_close"] == 0
+        external.seek(0)
+        assert external.read() == token
+        result["external_file_preserved"] = True
     assert not root.exists()
-    print(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2), flush=True)
+    if result["after"][COUNTER] > result["before"][COUNTER]:
+        raise AssertionError(f"Process {COUNTER} increased across the workload")
 
 
 if __name__ == "__main__":

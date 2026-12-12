@@ -210,9 +210,10 @@ def test_cli_record_flag_writes_valid_jsonl(tmp_path: Path) -> None:
     trace_file = tmp_path / "cli_trace.jsonl"
     assert cli_main(["init", "generic_tcp", "-o", str(profile_file)]) == 0
 
-    # Replace fixed port with ephemeral port 0 so test never collides
-    content = profile_file.read_text(encoding="utf-8").replace("port: 9001", "port: 0")
-    profile_file.write_text(content, encoding="utf-8")
+    # The starter profile may change its example port. Use an OS-selected one.
+    profile = EngineConfig.from_file(profile_file)
+    profile.devices[0].transport.port = 0
+    profile_file.write_text(profile.model_dump_json(), encoding="utf-8")
 
     rc = cli_main(
         [
