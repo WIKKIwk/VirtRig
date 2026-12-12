@@ -99,9 +99,9 @@ class SyncSimulationHarness:
                 name="virtrig-sync-harness",
                 daemon=True,
             )
-            thread.start()
             self._thread = thread
             try:
+                thread.start()
                 self._loop = ready.result(timeout=5.0)
                 self._run_coro(self._harness.start())
                 self._started = True
@@ -130,7 +130,7 @@ class SyncSimulationHarness:
         loop = self._loop
         if loop is not None and loop.is_running():
             loop.call_soon_threadsafe(loop.stop)
-        if self._thread is not None:
+        if self._thread is not None and self._thread.ident is not None:
             self._thread.join(timeout=5.0)
             if self._thread.is_alive():
                 raise TimeoutError("Simulation worker did not stop. Retry stop before restarting.")

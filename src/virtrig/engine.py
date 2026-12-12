@@ -86,7 +86,11 @@ class SimulationEngine:
             raise RuntimeError("Engine lifecycle transition in progress")
 
     def _check_caller(self) -> None:
-        if self.events.in_subscriber or any(d.in_callback for d in self.devices.all()):
+        if (
+            self.lifecycle.in_control
+            or self.events.in_subscriber
+            or any(d.in_callback for d in self.devices.all())
+        ):
             raise RuntimeError("Engine lifecycle calls from its own callbacks are unsupported")
 
     async def start(self) -> dict[str, TransportAddress]:
@@ -96,43 +100,59 @@ class SimulationEngine:
             raise RuntimeError("Cannot start while the engine is stopping")
         if self._starting is not None:
             return dict(await asyncio.shield(self._starting))
-        if self._started:
+        session_active = self._started
+        prior = frozenset(d for d in self.devices.all() if d.is_running)
+        if session_active and len(prior) == len(self.devices):
             return {d.device_id: self.get_address(d.device_id) for d in self.devices.all()}
+
+        initialized = False
+
+        async def initialize() -> None:
+            nonlocal initialized
+            await self._sync_lifecycle_faults()
+            if not session_active:
+                self._started = True
+                try:
+                    self.events.emit(
+                        "engine.started",
+                        data={"devices": {d.device_id: str(d.address) for d in self.devices.all()}},
+                    )
+                except BaseException:
+                    self._started = False
+                    raise
+            initialized = True
+
         try:
-            self._starting = spawn(self._start_once())
+            self._starting = spawn(self.lifecycle.start_all(initialize=initialize))
             return await self._starting
         except BaseException as exc:
-            # Cancellation may arrive after the child committed but before this
-            # caller accepted its result, or before the child ran at all.
-            with preserve_error(exc):
-                if self._started:
-                    await self.stop()
-                else:
+            # A cancellation can arrive between the child committing and the
+            # caller accepting its result. Only unwind this call's acquisitions.
+            if initialized:
+                self._started = session_active
+                with preserve_error(exc):
+                    await finish_cleanup(self.lifecycle.stop_all(exclude=prior))
+            if not session_active:
+                with preserve_error(exc):
+                    if initialized:
+                        self.events.emit("engine.stopped")
+                with preserve_error(exc):
                     await finish_cleanup(self.events.close())
             raise
         finally:
             self._starting = None
 
-    async def _start_once(self) -> dict[str, TransportAddress]:
-        async def initialize() -> None:
-            await self._sync_lifecycle_faults()
-            self._started = True
-            try:
-                self.events.emit(
-                    "engine.started",
-                    data={"devices": {d.device_id: str(d.address) for d in self.devices.all()}},
-                )
-            except BaseException:
-                self._started = False
-                raise
-
-        return await self.lifecycle.start_all(initialize=initialize)
-
     async def stop(self) -> None:
         """Join one shutdown, waiting for rollback even if the caller is cancelled."""
         self._check_caller()
         if self._stopping is None:
-            self._stopping = spawn(self._stop_once())
+            work = self._stop_once()
+            try:
+                self._stopping = asyncio.create_task(work)
+            except BaseException as exc:
+                with preserve_error(exc):
+                    await work
+                raise
         task = self._stopping
         try:
             await finish_cleanup(task)

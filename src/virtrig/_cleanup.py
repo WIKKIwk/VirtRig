@@ -19,8 +19,9 @@ def preserve_error(primary: BaseException | None) -> Iterator[None]:
         if primary is None:
             raise
         primary.add_note(f"Cleanup also failed: {failure!r}")
-        for note in getattr(failure, "__notes__", ()):
-            primary.add_note(note)
+        if failure is not primary:
+            for note in tuple(getattr(failure, "__notes__", ())):
+                primary.add_note(note)
 
 
 def spawn(coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
@@ -34,7 +35,16 @@ def spawn(coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
 
 async def finish_cleanup(work: Coroutine[Any, Any, None] | asyncio.Task[None]) -> None:
     """Join owned cleanup before propagating cancellation, even after another cancel()."""
-    task = work if isinstance(work, asyncio.Task) else spawn(work)
+    if isinstance(work, asyncio.Task):
+        task = work
+    else:
+        try:
+            task = asyncio.create_task(work)
+        except BaseException as exc:
+            # A rejecting task factory must not prevent the last release attempt.
+            with preserve_error(exc):
+                await work
+            raise
     cancelled: asyncio.CancelledError | None = None
     while not task.done():
         try:

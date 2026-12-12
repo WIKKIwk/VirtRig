@@ -467,6 +467,7 @@ class SerialPortTransport(Transport):
                 f"Win32 error={err}). Ensure the user-configured virtual COM port exists "
                 f"and is not already open in another process."
             )
+        self._win_handle = int(handle)
         try:
             dcb = _Win32DCB()
             dcb.DCBlength = ctypes.sizeof(_Win32DCB)
@@ -489,9 +490,8 @@ class SerialPortTransport(Transport):
             with preserve_error(exc):
                 if not kernel32.CloseHandle(ctypes.c_void_p(handle)):
                     raise OSError("CloseHandle failed during serial setup") from exc
+                self._win_handle = None
             raise
-
-        self._win_handle = int(handle)
 
     def _start_windows_reader_thread(self) -> None:
         stop_event = threading.Event()
@@ -502,8 +502,8 @@ class SerialPortTransport(Transport):
             name=f"virtrig-serial-{self._device_id}",
             daemon=True,
         )
-        thread.start()
         self._win_thread = thread
+        thread.start()
 
     def _windows_read_loop(self, stop_event: threading.Event) -> None:
         windll = getattr(ctypes, "windll", None)
@@ -625,13 +625,13 @@ class SerialPortTransport(Transport):
             finally:
                 if fd is not None:
                     os.close(fd)
-                if self._win_thread is not None:
+                if self._win_thread is not None and self._win_thread.ident is not None:
                     await asyncio.to_thread(self._win_thread.join, 2.0)
                     if self._win_thread.is_alive():
                         raise TimeoutError(
                             "Serial reader still active, retry stop before restarting"
                         )
-                    self._win_thread = None
+                self._win_thread = None
                 self._win_stop_event = None
                 if self._win_handle is not None and windll is not None:
                     if not windll.kernel32.CloseHandle(ctypes.c_void_p(self._win_handle)):

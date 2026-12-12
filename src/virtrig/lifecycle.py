@@ -1,4 +1,4 @@
-"""Device lifecycle manager guaranteeing clean startup, control, and leak-free shutdown."""
+"""Device lifecycle control and transactional resource ownership."""
 
 from __future__ import annotations
 
@@ -18,18 +18,27 @@ class DeviceLifecycleManager:
     def __init__(self, registry: DeviceRegistry) -> None:
         self._registry = registry
         self._lock = asyncio.Lock()
+        self._owner: asyncio.Task[object] | None = None
+
+    @property
+    def in_control(self) -> bool:
+        return self._owner is not None and self._owner is asyncio.current_task()
 
     @asynccontextmanager
     async def control(self, *, wait: bool = False) -> AsyncIterator[None]:
         """Exclude competing controls and registry changes during a transaction."""
+        if self.in_control or any(d.in_callback for d in self._registry.all()):
+            raise RuntimeError("Cannot re-enter lifecycle control from a device callback")
         if not wait and self._lock.locked():
             raise RuntimeError("A device lifecycle operation is already in progress")
         async with self._lock:
+            self._owner = asyncio.current_task()
             self._registry._changing = True
             try:
                 yield
             finally:
                 self._registry._changing = False
+                self._owner = None
 
     async def start_all(
         self, *, initialize: Callable[[], Awaitable[None]] | None = None
@@ -53,10 +62,10 @@ class DeviceLifecycleManager:
                 raise
             return addresses
 
-    async def stop_all(self) -> None:
-        """Drain every device, including after a sibling's cleanup failure."""
+    async def stop_all(self, *, exclude: frozenset[VirtualDevice] = frozenset()) -> None:
+        """Drain devices, optionally preserving owners from before a failed handoff."""
         async with self.control(wait=True):
-            devices = reversed(self._registry.all())
+            devices = (d for d in reversed(self._registry.all()) if d not in exclude)
             await finish_cleanup(close_all(*(d.stop for d in devices if d.needs_cleanup)))
 
     async def start_device(self, device_id: str) -> TransportAddress:
