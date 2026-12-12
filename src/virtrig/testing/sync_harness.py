@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import threading
 from collections.abc import Coroutine
 from concurrent.futures import Future
@@ -11,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, TypeVar
 
-from virtrig._cleanup import preserve_error
+from virtrig._cleanup import cleanup_on_exit, preserve_error
 from virtrig.config import EngineConfig, FaultRuleConfig, ScenarioConfig
 from virtrig.events import Event
 from virtrig.registry import ComponentRegistry
@@ -119,12 +118,9 @@ class SyncSimulationHarness:
         with self._transition:
             loop = self._loop
             self._started = False
-            try:
+            with cleanup_on_exit(self._join_worker):
                 if loop is not None and loop.is_running():
                     self._run_coro(self._harness.stop())
-            finally:
-                with preserve_error(sys.exception()):
-                    self._join_worker()
 
     def _join_worker(self) -> None:
         loop = self._loop

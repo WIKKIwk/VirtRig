@@ -24,6 +24,19 @@ def preserve_error(primary: BaseException | None) -> Iterator[None]:
                 primary.add_note(note)
 
 
+@contextmanager
+def cleanup_on_exit(callback: Callable[[], object]) -> Iterator[None]:
+    """Release on scope exit. Only a failure in this scope takes precedence."""
+    try:
+        yield
+    except BaseException as exc:
+        with preserve_error(exc):
+            callback()
+        raise
+    else:
+        callback()
+
+
 def spawn(coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
     """Transfer a coroutine to the loop, or close it if task creation fails."""
     try:
