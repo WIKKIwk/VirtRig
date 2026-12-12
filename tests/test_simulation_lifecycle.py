@@ -761,6 +761,52 @@ async def test_connection_teardown_preserves_protocol_exception(failure: type[Ex
     assert "secondary" in str(error.value.__notes__)
 
 
+@pytest.mark.parametrize("fail", [False, True])
+async def test_stop_during_peer_disconnect(fail: bool) -> None:
+    engine = SimulationEngine(config("a"))
+    device = engine.devices.get("a")
+    barrier = Barrier()
+    disconnect = device.transport.disconnect_all
+    calls: list[str] = []
+
+    async def finalize(*_args: object) -> None:
+        calls.append("entered")
+        assert device.in_callback
+        await barrier.pause()
+        calls.append("released")
+        if fail:
+            raise OSError("disconnect finalizer")
+
+    async def draining(*, abrupt: bool = True) -> int:
+        # The transport has cancelled the handler after the peer's EOF.
+        barrier.release.set()
+        return await disconnect(abrupt=abrupt)
+
+    with (
+        patch.object(device.protocol, "on_disconnect", finalize),
+        patch.object(device.transport, "disconnect_all", draining),
+    ):
+        try:
+            await engine.start()
+            address = engine.get_address("a")
+            _, writer = await asyncio.open_connection(*address.as_tuple())
+            writer.close()
+            await writer.wait_closed()
+            await barrier.wait()
+            if fail:
+                with pytest.raises(ExceptionGroup) as caught:
+                    await asyncio.wait_for(engine.stop(), 3)
+                assert "disconnect finalizer" in repr(caught.value)
+            else:
+                await asyncio.wait_for(engine.stop(), 3)
+            assert calls == ["entered", "released"]
+            assert_released([address])
+        finally:
+            barrier.release.set()
+            await engine.stop()
+    assert not device.needs_cleanup
+
+
 async def test_stream_drains_retrieve_completed_and_interrupted_failures() -> None:
     device = SimulationEngine(config("a")).devices.get("a")
 
