@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from collections.abc import Coroutine
+from concurrent.futures import Future
 from pathlib import Path
 from types import TracebackType
 from typing import Any, TypeVar
 
+from virtrig._cleanup import preserve_error
 from virtrig.config import EngineConfig, FaultRuleConfig, ScenarioConfig
 from virtrig.events import Event
 from virtrig.registry import ComponentRegistry
@@ -41,53 +44,101 @@ class SyncSimulationHarness:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._started = False
+        self._transition = threading.RLock()
+        self._worker_error: BaseException | None = None
 
     def _run_coro(self, coro: Coroutine[Any, Any, _T], *, timeout: float = 10.0) -> _T:
-        if self._loop is None:
-            raise RuntimeError("SyncSimulationHarness has not been started")
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result(timeout=timeout)
+        loop = self._loop
+        try:
+            if loop is None or not loop.is_running():
+                raise RuntimeError("SyncSimulationHarness has not been started")
+            if threading.current_thread() is self._thread:
+                raise RuntimeError("Cannot block the simulation worker on its own event loop")
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
+        except BaseException:
+            coro.close()
+            raise
+        try:
+            return future.result(timeout=timeout)
+        except BaseException:
+            future.cancel()
+            raise
+
+    def _loop_runner(self, ready: Future[asyncio.AbstractEventLoop]) -> None:
+        try:
+            # Runner also finalizes pending tasks, async generators and executor threads.
+            with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
+                loop = runner.get_loop()
+
+                def signal_ready() -> None:
+                    if ready.set_running_or_notify_cancel():
+                        ready.set_result(loop)
+                    else:
+                        loop.stop()
+
+                loop.call_soon(signal_ready)
+                loop.run_forever()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            else:
+                self._worker_error = exc
 
     def start(self) -> SyncSimulationHarness:
-        if self._started:
+        if threading.current_thread() is self._thread:
+            raise RuntimeError("Cannot start the sync harness from its own worker")
+        with self._transition:
+            if self._started:
+                return self
+            if self._thread is not None:
+                raise RuntimeError("Previous simulation worker requires cleanup")
+            ready: Future[asyncio.AbstractEventLoop] = Future()
+            thread = threading.Thread(
+                target=self._loop_runner,
+                args=(ready,),
+                name="virtrig-sync-harness",
+                daemon=True,
+            )
+            thread.start()
+            self._thread = thread
+            try:
+                self._loop = ready.result(timeout=5.0)
+                self._run_coro(self._harness.start())
+                self._started = True
+            except BaseException as exc:
+                if not ready.cancel() and self._loop is None and ready.exception() is None:
+                    self._loop = ready.result()
+                with preserve_error(exc):
+                    self.stop()
+                raise
             return self
-        ready = threading.Event()
-
-        def _loop_runner() -> None:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            self._loop = loop
-            ready.set()
-            loop.run_forever()
-            loop.close()
-
-        self._thread = threading.Thread(
-            target=_loop_runner,
-            name="virtrig-sync-harness",
-            daemon=True,
-        )
-        self._thread.start()
-        ready.wait(timeout=5.0)
-        try:
-            self._run_coro(self._harness.start())
-        except Exception:
-            self.stop()
-            raise
-        self._started = True
-        return self
 
     def stop(self) -> None:
-        if self._loop is not None:
-            if self._started:
-                try:
+        if threading.current_thread() is self._thread:
+            raise RuntimeError("Cannot stop the sync harness from its own worker")
+        with self._transition:
+            loop = self._loop
+            self._started = False
+            try:
+                if loop is not None and loop.is_running():
                     self._run_coro(self._harness.stop())
-                finally:
-                    self._started = False
-            self._loop.call_soon_threadsafe(self._loop.stop)
+            finally:
+                with preserve_error(sys.exception()):
+                    self._join_worker()
+
+    def _join_worker(self) -> None:
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(loop.stop)
         if self._thread is not None:
             self._thread.join(timeout=5.0)
-            self._thread = None
+            if self._thread.is_alive():
+                raise TimeoutError("Simulation worker did not stop. Retry stop before restarting.")
+        self._thread = None
         self._loop = None
+        error, self._worker_error = self._worker_error, None
+        if error is not None:
+            raise error
 
     def get_address(self, device_id: str) -> tuple[str, int]:
         return self._harness.get_address(device_id)
@@ -179,4 +230,5 @@ class SyncSimulationHarness:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self.stop()
+        with preserve_error(exc_val):
+            self.stop()

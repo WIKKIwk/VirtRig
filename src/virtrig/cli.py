@@ -14,6 +14,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from virtrig import __version__
+from virtrig._cleanup import preserve_error
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
 from virtrig.hardware import diagnose_host_hardware, load_hardware_catalog
@@ -528,28 +529,30 @@ async def _run_engine_async(
         cfg.seed = seed
 
     engine = SimulationEngine(cfg)
-    attach_event_logger(engine.events)
+    unsubscribe = attach_event_logger(engine.events)
 
     recorder: TrafficRecorder | None = None
-    if record_path is not None:
-        rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
-        recorder = TrafficRecorder(
-            engine.events,
-            record_path,
-            redaction_rules=rules,
-            max_records=record_max_records,
-            max_file_bytes=record_max_bytes,
-        ).start()
-
-    stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig_name in ("SIGINT", "SIGTERM"):
-        sig = getattr(signal, sig_name, None)
-        if sig is not None:
-            with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(sig, stop_event.set)
-
+    signals: list[signal.Signals] = []
     try:
+        if record_path is not None:
+            rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
+            recorder = TrafficRecorder(
+                engine.events,
+                record_path,
+                redaction_rules=rules,
+                max_records=record_max_records,
+                max_file_bytes=record_max_bytes,
+            ).start()
+
+        stop_event = asyncio.Event()
+        for sig_name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                with contextlib.suppress(NotImplementedError, RuntimeError):
+                    loop.add_signal_handler(sig, stop_event.set)
+                    signals.append(sig)
+
         async with engine:
             for dev in engine.devices.all():
                 print(
@@ -574,8 +577,14 @@ async def _run_engine_async(
             else:
                 await stop_event.wait()
     finally:
+        primary = sys.exception()
+        for registered in signals:
+            with preserve_error(primary):
+                loop.remove_signal_handler(registered)
+        unsubscribe()
         if recorder is not None:
-            recorder.close()
+            with preserve_error(primary):
+                recorder.close()
             print(
                 f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
                 f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})",

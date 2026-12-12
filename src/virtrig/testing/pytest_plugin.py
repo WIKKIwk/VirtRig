@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
 
+from virtrig._cleanup import close_all, finish_cleanup
 from virtrig.config import EngineConfig
 from virtrig.devices import build_modbus_tcp_device_config, build_mt_sics_scale_config
 from virtrig.registry import ComponentRegistry
@@ -52,8 +54,9 @@ def virtrig_sync() -> Iterator[Callable[..., SyncSimulationHarness]]:
     try:
         yield _start
     finally:
-        for harness in reversed(started):
-            harness.stop()
+        with ExitStack() as cleanup:
+            for harness in started:
+                cleanup.callback(harness.stop)
 
 
 @_async_fixture
@@ -82,8 +85,7 @@ async def virtrig_harness() -> AsyncIterator[Callable[..., Any]]:
     try:
         yield _start
     finally:
-        for harness in reversed(started):
-            await harness.stop()
+        await finish_cleanup(close_all(*(harness.stop for harness in reversed(started))))
 
 
 @_async_fixture
