@@ -421,7 +421,9 @@ class BinaryKitsZplBackend:
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies
 
             if proc.returncode != 0:
-                excerpt = _truncate(proc.stderr or proc.stdout or "")
+                stderr_excerpt = _truncate(proc.stderr or "")
+                stdout_excerpt = _truncate(proc.stdout or "")
+                excerpt = stderr_excerpt or stdout_excerpt
                 diagnostics.append(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.ERROR,
