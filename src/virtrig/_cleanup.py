@@ -56,8 +56,15 @@ async def start_cleanup(work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         raise
 
 
-async def finish_cleanup(work: Coroutine[Any, Any, None] | asyncio.Task[None]) -> None:
-    """Join owned cleanup before propagating cancellation, even after another cancel()."""
+async def finish_cleanup(
+    work: Coroutine[Any, Any, None] | asyncio.Task[None], *, prefer_failure: bool = False
+) -> None:
+    """Join owned cleanup even after repeated cancellation.
+
+    A transport cancels its worker as part of normal shutdown. Let that worker
+    report a failed release to the transport instead of returning a cancellation
+    that the transport expects and discards. Public callers retain cancellation.
+    """
     task = work if isinstance(work, asyncio.Task) else await start_cleanup(work)
     cancelled: asyncio.CancelledError | None = None
     while not task.done():
@@ -70,7 +77,7 @@ async def finish_cleanup(work: Coroutine[Any, Any, None] | asyncio.Task[None]) -
             # Retrieve the original exception below, including any cleanup notes.
             if not task.done():
                 raise
-    with preserve_error(cancelled):
+    with preserve_error(None if prefer_failure else cancelled):
         task.result()
     if cancelled is not None:
         raise cancelled

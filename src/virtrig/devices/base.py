@@ -331,21 +331,25 @@ class VirtualDevice:
             primary = exc
             raise
         finally:
-            # Transport shutdown cancels the handler deliberately. In that case
-            # disconnect failures still need to reach the joining transport.
+            # A peer EOF can start teardown just before the transport cancels
+            # its handler. Join the release even when cancellation lands here.
             with preserve_error(primary):
-                await close_all(
-                    lambda: self._cancel_stream(conn.connection_id),
-                    lambda: self.protocol.on_disconnect(self.state, ctx),
-                    lambda: conn.close(abrupt=False),
+                await finish_cleanup(self._finish_connection(conn, ctx), prefer_failure=True)
+
+    async def _finish_connection(self, conn: ClientConnection, ctx: ConnectionContext) -> None:
+        with self._callback():
+            await close_all(
+                lambda: self._cancel_stream(conn.connection_id),
+                lambda: self.protocol.on_disconnect(self.state, ctx),
+                lambda: conn.close(abrupt=False),
+            )
+            if self._event_bus is not None:
+                self._event_bus.emit(
+                    "connection.closed",
+                    device_id=self.device_id,
+                    connection_id=conn.connection_id,
+                    data={"peer": conn.peer_address},
                 )
-                if self._event_bus is not None:
-                    self._event_bus.emit(
-                        "connection.closed",
-                        device_id=self.device_id,
-                        connection_id=conn.connection_id,
-                        data={"peer": conn.peer_address},
-                    )
 
     async def _process_frame(
         self,
