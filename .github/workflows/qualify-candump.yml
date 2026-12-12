@@ -1,6 +1,12 @@
 name: Maintainer candump qualification
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      integration:
+        type: boolean
+        description: "Also exercise rollback against the reviewed change applied to trusted main"
+        default: false
 
 permissions: {}
 
@@ -8,6 +14,8 @@ jobs:
   live:
     if: github.repository == 'WIKKIwk/VirtRig' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    env:
+      INTEGRATION: ${{ inputs.integration }}
     timeout-minutes: 10
     steps:
       - name: Stage the audited tree and locked wheels without repository credentials
@@ -21,10 +29,20 @@ jobs:
           test "$(git -C objects rev-parse FETCH_HEAD)" = "$candidate"
           test "$(git -C objects rev-parse "$candidate^{tree}")" = a05d876b85d33f3849d755a527de0554a236049f
           git -C objects fetch --no-tags --depth=1 "$repository" "$GITHUB_SHA"
+          tree="$candidate"
+          if [[ "$INTEGRATION" == true ]]; then
+            base=e0218df5ce98216cfe4f916c4a93b746df1effc8
+            git -C objects fetch --no-tags --depth=1 "$repository" "$base"
+            tree=$(git -C objects merge-tree --write-tree --merge-base="$base" "$GITHUB_SHA" "$candidate")
+            git -C objects diff --name-only "$GITHUB_SHA" "$tree" | diff -u <(printf '%s\n' \
+              docs/TRAFFIC_RECORDING_AND_REPLAY.md src/virtrig/__init__.py src/virtrig/cli.py \
+              src/virtrig/recording.py tests/test_recording_and_replay.py) -
+            echo "Integration tree $tree on $GITHUB_SHA"
+          fi
           stage=$(mktemp -d /tmp/virtrig-qualification.XXXXXXXX)
           echo "STAGE=$stage" >> "$GITHUB_ENV"
           git -C objects archive "$GITHUB_SHA" scripts/interop/socketcan/verify_candump.py | tar -x -C "$stage"
-          git -C objects archive "$candidate" src pyproject.toml uv.lock | tar -x -C "$stage"
+          git -C objects archive "$tree" src pyproject.toml uv.lock | tar -x -C "$stage"
           curl -fsSL --retry 3 https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz -o uv.tar.gz
           echo 'aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  uv.tar.gz' | sha256sum -c -
           tar -xzf uv.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
@@ -49,7 +67,7 @@ jobs:
           cd "$STAGE"
           sudo ip netns exec virtrig25 setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs \
             env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/nonexistent PYTHONPATH="$STAGE/src" \
-            timeout 45 "$STAGE/.venv/bin/python" -B scripts/interop/socketcan/verify_candump.py
+            VIRTRIG_INTEGRATION="$INTEGRATION" timeout 45 "$STAGE/.venv/bin/python" -B scripts/interop/socketcan/verify_candump.py
           sudo ip netns del virtrig25
           trap - EXIT
           test ! -e /run/netns/virtrig25

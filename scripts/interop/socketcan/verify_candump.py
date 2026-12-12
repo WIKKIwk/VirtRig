@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from virtrig import DeviceConfig, EngineConfig, SimulationEngine, TransportConfig, recording
 
@@ -79,6 +80,31 @@ def convert(log: Path, trace: Path) -> None:
     print(f"IMPORT_OK records=4 pairs=2 bytes={trace.stat().st_size}")
 
 
+async def cancel_bound_socket(engine: SimulationEngine) -> None:
+    """Interrupt after bind and add_reader, before the session task exists."""
+    transport = engine.devices.get("replay").transport
+    captured: list[socket.socket] = []
+
+    def interrupt() -> None:
+        sock = vars(transport)["_sock"]
+        assert sock.getsockname()[0] == INTERFACE
+        captured.append(sock)
+        raise asyncio.CancelledError
+
+    baseline = asyncio.all_tasks()
+    with patch.object(transport, "_spawn_session", interrupt):
+        for _ in range(25):
+            try:
+                await engine.start()
+            except asyncio.CancelledError:
+                assert not engine.is_running and transport.address is None
+                assert captured[-1].fileno() == -1
+                assert asyncio.all_tasks() == baseline
+            else:
+                raise AssertionError("SocketCAN startup cancellation was lost")
+    print(f"ROLLBACK_OK cancelled={len(captured)} closed={sum(s.fileno() == -1 for s in captured)}")
+
+
 async def replay(trace: Path) -> None:
     device = DeviceConfig(
         id="replay",
@@ -90,6 +116,8 @@ async def replay(trace: Path) -> None:
         ),
     )
     engine = SimulationEngine(EngineConfig(devices=[device]))
+    if os.environ.get("VIRTRIG_INTEGRATION") == "true":
+        await cancel_bound_socket(engine)
     tasks = asyncio.all_tasks()
     loop = asyncio.get_running_loop()
     with socket.socket(getattr(socket, "AF_CAN", 29), socket.SOCK_RAW, 1) as client:
