@@ -33,23 +33,16 @@ FRAMES = (
 
 
 def capture(directory: Path) -> Path:
-    """Wait for the actual receive filter registration before sending anything."""
-    receivers = Path("/proc/net/can/rcvlist_all")
-
-    def registered() -> bool:
-        return any(
-            line.lstrip().startswith(INTERFACE + " ") for line in receivers.read_text().splitlines()
-        )
-
-    assert not registered()
+    """can-utils 2023.03 opens its log after binding the capture socket."""
+    assert not any(directory.glob("candump-*.log"))
     with subprocess.Popen(
         ["candump", "-l", "-n", str(len(FRAMES)), INTERFACE], cwd=directory
     ) as child:
         try:
             deadline = time.monotonic() + 5
-            while not registered():
+            while not any(directory.glob("candump-*.log")):
                 if child.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("candump did not register its receiver")
+                    raise RuntimeError("candump did not open its capture log")
                 time.sleep(0.01)
             for spec, _ in FRAMES:
                 subprocess.run(["cansend", INTERFACE, spec], check=True, timeout=3)
