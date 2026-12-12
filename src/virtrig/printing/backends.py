@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 import time
 from io import BytesIO
 from pathlib import Path
@@ -29,6 +30,16 @@ from virtrig.printing.models import (
     RenderDiagnostic,
     RenderedPage,
     SecurityLimits,
+)
+from virtrig.printing.tspl_parser import (
+    TsplBarcodeElement,
+    TsplBarElement,
+    TsplBitmapElement,
+    TsplBoxElement,
+    TsplLabel,
+    TsplQrElement,
+    TsplTextElement,
+    parse_tspl,
 )
 from virtrig.printing.zpl_parser import (
     ZplBarcodeElement,
@@ -1003,3 +1014,458 @@ class PillowEscPosBackend:
 
         completeness = _completeness_from_diagnostics(diagnostics, len(pages))
         return pages, diagnostics, completeness, 1
+
+
+_TSPL_FONT_SIZE_MAP: dict[str, int] = {
+    "1": 16,
+    "2": 21,
+    "3": 24,
+    "4": 32,
+    "5": 48,
+    "6": 60,
+    "7": 72,
+    "8": 160,
+}
+
+# Rotation letter (Pillow/ZPL convention) keyed by quarter-turns CW:
+# 0 = N (normal), 1 = R (90 CW), 2 = I (180), 3 = B (90 CCW / 270 CW).
+_ROT_BY_CODE: dict[int, str] = {0: "N", 1: "R", 2: "I", 3: "B"}
+# TSPL DIRECTION n (1 = normal) -> additional quarter-turns applied to fields.
+_DIRECTION_OFFSET: dict[int, int] = {0: 1, 1: 0, 2: 2, 3: 3}
+
+
+def _tspl_font_size(font: str) -> int:
+    key = (font or "3").strip().upper()
+    if key in _TSPL_FONT_SIZE_MAP:
+        return _TSPL_FONT_SIZE_MAP[key]
+    match = re.match(r"\d+", key)
+    if match:
+        return _TSPL_FONT_SIZE_MAP.get(match.group(0), 24)
+    return 24
+
+
+class PillowTsplBackend:
+    """Offline Apache-2.0-compatible TSPL / TSPL2 label rasterizer backed by Pillow.
+
+    Reproduces physical millimetre media sizing at exact ``dpmm`` (8.0 / 12.0)
+    and renders the TSPL2 verified subset into PNG (and optional PDF) pages.
+    """
+
+    backend_name: str = "pillow-tspl"
+    language: str = "tspl"
+
+    def render(
+        self,
+        raw_bytes: bytes,
+        media: MediaConfig,
+        *,
+        limits: SecurityLimits | None = None,
+        include_pdf: bool = False,
+        include_svg: bool = False,
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        image_mod, _, _, _ = require_printing_extras()
+        from PIL import ImageDraw, ImageOps
+
+        sec = limits or SecurityLimits()
+        t_start = time.monotonic()
+        parsed = parse_tspl(raw_bytes, limits=sec)
+        diagnostics = list(parsed.diagnostics)
+
+        if not parsed.labels:
+            return [], diagnostics, RenderCompleteness.FAILED, 1
+
+        pages: list[RenderedPage] = []
+        total_copies = 1
+        cumulative_pixels = 0
+
+        for label in parsed.labels:
+            if time.monotonic() - t_start > sec.max_render_seconds:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="RENDER_TIMEOUT",
+                        message=(
+                            f"Rendering exceeded max_render_seconds ({sec.max_render_seconds}s)."
+                        ),
+                    )
+                )
+                break
+
+            if label.width_mm is not None and label.height_mm is not None:
+                width_px = media.mm_to_dots(label.width_mm)
+                height_px = media.mm_to_dots(label.height_mm)
+            else:
+                width_px = media.width_dots
+                height_px = media.height_dots
+            width_px = max(1, width_px)
+            height_px = max(1, height_px)
+
+            if width_px * height_px > sec.max_pixels:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="RASTER_TOO_LARGE",
+                        message=(
+                            f"Requested label raster {width_px}x{height_px} exceeds "
+                            f"max_pixels ({sec.max_pixels})."
+                        ),
+                    )
+                )
+                continue
+
+            if cumulative_pixels + (width_px * height_px) > sec.max_total_pixels_per_job:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="MAX_TOTAL_PIXELS_EXCEEDED",
+                        message=(
+                            f"Cumulative label pixels ({cumulative_pixels + width_px * height_px}) "
+                            f"exceed max_total_pixels_per_job ({sec.max_total_pixels_per_job})."
+                        ),
+                    )
+                )
+                break
+
+            copies = label.copies
+            if copies > sec.max_copies_per_job:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="COPIES_CLAMPED",
+                        message=(
+                            f"Requested PRINT copies {copies} clamped to security limit "
+                            f"({sec.max_copies_per_job})."
+                        ),
+                    )
+                )
+                copies = sec.max_copies_per_job
+
+            page, page_diags = self._render_label(
+                label,
+                media=media,
+                limits=sec,
+                image_mod=image_mod,
+                image_draw_mod=ImageDraw,
+                image_ops_mod=ImageOps,
+                include_pdf=include_pdf,
+                include_svg=include_svg,
+            )
+            diagnostics.extend(page_diags)
+            if page is not None:
+                cumulative_pixels += page.width_px * page.height_px
+                pages.append(page)
+            total_copies = max(total_copies, copies)
+
+        completeness = _completeness_from_diagnostics(diagnostics, len(pages))
+        return pages, diagnostics, completeness, total_copies
+
+    def _render_label(
+        self,
+        label: TsplLabel,
+        *,
+        media: MediaConfig,
+        limits: SecurityLimits,
+        image_mod: Any,
+        image_draw_mod: Any,
+        image_ops_mod: Any,
+        include_pdf: bool,
+        include_svg: bool,
+    ) -> tuple[RenderedPage | None, list[RenderDiagnostic]]:
+        diags: list[RenderDiagnostic] = []
+        width_px = (
+            media.mm_to_dots(label.width_mm) if label.width_mm is not None else media.width_dots
+        )
+        height_px = (
+            media.mm_to_dots(label.height_mm) if label.height_mm is not None else media.height_dots
+        )
+        width_px = max(1, width_px)
+        height_px = max(1, height_px)
+
+        canvas = image_mod.new("L", (width_px, height_px), 255)
+        ox = media.origin_x_dots + media.mm_to_dots(media.margin_left_mm)
+        oy = media.origin_y_dots + media.mm_to_dots(media.margin_top_mm)
+        ox += label.reference_x
+        oy += label.reference_y
+        printable = (
+            media.mm_to_dots(media.margin_left_mm),
+            media.mm_to_dots(media.margin_top_mm),
+            max(1, width_px - media.mm_to_dots(media.margin_right_mm)),
+            max(1, height_px - media.mm_to_dots(media.margin_bottom_mm)),
+        )
+
+        clipped_any = False
+        extracted_texts: list[str] = []
+        element_boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+        svg_parts: list[str] = []
+        if include_svg:
+            svg_parts.append(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
+                f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
+                f'<rect width="100%" height="100%" fill="white"/>'
+            )
+
+        direction_offset = _DIRECTION_OFFSET.get(int(label.direction) % 4, 0)
+
+        def _rot_letter(elem_rotation: int) -> str:
+            return _ROT_BY_CODE.get((int(elem_rotation) + direction_offset) % 4, "N")
+
+        for elem in label.elements:
+            base_x = ox
+            base_y = oy
+
+            if isinstance(elem, TsplTextElement):
+                extracted_texts.append(elem.text)
+                needs_uni = any(ord(c) > 127 for c in elem.text)
+                font_size = _tspl_font_size(elem.font) * max(elem.x_multiplier, elem.y_multiplier)
+                font = _load_font(font_size, needs_unicode=needs_uni)
+                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
+                tb = measure_draw.textbbox((0, 0), elem.text, font=font)
+                patch_w = max(1, int(tb[2] - tb[0])) + 4
+                patch_h = max(1, int(tb[3] - tb[1])) + 4
+                patch = image_mod.new("L", (patch_w, patch_h), 255)
+                draw = image_draw_mod.Draw(patch)
+                draw.text((2, 2), elem.text, fill=0, font=font)
+                rotated = _rotate_zpl_patch(patch, _rot_letter(elem.rotation))
+                x0 = base_x + elem.x
+                y0 = base_y + elem.y - (rotated.height if elem.rotation else 0)
+                _composite_bw(canvas, rotated, x0, y0)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append(("text", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<text x="{x0}" y="{y0 + max(8, font_size)}" '
+                        f'font-family="sans-serif" font-size="{font_size}" fill="black">'
+                        f"{_svg_escape(elem.text)}</text>"
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="TEXT",
+                            message=f"Text {elem.text!r} box {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplBoxElement):
+                x1 = base_x + elem.x1
+                y1 = base_y + elem.y1
+                x2 = base_x + elem.x2
+                y2 = base_y + elem.y2
+                w = max(1, x2 - x1)
+                h = max(1, y2 - y1)
+                t = max(1, min(elem.thickness, w, h))
+                patch = image_mod.new("L", (w, h), 255)
+                draw = image_draw_mod.Draw(patch)
+                draw.rectangle([0, 0, w - 1, h - 1], outline=0, width=t)
+                _composite_bw(canvas, patch, x1, y1)
+                box = (x1, y1, x1 + w, y1 + h)
+                element_boxes.append(("box", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x1}" y="{y1}" width="{w}" height="{h}" '
+                        f'fill="none" stroke="black" stroke-width="{t}"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="BOX",
+                            message=f"Box {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplBarElement):
+                x1 = base_x + elem.x
+                y1 = base_y + elem.y
+                w = max(1, elem.width)
+                h = max(1, elem.height)
+                patch = image_mod.new("L", (w, h), 0)
+                _composite_bw(canvas, patch, x1, y1)
+                box = (x1, y1, x1 + w, y1 + h)
+                element_boxes.append(("bar", box))
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="BAR",
+                            message=f"Bar {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplBarcodeElement):
+                extracted_texts.append(elem.data)
+                try:
+                    bars = render_1d_barcode(
+                        elem.symbology,
+                        elem.data,
+                        module_width=elem.narrow,
+                        height_px=elem.height,
+                        quiet_zone_px=0,
+                    )
+                except Exception as exc:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="BARCODE_RENDER_ERROR",
+                            command=f"BARCODE:{elem.symbology}",
+                            message=f"Failed to encode {elem.symbology} ({elem.data!r}): {exc}",
+                        )
+                    )
+                    continue
+                bc_img = bars
+                if elem.human_readable:
+                    hri_font = _load_font(max(12, min(22, elem.height // 3)))
+                    m_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
+                    tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
+                    tw, th = tb[2] - tb[0], tb[3] + 4
+                    total_w = max(bars.width, tw + 8)
+                    total_h = bars.height + th + 6
+                    bc_img = image_mod.new("L", (total_w, total_h), 255)
+                    d = image_draw_mod.Draw(bc_img)
+                    bx = (total_w - bars.width) // 2
+                    d.text((bx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                    bc_img.paste(bars, (bx, 0))
+                rotated = _rotate_zpl_patch(bc_img, _rot_letter(elem.rotation))
+                x0 = base_x + elem.x
+                y0 = base_y + elem.y
+                _composite_bw(canvas, rotated, x0, y0)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append((f"barcode:{elem.symbology}", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x0}" y="{y0}" width="{rotated.width}" '
+                        f'height="{rotated.height}" fill="none" stroke="#666" '
+                        f'stroke-dasharray="4 2"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command=f"BARCODE:{elem.symbology}",
+                            message=f"Barcode {elem.symbology} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplQrElement):
+                extracted_texts.append(elem.data)
+                try:
+                    qr_img = render_qr_code(
+                        elem.data,
+                        scale=elem.scale,
+                        error_correction=elem.error_correction,
+                    )
+                except Exception as exc:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="BARCODE_RENDER_ERROR",
+                            command="QRCODE",
+                            message=f"Failed to render QR code ({elem.data!r}): {exc}",
+                        )
+                    )
+                    continue
+                rotated = _rotate_zpl_patch(qr_img, _rot_letter(elem.rotation))
+                x0 = base_x + elem.x
+                y0 = base_y + elem.y
+                _composite_bw(canvas, rotated, x0, y0)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append(("barcode:qr", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x0}" y="{y0}" width="{rotated.width}" '
+                        f'height="{rotated.height}" fill="none" stroke="#666" '
+                        f'stroke-dasharray="4 2"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="QRCODE",
+                            message=f"QR code box {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplBitmapElement):
+                bw = elem.bytes_per_row * 8
+                bh = elem.total_rows
+                if bw * bh > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="BITMAP",
+                            message=f"Bitmap {bw}x{bh} skipped due to pixel limit.",
+                        )
+                    )
+                    continue
+                patch = image_mod.new("L", (bw, bh), 255)
+                px = patch.load()
+                for row in range(bh):
+                    row_off = row * elem.bytes_per_row
+                    for byte_i in range(elem.bytes_per_row):
+                        idx = row_off + byte_i
+                        if idx >= len(elem.bitmap_bytes):
+                            break
+                        val = elem.bitmap_bytes[idx]
+                        for bit in range(8):
+                            if val & (0x80 >> bit):
+                                px[byte_i * 8 + bit, row] = 0
+                x1 = base_x + elem.x
+                y1 = base_y + elem.y
+                _composite_bw(canvas, patch, x1, y1)
+                box = (x1, y1, x1 + bw, y1 + bh)
+                element_boxes.append(("bitmap", box))
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="BITMAP",
+                            message=f"Bitmap {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+        if label.mirror:
+            canvas = image_ops_mod.mirror(canvas)
+
+        svg_text: str | None = None
+        if include_svg:
+            svg_parts.append("</svg>")
+            svg_text = "\n".join(svg_parts)
+
+        dpi = media.effective_dpi
+        exact_dpi = media.effective_dpi_exact
+        png_bytes = _encode_png(canvas, exact_dpi)
+        pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
+        page = RenderedPage(
+            page_index=label.label_index,
+            width_px=width_px,
+            height_px=height_px,
+            dpi=dpi,
+            width_mm=media.dots_to_mm(width_px),
+            height_mm=media.dots_to_mm(height_px),
+            png_bytes=png_bytes,
+            pdf_bytes=pdf_bytes,
+            svg_text=svg_text,
+            clipped=clipped_any,
+            extracted_texts=tuple(extracted_texts),
+            element_boxes=tuple(element_boxes),
+        )
+        return page, diags
+
+
+def _svg_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    )

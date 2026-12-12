@@ -1,0 +1,498 @@
+"""Pure-Python TSPL / TSPL2 verified-subset parser with explicit diagnostics.
+
+Parses the TSC TSPL/TSPL2 command subset (``SIZE``, ``GAP``, ``BLINE``,
+``DIRECTION``, ``REFERENCE``, ``CLS``, ``TEXT``, ``BARCODE``, ``QRCODE``,
+``BOX``, ``BAR``, ``BITMAP``, ``PRINT``) line by line. Unknown commands emit
+line-level ``UNSUPPORTED_COMMAND`` diagnostics; storage/filesystem commands
+(``DOWNLOAD``, ``RUN``, ``KILL``, ``EOP``) are rejected with
+``SECURITY_BLOCKED_COMMAND`` without touching the host filesystem.
+
+TSPL field coordinates are expressed in printer dots at the label's native
+resolution. The parser keeps physical units (``SIZE`` in mm/inch) and raw dot
+coordinates; :mod:`virtrig.printing.backends.PillowTsplBackend` converts to the
+rendering canvas using the media ``dpmm``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from virtrig.printing.models import DiagnosticSeverity, RenderDiagnostic, SecurityLimits
+
+_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
+    {
+        "SIZE",
+        "GAP",
+        "BLINE",
+        "DIRECTION",
+        "REFERENCE",
+        "CLS",
+        "TEXT",
+        "BARCODE",
+        "QRCODE",
+        "BOX",
+        "BAR",
+        "BITMAP",
+        "PRINT",
+        "END",
+    }
+)
+
+# Storage / filesystem commands that must never reach the host filesystem.
+_SECURITY_BLOCKED_COMMANDS: frozenset[str] = frozenset({"DOWNLOAD", "RUN", "KILL", "EOP"})
+
+_BARCODE_SYMOLOGIES: dict[str, str] = {
+    "128": "code128",
+    "CODE128": "code128",
+    "39": "code39",
+    "CODE39": "code39",
+    "EAN13": "ean13",
+    "EAN-13": "ean13",
+    "UPC": "upca",
+    "UPC-A": "upca",
+    "UPCA": "upca",
+}
+
+# TSPL direction (1 = normal) -> Pillow rotation letter reused from ZPL backend.
+_TSPL_DIRECTION_TO_ROT: dict[int, str] = {0: "R", 1: "N", 2: "I", 3: "B"}
+_DIRECTION_OFFSET: dict[int, int] = {0: 1, 1: 0, 2: 2, 3: 3}
+
+_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+_QUOTED_RE = re.compile(r'"([^"]*)"')
+
+
+def _parse_int(value: str, default: int) -> int:
+    s = (value or "").strip()
+    if not s:
+        return default
+    try:
+        return int(float(s))
+    except ValueError:
+        return default
+
+
+def _extract_quoted(args: str) -> tuple[str, str]:
+    """Return ``(args_without_trailing_quoted_payload, last_quoted_string)``.
+
+    Only the final quoted segment (the variable data payload) is removed so that
+    quoted positional fields such as TSPL font names (``"3"``) and barcode
+    symbologies (``"128"``) remain in the comma-split argument list.
+    """
+    parts = _QUOTED_RE.findall(args)
+    data = parts[-1] if parts else ""
+    if parts:
+        last = parts[-1]
+        idx = args.rfind(f'"{last}"')
+        cleaned = args[:idx] + args[idx + len(last) + 2 :]
+    else:
+        cleaned = args
+    return cleaned, data
+
+
+@dataclass(frozen=True)
+class TsplTextElement:
+    x: int
+    y: int
+    font: str = "3"
+    rotation: int = 0
+    x_multiplier: int = 1
+    y_multiplier: int = 1
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class TsplBoxElement:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    thickness: int = 1
+
+
+@dataclass(frozen=True)
+class TsplBarElement:
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class TsplBarcodeElement:
+    x: int
+    y: int
+    symbology: str  # code128, code39, ean13, upca
+    height: int
+    human_readable: bool = True
+    rotation: int = 0
+    narrow: int = 2
+    wide: int = 2
+    data: str = ""
+
+
+@dataclass(frozen=True)
+class TsplQrElement:
+    x: int
+    y: int
+    error_correction: str = "M"
+    scale: int = 4
+    mask: str = "A"
+    rotation: int = 0
+    data: str = ""
+
+
+@dataclass(frozen=True)
+class TsplBitmapElement:
+    x: int
+    y: int
+    bytes_per_row: int
+    total_rows: int
+    bitmap_bytes: bytes
+
+
+TsplElement = (
+    TsplTextElement
+    | TsplBoxElement
+    | TsplBarElement
+    | TsplBarcodeElement
+    | TsplQrElement
+    | TsplBitmapElement
+)
+
+
+@dataclass
+class TsplLabel:
+    label_index: int
+    width_mm: float | None = None
+    height_mm: float | None = None
+    gap_mm: float = 2.0
+    gap_offset_mm: float = 0.0
+    direction: int = 1  # 1 = normal direction
+    mirror: bool = False
+    reference_x: int = 0
+    reference_y: int = 0
+    copies: int = 1
+    elements: list[TsplElement] = field(default_factory=list)
+
+
+@dataclass
+class TsplParsedJob:
+    labels: list[TsplLabel] = field(default_factory=list)
+    diagnostics: list[RenderDiagnostic] = field(default_factory=list)
+
+
+def _unsupported(offset: int, cmd: str, message: str) -> RenderDiagnostic:
+    return RenderDiagnostic(
+        severity=DiagnosticSeverity.WARNING,
+        code="UNSUPPORTED_COMMAND",
+        command=cmd,
+        offset=offset,
+        message=message,
+    )
+
+
+def _security_blocked(offset: int, cmd: str) -> RenderDiagnostic:
+    return RenderDiagnostic(
+        severity=DiagnosticSeverity.WARNING,
+        code="SECURITY_BLOCKED_COMMAND",
+        command=cmd,
+        offset=offset,
+        message=f"Rejected filesystem/storage TSPL command {cmd} for isolation.",
+    )
+
+
+def _command_of(line: str) -> tuple[str, str]:
+    m = re.match(r"^([A-Za-z]+)", line)
+    if not m:
+        return "", line
+    return m.group(1).upper(), line[m.end() :].strip()
+
+
+def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> TsplParsedJob:
+    """Parse a raw TSPL/TSPL2 byte stream into labels and explicit diagnostics."""
+    sec = limits or SecurityLimits()
+    result = TsplParsedJob()
+
+    if len(raw_bytes) > sec.max_job_bytes:
+        result.diagnostics.append(
+            RenderDiagnostic(
+                severity=DiagnosticSeverity.ERROR,
+                code="JOB_TOO_LARGE",
+                message=(
+                    f"TSPL job size {len(raw_bytes)} bytes exceeds limit "
+                    f"({sec.max_job_bytes} bytes)."
+                ),
+            )
+        )
+        return result
+
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+
+    lines = text.split("\n")
+    current_label: TsplLabel | None = None
+    label_idx = 0
+
+    def _ensure_label() -> TsplLabel:
+        nonlocal current_label, label_idx
+        if current_label is None:
+            current_label = TsplLabel(label_index=label_idx)
+            label_idx += 1
+        return current_label
+
+    def _finalize(copies: int) -> None:
+        nonlocal current_label
+        if current_label is None:
+            return
+        if (
+            current_label.width_mm is None
+            and current_label.height_mm is None
+            and not current_label.elements
+        ):
+            current_label = None
+            return
+        current_label.copies = max(1, copies)
+        result.labels.append(current_label)
+        current_label = None
+
+    for line_no, raw_line in enumerate(lines, start=1):
+        line = raw_line.strip("\r").strip()
+        if not line:
+            continue
+
+        cmd, args = _command_of(line)
+        if not cmd:
+            result.diagnostics.append(
+                _unsupported(line_no, "", "Empty or unrecognisable TSPL line.")
+            )
+            continue
+
+        if cmd in _SECURITY_BLOCKED_COMMANDS:
+            result.diagnostics.append(_security_blocked(line_no, cmd))
+            continue
+
+        if cmd not in _SUPPORTED_COMMANDS:
+            result.diagnostics.append(
+                _unsupported(
+                    line_no, cmd, f"Unsupported TSPL command {cmd!r} (explicitly skipped)."
+                )
+            )
+            continue
+
+        if cmd == "SIZE":
+            nums = _NUMBER_RE.findall(args)
+            if len(nums) >= 2:
+                width = float(nums[0])
+                height = float(nums[1])
+                if "INCH" in line.upper():
+                    width *= 25.4
+                    height *= 25.4
+                label = _ensure_label()
+                label.width_mm = round(width, 4)
+                label.height_mm = round(height, 4)
+            else:
+                result.diagnostics.append(
+                    _unsupported(line_no, "SIZE", "Malformed SIZE (expected width and height).")
+                )
+            continue
+
+        if cmd == "GAP":
+            nums = _NUMBER_RE.findall(args)
+            if len(nums) >= 1:
+                label = _ensure_label()
+                label.gap_mm = float(nums[0])
+                if len(nums) >= 2:
+                    label.gap_offset_mm = float(nums[1])
+            else:
+                result.diagnostics.append(
+                    _unsupported(line_no, "GAP", "Malformed GAP (expected gap and offset).")
+                )
+            continue
+
+        if cmd == "BLINE":
+            # Black-mark sensing line position (dots); accepted and recorded.
+            m = _NUMBER_RE.search(args)
+            if m:
+                label = _ensure_label()
+                label.gap_offset_mm = float(m.group()) / 8.0  # approximate dot -> mm at 8 dpmm
+            continue
+
+        if cmd == "DIRECTION":
+            nums = _NUMBER_RE.findall(args)
+            direction = int(nums[0]) if nums else 1
+            mirror = int(nums[1]) if len(nums) > 1 else 0
+            label = _ensure_label()
+            label.direction = direction % 4
+            label.mirror = bool(mirror)
+            continue
+
+        if cmd == "REFERENCE":
+            nums = _NUMBER_RE.findall(args)
+            if len(nums) >= 2:
+                label = _ensure_label()
+                label.reference_x = int(float(nums[0]))
+                label.reference_y = int(float(nums[1]))
+            else:
+                result.diagnostics.append(
+                    _unsupported(line_no, "REFERENCE", "Malformed REFERENCE (expected x,y).")
+                )
+            continue
+
+        if cmd == "CLS":
+            label = _ensure_label()
+            label.elements.clear()
+            continue
+
+        if cmd == "TEXT":
+            cleaned, data = _extract_quoted(args)
+            parts = [p.strip() for p in cleaned.split(",")]
+            try:
+                x = int(parts[0])
+                y = int(parts[1])
+                font = (parts[2] if len(parts) > 2 else "3").strip().strip('"')
+                rotation = int(parts[3]) if len(parts) > 3 else 0
+                x_mult = max(1, int(parts[4])) if len(parts) > 4 else 1
+                y_mult = max(1, int(parts[5])) if len(parts) > 5 else 1
+            except (IndexError, ValueError):
+                result.diagnostics.append(
+                    _unsupported(line_no, "TEXT", "Malformed TEXT parameters.")
+                )
+                continue
+            label = _ensure_label()
+            label.elements.append(TsplTextElement(x, y, font, rotation % 4, x_mult, y_mult, data))
+            continue
+
+        if cmd == "BARCODE":
+            cleaned, data = _extract_quoted(args)
+            parts = [p.strip() for p in cleaned.split(",")]
+            try:
+                x = int(parts[0])
+                y = int(parts[1])
+                sym_raw = (parts[2] if len(parts) > 2 else "").strip().strip('"').upper()
+                height = int(parts[3]) if len(parts) > 3 else 60
+                human_readable = (parts[4].upper() if len(parts) > 4 else "Y") != "N"
+                rotation = int(parts[5]) if len(parts) > 5 else 0
+                narrow = max(1, int(parts[6])) if len(parts) > 6 else 2
+                wide = max(1, int(parts[7])) if len(parts) > 7 else 2
+            except (IndexError, ValueError):
+                result.diagnostics.append(
+                    _unsupported(line_no, "BARCODE", "Malformed BARCODE parameters.")
+                )
+                continue
+            symbology = _BARCODE_SYMOLOGIES.get(sym_raw)
+            if symbology is None:
+                result.diagnostics.append(
+                    _unsupported(line_no, "BARCODE", f"Unsupported BARCODE symbology {sym_raw!r}.")
+                )
+                continue
+            label = _ensure_label()
+            label.elements.append(
+                TsplBarcodeElement(
+                    x, y, symbology, height, human_readable, rotation % 4, narrow, wide, data
+                )
+            )
+            continue
+
+        if cmd == "QRCODE":
+            cleaned, data = _extract_quoted(args)
+            parts = [p.strip() for p in cleaned.split(",")]
+            try:
+                x = int(parts[0])
+                y = int(parts[1])
+                error_correction = parts[2].upper() if len(parts) > 2 else "M"
+                scale = max(1, int(parts[3])) if len(parts) > 3 else 4
+                mask = parts[4] if len(parts) > 4 else "A"
+                rotation = int(parts[5]) if len(parts) > 5 else 0
+            except (IndexError, ValueError):
+                result.diagnostics.append(
+                    _unsupported(line_no, "QRCODE", "Malformed QRCODE parameters.")
+                )
+                continue
+            if error_correction not in ("L", "M", "Q", "H"):
+                error_correction = "M"
+            label = _ensure_label()
+            label.elements.append(
+                TsplQrElement(x, y, error_correction, scale, mask, rotation % 4, data)
+            )
+            continue
+
+        if cmd == "BOX":
+            nums = _NUMBER_RE.findall(args)
+            if len(nums) >= 5:
+                label = _ensure_label()
+                label.elements.append(
+                    TsplBoxElement(
+                        int(float(nums[0])),
+                        int(float(nums[1])),
+                        int(float(nums[2])),
+                        int(float(nums[3])),
+                        max(1, int(float(nums[4]))),
+                    )
+                )
+            else:
+                result.diagnostics.append(
+                    _unsupported(line_no, "BOX", "Malformed BOX (expected x1,y1,x2,y2,thickness).")
+                )
+            continue
+
+        if cmd == "BAR":
+            nums = _NUMBER_RE.findall(args)
+            if len(nums) >= 4:
+                label = _ensure_label()
+                label.elements.append(
+                    TsplBarElement(
+                        int(float(nums[0])),
+                        int(float(nums[1])),
+                        max(1, int(float(nums[2]))),
+                        max(1, int(float(nums[3]))),
+                    )
+                )
+            else:
+                result.diagnostics.append(
+                    _unsupported(line_no, "BAR", "Malformed BAR (expected x,y,width,height).")
+                )
+            continue
+
+        if cmd == "BITMAP":
+            cleaned, _ = _extract_quoted(args)
+            parts = [p.strip() for p in cleaned.split(",")]
+            try:
+                x = int(parts[0])
+                y = int(parts[1])
+                bytes_per_row = max(1, int(parts[2]))
+                total_rows = max(1, int(parts[3]))
+                hex_data = ",".join(parts[4:])
+                bitmap_bytes = bytes.fromhex(re.sub(r"[^0-9A-Fa-f]", "", hex_data))
+            except (IndexError, ValueError):
+                result.diagnostics.append(
+                    _unsupported(line_no, "BITMAP", "Malformed BITMAP parameters.")
+                )
+                continue
+            label = _ensure_label()
+            label.elements.append(TsplBitmapElement(x, y, bytes_per_row, total_rows, bitmap_bytes))
+            continue
+
+        if cmd == "PRINT":
+            nums = _NUMBER_RE.findall(args)
+            copies = int(float(nums[0])) if nums else 1
+            _finalize(copies)
+            continue
+
+        if cmd == "END":
+            _finalize(1)
+            continue
+
+    if current_label is not None:
+        result.diagnostics.append(
+            RenderDiagnostic(
+                severity=DiagnosticSeverity.WARNING,
+                code="UNTERMINATED_LABEL",
+                message="TSPL label content was not terminated by PRINT or END.",
+            )
+        )
+        _finalize(1)
+
+    return result
