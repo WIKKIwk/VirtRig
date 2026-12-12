@@ -1,5 +1,5 @@
 ---
-description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.1 (Virtual Printing Lab & IPP), previous stable v0.5.0, and SHA-256 audits."
+description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.2 (Native OS Printing & Fidelity), v0.7.0-rc.1, v0.5.0, and SHA-256 audits."
 ---
 # Release Notes & Version History
 
@@ -9,7 +9,15 @@ VirtRig follows [Semantic Versioning](https://semver.org/) and publishes verifie
 
 ## Current Published Releases
 
-### `v0.7.0-rc.1` (Public Pre-Release Candidate — `2026-12-11`)
+### `v0.7.0-rc.2` (Current Public Pre-Release Candidate — `2026-12-12`)
+- **Install:** `pip install --pre "virtrig[printing]==0.7.0rc2"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc2"` *(supersedes `v0.7.0-rc.1`; preserves `v0.6.0` as default stable)*
+- **Links:** [PyPI `0.7.0rc2`](https://pypi.org/project/virtrig/0.7.0rc2/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.2) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.2.md) · [Fidelity Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md) · [OS Printing Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md)
+- **Highlights:**
+  - **Native OS Printer Integration:** Linux CUPS L2 + opt-in Avahi L3, macOS CUPS L2 (exact floating-point PPD media dimensions), `CupsQueueManager`, dual opt-in mDNS safety gate, and `virtrig printing doctor|ipp`.
+  - **Measured Rendering Fidelity (`FID-1`–`FID-6` & `DX-3`):** Exact `dpmm` PDF/PNG resolution (`0.0000 mm` `/MediaBox` error), ZPL white-erase `^GB`/`^GC`, `0`-dot ZPL 1D barcode `^FO`/`^FT` placement, pixel-accurate `^FB` wrapping, `^A` horizontal font-width scaling, ESC/POS barcode/QR/bitmap clipping diagnostics, and `orientation` on `media_preset`.
+  - **Upgraded Read-Only Loopback Print Job Inspector:** Multi-printer filter, zoom (`Fit`/`50%`–`200%`), multi-page pagination, physical geometry header, PNG/PDF/SVG/JSON export endpoints, and bounded `4 KiB` inline ZPL/hex preview.
+
+### `v0.7.0-rc.1` (Superseded Pre-Release Candidate — `2026-12-11`)
 - **Install:** `pip install --pre "virtrig[printing]==0.7.0rc1"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc1"` *(preserves `v0.6.0` as default stable)*
 - **Links:** [PyPI `0.7.0rc1`](https://pypi.org/project/virtrig/0.7.0rc1/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.1) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.1.md) · [Reliability Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md) · [Security Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md)
 - **Highlights:**
