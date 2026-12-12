@@ -23,6 +23,7 @@ from virtrig.recording import (
     DEFAULT_MAX_RECORDS,
     RedactionRule,
     TrafficRecorder,
+    import_candump_log,
     import_tshark_json,
 )
 from virtrig.registry import ComponentRegistry
@@ -271,18 +272,20 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Maximum trace size in bytes for --record (default: {DEFAULT_MAX_FILE_BYTES})",
     )
 
-    # virtrig import-trace <tshark.json> --device-port <port> -o <trace.jsonl>
     p_import = subparsers.add_parser(
         "import-trace",
-        help="Convert an authorized tshark -T json TCP capture into VirtRig JSONL format",
+        help="Convert an authorized tshark or candump capture into VirtRig JSONL format",
     )
-    p_import.add_argument("input", help="Path to authorized tshark -T json capture file")
-    p_import.add_argument(
-        "--device-port",
-        type=int,
-        required=True,
-        help="TCP port of the captured device (classifies client->device vs device->client)",
-    )
+    p_import.add_argument("input", help="Path to authorized capture file")
+    p_import.add_argument("--format", choices=("tshark", "candump"), default="tshark")
+    p_import.add_argument("--device-port", type=int, help="Device TCP port (required for tshark)")
+    for direction in ("request", "response"):
+        p_import.add_argument(
+            f"--{direction}-id",
+            action="append",
+            type=lambda value: int(value, 16),
+            help=f"Hex CAN {direction} ID (repeatable, required for candump)",
+        )
     p_import.add_argument(
         "-o",
         "--output",
@@ -720,14 +723,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "import-trace":
         try:
             rules = [RedactionRule(pattern=pat) for pat in args.redact]
-            report = import_tshark_json(
-                args.input,
-                args.output,
-                device_port=args.device_port,
-                device_id=args.device_id,
-                redaction_rules=rules,
-                max_records=args.max_records,
-            )
+            if args.format == "candump":
+                if args.device_port is not None or not args.request_id or not args.response_id:
+                    parser.error(
+                        "candump requires --request-id and --response-id instead of --device-port"
+                    )
+                report = import_candump_log(
+                    args.input,
+                    args.output,
+                    request_ids=set(args.request_id),
+                    response_ids=set(args.response_id),
+                    device_id=args.device_id,
+                    redaction_rules=rules,
+                    max_records=args.max_records,
+                )
+            else:
+                if args.device_port is None or args.request_id or args.response_id:
+                    parser.error("tshark requires --device-port and does not accept CAN IDs")
+                report = import_tshark_json(
+                    args.input,
+                    args.output,
+                    device_port=args.device_port,
+                    device_id=args.device_id,
+                    redaction_rules=rules,
+                    max_records=args.max_records,
+                )
         except (OSError, ValueError, ValidationError) as exc:
             print(f"Import failed: {exc}", file=sys.stderr)
             return 1

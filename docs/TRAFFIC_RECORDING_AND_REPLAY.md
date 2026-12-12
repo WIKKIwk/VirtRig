@@ -50,6 +50,58 @@ virtrig import-trace authorized_lab.json --device-port 502 -o lab_plc.jsonl --re
 
 ---
 
+## Import an authorized `candump -l` log
+
+```bash
+virtrig import-trace authorized.log --format candump -o lab_can.jsonl \
+  --request-id 123 --response-id 18DAF110 --redact SECRET --max-records 5000
+```
+
+The default remains `--format tshark` with `--device-port`. For `candump`, supply
+both ID lists (repeat each option as needed). IDs are hexadecimal, with or without
+`0x`. For example, these lines form one request and response:
+
+```text
+(1700000000.123456) vcan0 123#534543524554
+(1700000000.125456) vcan0 18DAF110##1AABB
+```
+
+- The offline importer needs no CAN hardware, privileges or extra packages. It reads the
+  [can-utils log format](https://github.com/linux-can/can-utils/blob/master/candump.c)
+  with six fractional timestamp digits and compact [data frames](https://github.com/linux-can/can-utils/blob/master/lib.c).
+  Three ID digits mean standard, eight mean extended. Use `#` for Classical CAN or
+  `##` followed by one flag digit (0–7, BRS/ESI and optional FDF) for CAN FD.
+  The SocketCAN encoder validates lengths and sets FDF for FD frames. An optional
+  trailing `R` or `T` describes capture direction and is ignored. RTR and CAN error
+  frames, raw DLC suffixes, CAN XL, other extra columns and drop notices are unsupported.
+- Direction uses **numeric** IDs, so standard and extended IDs with the same value
+  cannot have opposite directions. Request and response sets must be disjoint.
+  Other IDs are skipped. Isolate one 1:1 conversation per interface; interfaces can
+  interleave. `load_replay_pairs` uses FIFO per interface, not protocol correlation.
+  If A times out and B follows, FIFO alone would assign B's reply to A. The importer
+  therefore rejects a second request while one is pending and any response without
+  a pending request (including extra replies). A final unmatched request, including
+  at the record limit, is recorded but produces no replay pair. An unrelated reply
+  while a request is pending is indistinguishable from a valid one. No timeout is
+  inferred from timestamps. Replay does not model arbitration.
+  Live SocketCAN replay requires Linux; use an authorized `vcan0` test setup.
+- In Python, `import_candump_log(src, dst, request_ids={0x123}, response_ids={0x18DAF110})`
+  defaults to 50 MiB each for `max_input_bytes` and `max_output_bytes`. The positive
+  output limit counts serialized JSONL bytes including newlines. Exceeding it aborts
+  the import without replacing the destination. Other defaults are `max_records` of 100,000 and
+  `max_frame_bytes` of 65,536. Beyond the record limit, only syntax and frame validity are checked.
+  Lines over 256 bytes, blank or malformed lines and selected frames too large for the
+  configured limit (16 or 72 bytes packed) fail without replacing the output.
+- Redact and inspect authorized traces **before committing or sharing**. Rules apply
+  to data bytes, not IDs, interface names or SocketCAN headers. In candump mode each
+  regex match (including `--redact`) is zeroed in place instead of inserting the
+  rule's replacement text. Hex rules also default to zeros; explicit `replacement_hex`
+  must match the byte length of `hex_pattern`. Masking can invalidate checksums or
+  collapse requests differing only in masked bytes into one `exact_hex` key. Replay
+  matches the masked bytes, not the original secret.
+
+---
+
 ## YAML Replay Profile Example
 
 ```yaml
