@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+import weakref
 from itertools import count
 
 from virtrig._cleanup import finish_cleanup, preserve_error, spawn
@@ -141,7 +142,8 @@ class AsyncioTcpTransport(Transport):
         def accepted(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             # Register ownership synchronously. A task cancelled before its first
             # instruction cannot run a finally block to close an accepted socket.
-            if self._server is not server or not server.is_serving():
+            listener = server_ref()
+            if listener is None or self._server is not listener or not listener.is_serving():
                 writer.transport.abort()
                 return
             conn_id = f"{self._device_id}-conn-{next(self._conn_seq)}"
@@ -164,6 +166,9 @@ class AsyncioTcpTransport(Transport):
             reuse_address=reuse_address,
             start_serving=False,
         )
+        # The server owns its protocol factory. The callback must not keep
+        # that server and the entire event history alive after close.
+        server_ref = weakref.ref(server)
         self._server = server
         try:
             sockets = server.sockets

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from pathlib import Path
 from types import TracebackType
 
@@ -39,7 +40,7 @@ class SimulationEngine:
         )
         self.devices = DeviceRegistry()
         self.lifecycle = DeviceLifecycleManager(self.devices)
-        self.scenarios = ScenarioEngine(engine=self, clock=self.clock, event_bus=self.events)
+        self._scenarios: weakref.ReferenceType[ScenarioEngine] | None = None
         self._scenarios_by_name: dict[str, ScenarioConfig] = {
             s.name: s for s in self.config.scenarios
         }
@@ -52,6 +53,18 @@ class SimulationEngine:
 
         for fault_cfg in self.config.faults:
             self.faults.add_rule(fault_cfg)
+
+    @property
+    def scenarios(self) -> ScenarioEngine:
+        """Share the runner across active runs without keeping idle devices in a cycle."""
+        runner = self._scenarios() if self._scenarios is not None else None
+        if runner is None:
+            # A running scenario or a caller retaining the runner keeps its engine
+            # alive. In the other direction a strong reference retains every store
+            # (including its native lock) until a cyclic GC pass.
+            runner = ScenarioEngine(engine=self, clock=self.clock, event_bus=self.events)
+            self._scenarios = weakref.ref(runner)
+        return runner
 
     @classmethod
     def from_file(
