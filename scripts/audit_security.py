@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.metadata
 import json
 import re
 import subprocess
@@ -10,7 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts._dependency_inventory import ROOT, inventory
 
 SCAN_ROOTS = (
     "src",
@@ -40,15 +42,6 @@ SECRET_OR_PRIVATE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("Private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("AWS access key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-)
-
-RUNTIME_PACKAGES = (
-    "pydantic",
-    "pydantic-core",
-    "annotated-types",
-    "typing-extensions",
-    "PyYAML",
-    "pymodbus",
 )
 
 
@@ -86,17 +79,20 @@ def scan_files() -> list[str]:
 
 
 def audit_osv() -> tuple[int, list[str]]:
-    queries: list[dict[str, Any]] = []
-    for pkg in RUNTIME_PACKAGES:
-        version = importlib.metadata.version(pkg)
-        queries.append({"package": {"name": pkg, "ecosystem": "PyPI"}, "version": version})
-
+    packages = inventory()
+    labels = [pkg.label for pkg in packages]
+    queries: list[dict[str, Any]] = [
+        {"package": {"name": pkg.name, "ecosystem": "PyPI"}, "version": pkg.version}
+        for pkg in packages
+    ]
     payload = json.dumps({"queries": queries})
     try:
         raw = subprocess.check_output(
             [
                 "curl",
                 "-sSf",
+                "--retry",
+                "2",
                 "-X",
                 "POST",
                 "-H",
@@ -108,18 +104,18 @@ def audit_osv() -> tuple[int, list[str]]:
             text=True,
             timeout=15,
         )
-    except Exception as exc:
-        return -1, [f"OSV query skipped/failed: {exc}"]
+    except (OSError, subprocess.SubprocessError) as exc:
+        return -1, [f"OSV query failed: {exc}"]
 
-    results = json.loads(raw).get("results", [])
+    results = json.loads(raw)["results"]
     vulns_found: list[str] = []
-    for query, result in zip(queries, results, strict=True):
-        pkg = query["package"]["name"]
-        ver = query["version"]
+    for label, result in zip(labels, results, strict=True):
+        if "error" in result or result.get("next_page_token"):
+            raise ValueError(f"Incomplete OSV response for {label}")
         vulns = result.get("vulns", [])
-        print(f"  [OSV] {pkg}=={ver}: {len(vulns)} known vulnerability(ies)")
-        for v in vulns:
-            vulns_found.append(f"{pkg}=={ver}: {v.get('id', 'UNKNOWN')}")
+        print(f"  [OSV] {label}: {len(vulns)} advisory record(s)")
+        for vuln in vulns:
+            vulns_found.append(f"{label}: {vuln['id']}")
     return len(vulns_found), vulns_found
 
 
@@ -132,7 +128,7 @@ def main() -> int:
         return 1
     print("  [OK] 0 private paths or credentials found.")
 
-    print("\n2) Auditing runtime dependencies against OSV vulnerability database...")
+    print("\n2) Auditing all locked dependency groups against OSV vulnerability database...")
     vuln_count, details = audit_osv()
     if vuln_count < 0:
         for d in details:
@@ -142,7 +138,7 @@ def main() -> int:
         for d in details:
             print(f"  [FAIL] {d}")
         return 1
-    print("  [OK] 0 known vulnerabilities across all runtime dependencies.")
+    print("  [OK] No advisory matches returned for the queried versions.")
     return 0
 
 
