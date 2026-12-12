@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from virtrig import DeviceConfig, EngineConfig, FaultRuleConfig, SimulationEngine, TransportConfig
+from virtrig.cli import _finish_recording, _run_engine_async
 from virtrig.clock import ManualClock
 from virtrig.config import RequestTriggerConfig, ScenarioConfig, ScenarioStepConfig
 from virtrig.events import Event, EventBus
@@ -413,6 +414,56 @@ def test_tshark_aliases_and_transactional_output(tmp_path: Path) -> None:
     assert dst.read_bytes() == b"prior" and src.read_bytes() == b"[]"
     import_tshark_json(src, dst, device_port=502)
     assert dst.read_bytes() == b""
+
+
+def test_independent_worker_failure_does_not_attach_to_handled_error() -> None:
+    harness = SyncSimulationHarness(config("a"))
+    try:
+        raise LookupError("already handled by caller")
+    except LookupError as handled:
+        with (
+            patch.object(harness, "_join_worker", side_effect=OSError("join")),
+            pytest.raises(OSError, match="join"),
+        ):
+            harness.stop()
+        assert not hasattr(handled, "__notes__")
+
+
+@pytest.mark.parametrize("missing_scenario", [False, True])
+async def test_cli_attempts_all_cleanup_without_overwriting_primary_error(
+    tmp_path: Path, missing_scenario: bool
+) -> None:
+    source, trace = tmp_path / "sim.yaml", tmp_path / "session.jsonl"
+    source.write_text("devices: []\n", encoding="utf-8")
+    loop = asyncio.get_running_loop()
+    with (
+        patch.object(loop, "add_signal_handler") as add,
+        patch.object(
+            loop, "remove_signal_handler", side_effect=[OSError("detach"), True]
+        ) as remove,
+        patch("virtrig.cli.configure_logging"),
+        patch("virtrig.cli.attach_event_logger") as logger,
+        patch("virtrig.cli._finish_recording", wraps=_finish_recording) as finish,
+        pytest.raises(KeyError if missing_scenario else OSError) as error,
+    ):
+        await _run_engine_async(
+            str(source),
+            scenario_name="missing" if missing_scenario else None,
+            seed=None,
+            log_level="INFO",
+            json_logs=False,
+            duration=0,
+            exit_after_scenario=False,
+            record_path=str(trace),
+        )
+    assert remove.call_count == add.call_count == 2
+    logger.return_value.assert_called_once_with()
+    finish.assert_called_once()
+    assert trace.is_file() and finish.call_args.args[0]._file is None
+    if missing_scenario:
+        assert "detach" in str(error.value.__notes__)
+    else:
+        assert str(error.value) == "detach"
 
 
 def test_sync_early_worker_failure_does_not_wait_or_leak() -> None:
