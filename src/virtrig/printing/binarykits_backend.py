@@ -34,6 +34,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,8 @@ BINARYKITS_DOTNET_ENV_VAR = "VIRTRIG_BINARYKITS_DOTNET"
 _HELPER_ASSEMBLY_NAME = "VirtrigBinaryKitsHelper"
 _HELPER_PROJECT_NAME = "VirtrigBinaryKitsHelper.csproj"
 _MAX_CAPTURE_CHARS = 8192
+_MAX_CAPTURE_BYTES = _MAX_CAPTURE_CHARS * 4
+_READ_CHUNK_BYTES = 65536
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
@@ -88,6 +91,83 @@ def _truncate(text: str, limit: int = _MAX_CAPTURE_CHARS) -> str:
     if len(stripped) <= limit:
         return stripped
     return stripped[:limit] + f"... [truncated, {len(stripped)} chars total]"
+
+
+def _drain_stream(stream: Any, limit_bytes: int, sink: list[bytes]) -> int:
+    """Drain ``stream`` to EOF keeping at most ``limit_bytes``; return total bytes read."""
+    kept = 0
+    total = 0
+    while True:
+        chunk = stream.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if kept < limit_bytes:
+            take = chunk[: limit_bytes - kept]
+            sink.append(take)
+            kept += len(take)
+    return total
+
+
+def _captured_text(chunks: list[bytes], total_bytes: int) -> str:
+    data = b"".join(chunks)
+    text = data.decode("utf-8", "replace")
+    if total_bytes > len(data):
+        text += f"\n... [truncated, {total_bytes} bytes total]"
+    return text
+
+
+def _run_bounded(
+    command: list[str],
+    *,
+    env: dict[str, str],
+    timeout: float,
+    limit_bytes: int = _MAX_CAPTURE_BYTES,
+) -> tuple[int, str, str]:
+    """Run ``command`` draining both pipes concurrently under a hard byte cap.
+
+    Unlike ``subprocess.run(capture_output=True)``, which buffers a stream in
+    full before any truncation, each pipe is read in fixed-size chunks and only
+    the first ``limit_bytes`` are retained while the rest is discarded. Both
+    streams are drained concurrently so the child can never block on a full
+    pipe, and the retained memory is bounded regardless of child output.
+    """
+    proc = subprocess.Popen(
+        command,
+        shell=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    totals = {"stdout": 0, "stderr": 0}
+
+    def drain(name: str, stream: Any, sink: list[bytes]) -> None:
+        totals[name] = _drain_stream(stream, limit_bytes, sink)
+
+    threads = [
+        threading.Thread(target=drain, args=("stdout", proc.stdout, stdout_chunks), daemon=True),
+        threading.Thread(target=drain, args=("stderr", proc.stderr, stderr_chunks), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        for thread in threads:
+            thread.join()
+        raise
+    for thread in threads:
+        thread.join()
+    return (
+        returncode,
+        _captured_text(stdout_chunks, totals["stdout"]),
+        _captured_text(stderr_chunks, totals["stderr"]),
+    )
 
 
 def _repo_helper_dir() -> Path:
@@ -382,14 +462,10 @@ class BinaryKitsZplBackend:
                 include_pdf=include_pdf,
             )
             try:
-                proc = subprocess.run(
+                returncode, stdout_text, stderr_text = _run_bounded(
                     command,
-                    shell=False,
-                    capture_output=True,
-                    text=True,
                     env=_clean_subprocess_env(),
                     timeout=sec.max_render_seconds,
-                    check=False,
                 )
             except subprocess.TimeoutExpired:
                 diagnostics.append(
@@ -420,15 +496,15 @@ class BinaryKitsZplBackend:
                 )
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies
 
-            if proc.returncode != 0:
-                stderr_excerpt = _truncate(proc.stderr or "")
-                stdout_excerpt = _truncate(proc.stdout or "")
+            if returncode != 0:
+                stderr_excerpt = _truncate(stderr_text)
+                stdout_excerpt = _truncate(stdout_text)
                 excerpt = stderr_excerpt or stdout_excerpt
                 diagnostics.append(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.ERROR,
                         code="BINARYKITS_HELPER_ERROR",
-                        message=(f"BinaryKits helper exited ({proc.returncode}): {excerpt}"),
+                        message=(f"BinaryKits helper exited ({returncode}): {excerpt}"),
                     )
                 )
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies

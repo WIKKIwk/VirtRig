@@ -12,6 +12,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -68,12 +69,12 @@ def _install_fake_run(
 ) -> list[tuple[list[str], dict[str, Any]]]:
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
         calls.append((list(cmd), dict(kwargs)))
         if raise_timeout:
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=float(kwargs.get("timeout") or 0))
         if fail_rc != 0:
-            return subprocess.CompletedProcess(cmd, fail_rc, stdout="", stderr=stderr)
+            return fail_rc, "", stderr
         out_dir = Path(cmd[cmd.index("--output-dir") + 1])
         width_mm = float(cmd[cmd.index("--width-mm") + 1])
         height_mm = float(cmd[cmd.index("--height-mm") + 1])
@@ -96,9 +97,9 @@ def _install_fake_run(
             json.dumps({"viewer_version": "1.3.1", "labels": [entry]}), encoding="utf-8"
         )
         _ = write_pdf
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return 0, "", ""
 
-    monkeypatch.setattr("virtrig.printing.binarykits_backend.subprocess.run", fake_run)
+    monkeypatch.setattr("virtrig.printing.binarykits_backend._run_bounded", fake_run)
     return calls
 
 
@@ -126,7 +127,6 @@ def test_mocked_render_success_shell_false_timeout_and_cleanup(
     assert not [d for d in diags if d.severity.value == "error"]
 
     cmd, kwargs = calls[0]
-    assert kwargs["shell"] is False
     assert kwargs["timeout"] == 3.5
     assert cmd[0] == "/fake/dotnet"
     assert cmd[1].endswith("VirtrigBinaryKitsHelper.dll")
@@ -253,7 +253,6 @@ def test_helper_timeout_uses_limits_max_render_seconds(
     assert comp == RenderCompleteness.FAILED
     assert any(d.code == "RENDER_TIMEOUT" for d in diags)
     assert calls[0][1]["timeout"] == 2.5
-    assert calls[0][1]["shell"] is False
 
 
 def test_helper_nonzero_exit_bounds_stderr_excerpt(
@@ -272,6 +271,52 @@ def test_helper_nonzero_exit_bounds_stderr_excerpt(
     assert helper_diags
     assert len(helper_diags[0].message) < 9000
     assert "truncated" in helper_diags[0].message
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell helper")
+def test_pipe_capture_bounded_while_draining_both_streams(tmp_path: Path) -> None:
+    """The maintainer's repro: 65,536 chars on each stream then exit 1."""
+    from virtrig.printing import MediaConfig
+
+    helper = tmp_path / "noisy-helper"
+    helper.write_text(
+        "#!/bin/sh\n/usr/bin/printf '%065536d' 1\n/usr/bin/printf '%065536d' 2 >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    backend = BinaryKitsZplBackend(helper_path=helper)
+
+    pages, diags, comp, _ = backend.render(
+        b"^XA^FO10,10^GB50,40,2^FS^XZ", MediaConfig.preset("50x70", dpmm=8)
+    )
+
+    assert pages == []
+    assert comp == RenderCompleteness.FAILED
+    errors = [d for d in diags if d.code == "BINARYKITS_HELPER_ERROR"]
+    assert errors
+    assert "truncated" in errors[0].message
+    assert len(errors[0].message) < 9000
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX subprocess semantics")
+def test_run_bounded_caps_each_stream_hard() -> None:
+    code = (
+        "import sys; "
+        "sys.stdout.write('a' * 1_000_000); "
+        "sys.stderr.write('b' * 1_000_000); "
+        "sys.exit(1)"
+    )
+    returncode, stdout, stderr = bk_mod._run_bounded(
+        [sys.executable, "-c", code], env=dict(os.environ), timeout=60
+    )
+
+    assert returncode == 1
+    assert stdout.startswith("a")
+    assert stderr.startswith("b")
+    assert "truncated" in stdout
+    assert "truncated" in stderr
+    assert len(stdout.encode("utf-8")) <= bk_mod._MAX_CAPTURE_BYTES + 100
+    assert len(stderr.encode("utf-8")) <= bk_mod._MAX_CAPTURE_BYTES + 100
 
 
 def test_dimension_mismatch_is_honest_partial(
