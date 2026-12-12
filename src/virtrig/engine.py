@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import TracebackType
 
+from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn
 from virtrig.clock import Clock, SystemClock
 from virtrig.config import DeviceConfig, EngineConfig, FaultRuleConfig, ScenarioConfig
 from virtrig.devices.base import VirtualDevice
@@ -42,6 +44,8 @@ class SimulationEngine:
             s.name: s for s in self.config.scenarios
         }
         self._started = False
+        self._starting: asyncio.Task[dict[str, TransportAddress]] | None = None
+        self._stopping: asyncio.Task[None] | None = None
 
         for device_cfg in self.config.devices:
             self.add_device(device_cfg)
@@ -66,6 +70,8 @@ class SimulationEngine:
 
     def add_device(self, config: DeviceConfig) -> VirtualDevice:
         """Build and register a virtual device from ``DeviceConfig``."""
+        self._check_stable()
+        self.devices.check_mutable()
         device = self.components.build_device(
             config,
             faults=self.faults,
@@ -75,54 +81,116 @@ class SimulationEngine:
         self.devices.register(device)
         return device
 
+    def _check_stable(self) -> None:
+        if self._starting is not None or self._stopping is not None:
+            raise RuntimeError("Engine lifecycle transition in progress")
+
+    def _check_caller(self) -> None:
+        if self.events.in_subscriber or any(d.in_callback for d in self.devices.all()):
+            raise RuntimeError("Engine lifecycle calls from its own callbacks are unsupported")
+
     async def start(self) -> dict[str, TransportAddress]:
-        """Start all registered virtual devices and apply initial lifecycle faults."""
-        addresses = await self.lifecycle.start_all()
-        self._started = True
-        await self._sync_lifecycle_faults()
-        self.events.emit(
-            "engine.started",
-            data={"devices": {dev_id: str(addr) for dev_id, addr in addresses.items()}},
-        )
-        return addresses
+        """Share a single start. Only the initiating caller owns its cancellation."""
+        self._check_caller()
+        if self._stopping is not None:
+            raise RuntimeError("Cannot start while the engine is stopping")
+        if self._starting is not None:
+            return dict(await asyncio.shield(self._starting))
+        if self._started:
+            return {d.device_id: self.get_address(d.device_id) for d in self.devices.all()}
+        try:
+            self._starting = spawn(self._start_once())
+            return await self._starting
+        except BaseException as exc:
+            # Cancellation may arrive after the child committed but before this
+            # caller accepted its result, or before the child ran at all.
+            with preserve_error(exc):
+                if self._started:
+                    await self.stop()
+                else:
+                    await finish_cleanup(self.events.close())
+            raise
+        finally:
+            self._starting = None
+
+    async def _start_once(self) -> dict[str, TransportAddress]:
+        async def initialize() -> None:
+            await self._sync_lifecycle_faults()
+            self._started = True
+            try:
+                self.events.emit(
+                    "engine.started",
+                    data={"devices": {d.device_id: str(d.address) for d in self.devices.all()}},
+                )
+            except BaseException:
+                self._started = False
+                raise
+
+        return await self.lifecycle.start_all(initialize=initialize)
 
     async def stop(self) -> None:
-        """Stop all running devices and clean up pending event tasks."""
-        await self.lifecycle.stop_all()
-        if self._started:
-            self._started = False
-            self.events.emit("engine.stopped")
-        await self.events.close()
+        """Join one shutdown, waiting for rollback even if the caller is cancelled."""
+        self._check_caller()
+        if self._stopping is None:
+            self._stopping = spawn(self._stop_once())
+        task = self._stopping
+        try:
+            await finish_cleanup(task)
+        finally:
+            if self._stopping is task:
+                self._stopping = None
+
+    async def _stop_once(self) -> None:
+        if self._starting is not None:
+            self._starting.cancel()
+            await asyncio.gather(self._starting, return_exceptions=True)
+        was_running, self._started = self._started, False
+
+        async def close_events() -> None:
+            try:
+                if was_running:
+                    self.events.emit("engine.stopped")
+            finally:
+                await self.events.close()
+
+        await close_all(self.scenarios.stop, self.lifecycle.stop_all, close_events)
 
     async def inject_fault(self, rule: FaultRuleConfig) -> None:
         """Add or replace a fault rule and apply immediate lifecycle faults if needed."""
-        self.faults.add_rule(rule)
-        if rule.enabled and rule.kind == "unavailable":
-            targets = self._target_devices(rule.device_id)
-            for dev in targets:
-                await dev.set_available(False, disconnect_existing=True)
-                self.faults.record_lifecycle_trigger(rule, device_id=dev.device_id)
-        elif rule.enabled and rule.kind == "connection_refused":
-            targets = self._target_devices(rule.device_id)
-            for dev in targets:
-                await dev.set_refusing_connections(True)
-                self.faults.record_lifecycle_trigger(rule, device_id=dev.device_id)
+        self._check_stable()
+        async with self.lifecycle.control():
+            self.faults.add_rule(rule)
+            if rule.enabled and rule.kind == "unavailable":
+                targets = self._target_devices(rule.device_id)
+                for dev in targets:
+                    await dev.set_available(False, disconnect_existing=True)
+                    self.faults.record_lifecycle_trigger(rule, device_id=dev.device_id)
+            elif rule.enabled and rule.kind == "connection_refused":
+                targets = self._target_devices(rule.device_id)
+                for dev in targets:
+                    await dev.set_refusing_connections(True)
+                    self.faults.record_lifecycle_trigger(rule, device_id=dev.device_id)
 
     async def remove_fault(self, fault_id: str) -> bool:
         """Remove a fault rule and restore availability/listener if no blocking rule remains."""
-        removed = self.faults.remove_rule(fault_id)
-        if removed:
-            await self._sync_lifecycle_faults(restore_cleared=True)
-        return removed
+        self._check_stable()
+        async with self.lifecycle.control():
+            removed = self.faults.remove_rule(fault_id)
+            if removed:
+                await self._sync_lifecycle_faults(restore_cleared=True)
+            return removed
 
     async def clear_faults(self, *, device_id: str | None = None) -> int:
         """Clear fault rules and restore availability/listener for affected devices."""
-        count = self.faults.clear_rules(device_id=device_id)
-        await self._sync_lifecycle_faults(restore_cleared=True, target_device_id=device_id)
-        return count
+        self._check_stable()
+        async with self.lifecycle.control():
+            count = self.faults.clear_rules(device_id=device_id)
+            await self._sync_lifecycle_faults(restore_cleared=True, target_device_id=device_id)
+            return count
 
     async def run_scenario(self, scenario: str | ScenarioConfig) -> ScenarioExecutionReport:
         """Execute a named scenario from config or an explicit ``ScenarioConfig``."""
+        self._check_stable()
         if isinstance(scenario, str):
             if scenario not in self._scenarios_by_name:
                 known = ", ".join(sorted(self._scenarios_by_name)) or "(none)"
@@ -186,4 +254,5 @@ class SimulationEngine:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        await self.stop()
+        with preserve_error(exc_val):
+            await self.stop()

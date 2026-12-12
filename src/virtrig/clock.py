@@ -82,8 +82,9 @@ class ManualClock:
         try:
             await fut
         except asyncio.CancelledError:
-            if not fut.done():
-                fut.cancel()
+            # A cancelled sleeper must not retain the loop until virtual time advances.
+            self._waiters = [item for item in self._waiters if item[2] is not fut]
+            heapq.heapify(self._waiters)
             raise
 
     async def advance(self, seconds: float) -> float:

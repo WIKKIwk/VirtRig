@@ -75,6 +75,14 @@ class ProtocolAdapter(ABC):
         """
         return None
 
+    async def on_start(self, state: DeviceStateStore) -> None:
+        """Acquire session resources before accepting clients. Construction must be inert."""
+        return None
+
+    async def on_stop(self, state: DeviceStateStore) -> None:
+        """Release session resources, including any acquired by a partial on_start."""
+        return None
+
     async def on_connect(
         self,
         state: DeviceStateStore,

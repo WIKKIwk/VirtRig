@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from virtrig.clock import Clock
 from virtrig.config import (
@@ -55,9 +55,30 @@ class ScenarioEngine:
         self._engine = engine
         self._clock = clock
         self._event_bus = event_bus
+        self._runs: dict[asyncio.Task[Any], asyncio.Future[None]] = {}
 
     async def run(self, scenario: ScenarioConfig) -> ScenarioExecutionReport:
         """Run all steps, request triggers, and declarative assertions in ``scenario``."""
+        # Execute inline so first-step effects and manual-clock deadlines keep their timing.
+        caller = asyncio.current_task()
+        assert caller is not None
+        finished = asyncio.get_running_loop().create_future()
+        self._runs[caller] = finished
+        try:
+            return await self._execute(scenario)
+        finally:
+            del self._runs[caller]
+            finished.set_result(None)
+
+    async def stop(self) -> None:
+        """Cancel each active run and join only its scenario scope."""
+        runs = self._runs.copy()
+        for task in runs:
+            task.cancel()
+        if runs:
+            await asyncio.gather(*runs.values())
+
+    async def _execute(self, scenario: ScenarioConfig) -> ScenarioExecutionReport:
         if scenario.seed is not None:
             self._engine.faults.reseed(scenario.seed)
 
@@ -72,32 +93,28 @@ class ScenarioEngine:
         )
 
         triggers_fired: dict[str, int] = {t.id: 0 for t in scenario.triggers}
-        trigger_tasks: set[asyncio.Task[None]] = set()
-        unsubscribe = self._install_triggers(scenario, triggers_fired, trigger_tasks)
         executed_actions: list[str] = []
         assertions_passed = 0
 
         try:
-            for idx, step in enumerate(scenario.steps, start=1):
-                await self._execute_step(scenario.name, idx, step)
-                executed_actions.append(step.action)
-                if step.action.startswith("assert_"):
-                    assertions_passed += 1
-
-            # Wait for any triggered actions already in flight before running final assertions.
-            if trigger_tasks:
-                await asyncio.gather(*list(trigger_tasks))
-
-            for assertion in scenario.assertions:
-                self._evaluate_assertion(assertion)
-                assertions_passed += 1
-        finally:
-            unsubscribe()
-            for task in list(trigger_tasks):
-                if not task.done():
-                    task.cancel()
-            if trigger_tasks:
-                await asyncio.gather(*list(trigger_tasks), return_exceptions=True)
+            async with asyncio.TaskGroup() as triggers:
+                unsubscribe = self._install_triggers(scenario, triggers_fired, triggers)
+                try:
+                    for idx, step in enumerate(scenario.steps, start=1):
+                        await self._execute_step(scenario.name, idx, step)
+                        executed_actions.append(step.action)
+                        if step.action.startswith("assert_"):
+                            assertions_passed += 1
+                finally:
+                    unsubscribe()
+        except BaseExceptionGroup as group:
+            # Preserve the existing public exception type for a single failed step.
+            if len(group.exceptions) == 1:
+                raise group.exceptions[0] from None
+            raise
+        for assertion in scenario.assertions:
+            self._evaluate_assertion(assertion)
+            assertions_passed += 1
 
         finished_at = self._clock.now()
         self._event_bus.emit(
@@ -124,7 +141,7 @@ class ScenarioEngine:
         self,
         scenario: ScenarioConfig,
         triggers_fired: dict[str, int],
-        trigger_tasks: set[asyncio.Task[None]],
+        trigger_tasks: asyncio.TaskGroup,
     ) -> Callable[[], None]:
         if not scenario.triggers:
             return lambda: None
@@ -177,10 +194,7 @@ class ScenarioEngine:
                         data={"trigger_id": trig.id, "request_number": req_num},
                     )
                 if trig.actions:
-                    loop = asyncio.get_running_loop()
-                    task = loop.create_task(self._run_trigger_actions(scenario.name, trig))
-                    trigger_tasks.add(task)
-                    task.add_done_callback(trigger_tasks.discard)
+                    trigger_tasks.create_task(self._run_trigger_actions(scenario.name, trig))
 
         return self._event_bus.subscribe(_on_event)
 

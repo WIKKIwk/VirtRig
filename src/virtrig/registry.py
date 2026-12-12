@@ -245,13 +245,23 @@ class DeviceRegistry:
 
     def __init__(self) -> None:
         self._devices: dict[str, VirtualDevice] = {}
+        self._changing = False
+
+    def check_mutable(self) -> None:
+        if self._changing:
+            raise RuntimeError("Cannot change device registration during a lifecycle operation")
 
     def register(self, device: VirtualDevice) -> None:
+        self.check_mutable()
         if device.device_id in self._devices:
             raise ValueError(f"Device {device.device_id!r} is already registered")
         self._devices[device.device_id] = device
 
     def unregister(self, device_id: str) -> VirtualDevice | None:
+        self.check_mutable()
+        device = self._devices.get(device_id)
+        if device is not None and device.needs_cleanup:
+            raise RuntimeError(f"Stop device {device_id!r} before unregistering it")
         return self._devices.pop(device_id, None)
 
     def get(self, device_id: str) -> VirtualDevice:

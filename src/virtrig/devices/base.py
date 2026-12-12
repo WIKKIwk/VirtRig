@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Iterator
+from typing import Any
 
+from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn
 from virtrig.clock import Clock, SystemClock
 from virtrig.config import FaultRuleConfig
 from virtrig.events import EventBus
@@ -46,6 +49,10 @@ class VirtualDevice:
         self._event_bus = event_bus
         self._request_counter = 0
         self._running = False
+        self._transition = asyncio.Lock()
+        self._owns_protocol = False
+        self._owns_transport = False
+        self._callback_tasks: set[asyncio.Task[Any]] = set()
         self._stream_tasks: dict[str, asyncio.Task[None]] = {}
 
     @property
@@ -68,30 +75,81 @@ class VirtualDevice:
     def request_count(self) -> int:
         return self._request_counter
 
+    @property
+    def needs_cleanup(self) -> bool:
+        return self._owns_protocol or self._owns_transport
+
+    @property
+    def in_callback(self) -> bool:
+        task = asyncio.current_task()
+        return task in self._callback_tasks or task in self._stream_tasks.values()
+
+    @contextlib.contextmanager
+    def _callback(self) -> Iterator[None]:
+        task = asyncio.current_task()
+        assert task is not None
+        self._callback_tasks.add(task)
+        try:
+            yield
+        finally:
+            self._callback_tasks.discard(task)
+
     async def start(self) -> TransportAddress:
-        """Start the underlying transport and emit a device.started event."""
-        addr = await self.transport.start(self._handle_connection)
-        self._running = True
-        if self._event_bus is not None:
-            self._event_bus.emit(
-                "device.started",
-                device_id=self.device_id,
-                data={
-                    "address": str(addr),
-                    "protocol": self.protocol.protocol_name,
-                    "available": self.transport.available,
-                },
-            )
-        return addr
+        """Acquire the protocol and transport as one transaction."""
+        if self.in_callback or self._transition.locked():
+            raise RuntimeError(f"Device {self.device_id!r} is in a lifecycle transition")
+        async with self._transition:
+            if self._running and self.address is not None:
+                return self.address
+            if self.needs_cleanup or self.transport.address is not None:
+                raise RuntimeError(f"Device {self.device_id!r} still has active resources")
+            try:
+                self._owns_protocol = True
+                with self._callback():
+                    await self.protocol.on_start(self.state)
+                self._owns_transport = True
+                addr = await self.transport.start(self._handle_connection)
+                self._running = True
+                if self._event_bus is not None:
+                    self._event_bus.emit(
+                        "device.started",
+                        device_id=self.device_id,
+                        data={
+                            "address": str(addr),
+                            "protocol": self.protocol.protocol_name,
+                            "available": self.transport.available,
+                        },
+                    )
+                return addr
+            except BaseException as exc:
+                with preserve_error(exc):
+                    await finish_cleanup(self._shutdown())
+                raise
 
     async def stop(self) -> None:
-        """Stop all stream tasks, stop the transport, and emit device.stopped."""
-        await self._cancel_all_streams()
-        await self.transport.stop()
-        if self._running:
-            self._running = False
-            if self._event_bus is not None:
-                self._event_bus.emit("device.stopped", device_id=self.device_id)
+        """Stop accepting work and drain the resources acquired by this device."""
+        if self.in_callback or self._transition.locked():
+            raise RuntimeError(f"Device {self.device_id!r} is in a lifecycle transition")
+        async with self._transition:
+            if self.needs_cleanup:
+                await finish_cleanup(self._shutdown())
+
+    async def _shutdown(self) -> None:
+        running, self._running = self._running, False
+        await close_all(self._stop_transport, self._cancel_all_streams, self._stop_protocol)
+        if running and self._event_bus is not None:
+            self._event_bus.emit("device.stopped", device_id=self.device_id)
+
+    async def _stop_transport(self) -> None:
+        if self._owns_transport:
+            await self.transport.stop()
+            self._owns_transport = False
+
+    async def _stop_protocol(self) -> None:
+        if self._owns_protocol:
+            with self._callback():
+                await self.protocol.on_stop(self.state)
+            self._owns_protocol = False
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
         if not available and disconnect_existing:
@@ -131,6 +189,10 @@ class VirtualDevice:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _handle_connection(self, conn: ClientConnection) -> None:
+        with self._callback():
+            await self._serve_connection(conn)
+
+    async def _serve_connection(self, conn: ClientConnection) -> None:
         ctx = ConnectionContext(
             connection_id=conn.connection_id,
             device_id=self.device_id,
@@ -205,9 +267,11 @@ class VirtualDevice:
         except (ConnectionError, OSError):
             pass
         finally:
-            await self._cancel_stream(conn.connection_id)
-            await self.protocol.on_disconnect(self.state, ctx)
-            await conn.close(abrupt=False)
+            await close_all(
+                lambda: self._cancel_stream(conn.connection_id),
+                lambda: self.protocol.on_disconnect(self.state, ctx),
+                lambda: conn.close(abrupt=False),
+            )
             if self._event_bus is not None:
                 self._event_bus.emit(
                     "connection.closed",
@@ -308,7 +372,7 @@ class VirtualDevice:
             and not response.close_connection
         ):
             interval_ms = response.stream_interval_ms or 100.0
-            stream_task = asyncio.create_task(
+            stream_task = spawn(
                 self._run_stream(
                     conn,
                     response.start_stream,
