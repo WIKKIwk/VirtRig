@@ -44,6 +44,7 @@ from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
 from virtrig.transport.socketcan import (
     CAN_EFF_MASK,
+    CAN_ERR_FLAG,
     CANFD_BRS,
     CANFD_ESI,
     CanFrame,
@@ -105,8 +106,8 @@ class RedactionRule(BaseModel):
                 raise ValueError(f"Invalid replacement_hex: {exc}") from exc
         return self
 
-    def apply(self, raw: bytes) -> tuple[bytes, bool]:
-        """Apply this rule to ``raw`` bytes, returning ``(redacted_bytes, changed)``."""
+    def apply(self, raw: bytes, *, preserve_length: bool = False) -> tuple[bytes, bool]:
+        """Return (redacted_bytes, changed). Fixed-size frames mask regex spans with zeros."""
         changed = False
         current = raw
 
@@ -117,14 +118,18 @@ class RedactionRule(BaseModel):
                 if self.replacement_hex is not None
                 else b"\x00" * len(target)
             )
+            if preserve_length and len(repl) != len(target):
+                raise ValueError("replacement_hex must have the same byte length as hex_pattern")
             if target in current:
                 current = current.replace(target, repl)
                 changed = True
 
         if self.pattern is not None:
             pat_bytes = self.pattern.encode("utf-8")
-            repl_bytes = self.replacement.encode("utf-8")
-            replaced, count = re.subn(pat_bytes, repl_bytes, current)
+            if preserve_length:
+                replaced, count = re.subn(pat_bytes, lambda m: bytes(len(m[0])), current)
+            else:
+                replaced, count = re.subn(pat_bytes, self.replacement.encode("utf-8"), current)
             if count > 0:
                 current = replaced
                 changed = True
@@ -812,7 +817,8 @@ def import_tshark_json(
 
 _CANDUMP_LINE = re.compile(
     rb"\(([0-9]{1,19})\.([0-9]{6})\)[ \t]+([!-~]{1,15})[ \t]+"
-    rb"([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#(?:#([0-7]))?((?:[0-9A-Fa-f]{2}){0,64})"
+    rb"([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#(?:(R[0-9]?)|(?:#([0-7]))?((?:[0-9A-Fa-f]{2}){0,64}))"
+    rb"(?:[ \t]+[RT])?"
 )
 
 
@@ -820,10 +826,15 @@ def _parse_candump_line(line: bytes) -> tuple[int, str, CanFrame]:
     match = _CANDUMP_LINE.fullmatch(line)
     if match is None:
         raise ValueError("expected (epoch.usec) interface ID#data or ID##flagsdata")
-    seconds, micros, interface, identifier, flag_digit, payload = match.groups()
+    seconds, micros, interface, identifier, rtr, flag_digit, payload = match.groups()
+    arbitration_id = int(identifier, 16)
+    if arbitration_id & CAN_ERR_FLAG:
+        raise ValueError("unsupported CAN error frame")
+    if rtr is not None:
+        raise ValueError("unsupported RTR frame")
     flags = int(flag_digit or b"0", 16)
     frame = CanFrame(
-        arbitration_id=int(identifier, 16),
+        arbitration_id=arbitration_id,
         data=bytes.fromhex(payload.decode("ascii")),
         is_extended=len(identifier) == 8,
         is_fd=flag_digit is not None,
@@ -842,6 +853,7 @@ def import_candump_log(
     device_id: str = "imported-device",
     redaction_rules: Sequence[RedactionRule] = (),
     max_input_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_output_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_records: int = DEFAULT_MAX_RECORDS,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
 ) -> ImportTraceReport:
@@ -852,8 +864,13 @@ def import_candump_log(
     """
     if not request_ids or not response_ids or not request_ids.isdisjoint(response_ids):
         raise ValueError("request_ids and response_ids must be nonempty and disjoint")
-    if any(not 0 <= value <= CAN_EFF_MASK for value in request_ids | response_ids):
+    if any(
+        type(value) is not int or not 0 <= value <= CAN_EFF_MASK
+        for value in request_ids | response_ids
+    ):
         raise ValueError("CAN arbitration IDs must be in 0..0x1FFFFFFF")
+    if type(max_output_bytes) is not int or max_output_bytes < 1:
+        raise ValueError("max_output_bytes must be a positive integer")
     if min(max_records, max_input_bytes, max_frame_bytes) < 0:
         raise ValueError("Capture limits must be nonnegative")
 
@@ -864,10 +881,11 @@ def import_candump_log(
         raise ValueError("Input and output must be different files")
     dst.parent.mkdir(parents=True, exist_ok=True)
     first_us: int | None = None
-    seq = skipped = redacted_count = consumed = 0
+    pending: set[str] = set()
+    seq = skipped = redacted_count = consumed = written = 0
     with TemporaryDirectory(dir=dst.parent) as staging:
         temp = Path(staging) / "trace.jsonl"
-        with src.open("rb") as source, temp.open("w", encoding="utf-8") as output:
+        with src.open("rb") as source, temp.open("wb") as output:
             # Even a maximal FD line fits comfortably within 256 bytes.
             for line_no, line in enumerate(iter(lambda: source.readline(257), b""), 1):
                 consumed += len(line)
@@ -892,15 +910,22 @@ def import_candump_log(
                         f"candump line {line_no} exceeds max_frame_bytes ({max_frame_bytes})"
                     )
 
+                # Without correlation metadata, a second request can shift every later pair.
+                is_request = frame.arbitration_id in request_ids
+                if is_request:
+                    if interface in pending:
+                        raise ValueError(f"candump line {line_no}: previous unmatched request")
+                    pending.add(interface)
+                elif interface not in pending:
+                    raise ValueError(f"candump line {line_no}: unsolicited response")
+                else:
+                    pending.remove(interface)
+
                 data = frame.data
                 redacted = False
                 for rule in redaction_rules:
-                    data, changed = rule.apply(data)
+                    data, changed = rule.apply(data, preserve_length=True)
                     redacted |= changed
-                    if len(data) != len(frame.data):
-                        # Never truncate a replacement or change the frame's data length.
-                        data = bytes(len(frame.data))
-                        break
                 if redacted:
                     raw = encode_can_frame(replace(frame, data=data))
                     redacted_count += 1
@@ -911,9 +936,7 @@ def import_candump_log(
                     "schema_version": TRACE_SCHEMA_VERSION,
                     "seq": seq,
                     "relative_ms": max(0, timestamp - first_us) / 1000,
-                    "kind": "frame.received"
-                    if frame.arbitration_id in request_ids
-                    else "frame.sent",
+                    "kind": "frame.received" if is_request else "frame.sent",
                     "device_id": device_id,
                     "connection_id": f"{device_id}-{interface}",
                     "bytes": len(raw),
@@ -921,7 +944,11 @@ def import_candump_log(
                     "preview": _ascii_preview(raw),
                     "redacted": redacted,
                 }
-                output.write(json.dumps(record) + "\n")
+                encoded = (json.dumps(record) + "\n").encode("utf-8")
+                if written + len(encoded) > max_output_bytes:
+                    raise ValueError(f"Output trace exceeds max_output_bytes ({max_output_bytes})")
+                output.write(encoded)
+                written += len(encoded)
         # Do not expose the imported trace through a permissive default umask.
         temp.chmod(0o600)
         temp.replace(dst)

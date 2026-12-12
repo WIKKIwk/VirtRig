@@ -562,7 +562,7 @@ def test_candump_replay_pairs(tmp_path: Path) -> None:
     src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
     src.write_bytes(
         b"(1700000000.999999)  vcan0 123#1122\r\n"
-        b"(1700000001.000000) vcan1 18DAF110#00\n"
+        b"(1700000001.000000) vcan1 123#00\n"
         b"(1700000001.000001) vcan0 455#\n"
         b"(1700000001.000002) vcan0 18daf110##7" + b"12" * 64 + b"\n"
         b"(1700000001.002000) vcan0 00000123#\n"
@@ -595,6 +595,8 @@ def test_candump_replay_pairs(tmp_path: Path) -> None:
     "line",
     [
         b"bad timestamp",
+        b"\n",
+        b"(1.000000) can0 123#AA X",
         b"(1.000000) can0 123#" + b" " * 256,
         b"(1.000000) can0 800#",
         b"(1.000000) can0 20000000#00",
@@ -627,6 +629,8 @@ def test_candump_limits_and_redaction(tmp_path: Path) -> None:
         import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124}, max_frame_bytes=71)
     with pytest.raises(ValueError, match="disjoint"):
         import_candump_log(src, dst, request_ids={1}, response_ids={1})
+    with pytest.raises(ValueError, match="CAN arbitration IDs"):
+        import_candump_log(src, dst, request_ids={True}, response_ids={0x124})
     report = import_candump_log(
         src,
         dst,
@@ -648,7 +652,10 @@ def test_candump_limits_and_redaction(tmp_path: Path) -> None:
 
 def test_candump_cli(tmp_path: Path) -> None:
     src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
-    src.write_bytes(b"(1.000000) can0 123#534543524554\n(1.100000) can0 124#01\n")
+    src.write_bytes(
+        b"(1.000000) can0 123#22F1534543524554\n(1.100000) can0 124#01\n"
+        b"(2.000000) can0 123#2EF1534543524554\n(2.100000) can0 124#02\n"
+    )
     args = ["import-trace", str(src), "-o", str(dst)]
     with pytest.raises(SystemExit):
         cli_main(args)
@@ -672,7 +679,99 @@ def test_candump_cli(tmp_path: Path) -> None:
         )
         == 0
     )
-    [(request, response)] = load_replay_pairs(dst)
-    assert decode_can_frame(request) == CanFrame(0x123, bytes(6))
-    assert decode_can_frame(response) == CanFrame(0x124, b"\x01")
-    assert "SECRET" not in dst.read_text()
+    [(first, first_reply), (second, second_reply)] = load_replay_pairs(dst)
+    assert decode_can_frame(first) == CanFrame(0x123, b"\x22\xf1" + bytes(6))
+    assert decode_can_frame(second) == CanFrame(0x123, b"\x2e\xf1" + bytes(6))
+    assert decode_can_frame(first_reply) == CanFrame(0x124, b"\x01")
+    assert decode_can_frame(second_reply) == CanFrame(0x124, b"\x02")
+    assert "SECRET" not in dst.read_text() and "534543524554" not in dst.read_text()
+
+
+def test_candump_output_byte_limit(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_bytes(b"(1.000000) a 123##0\n(1.001000) a 124##0\n")
+    import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124})
+    expected = dst.read_bytes()
+    assert len(expected.splitlines()) == 2
+    dst.write_bytes(b"previous trace")
+    for limit in (0, -1, len(expected) - 1):
+        with pytest.raises(ValueError, match="max_output_bytes"):
+            import_candump_log(
+                src, dst, request_ids={0x123}, response_ids={0x124}, max_output_bytes=limit
+            )
+        assert dst.read_bytes() == b"previous trace"
+        assert set(tmp_path.iterdir()) == {src, dst}
+
+    import_candump_log(
+        src, dst, request_ids={0x123}, response_ids={0x124}, max_output_bytes=len(expected)
+    )
+    assert dst.read_bytes() == expected
+
+
+def test_candump_mask_spans(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_bytes(b"(1.000000) a 123##0FF41414241EE\n(1.001000) a 124#00\n")
+    dst.write_text("previous trace")
+    with pytest.raises(ValueError, match=r"replacement_hex.*length"):
+        import_candump_log(
+            src,
+            dst,
+            request_ids={0x123},
+            response_ids={0x124},
+            redaction_rules=[RedactionRule(hex_pattern="4141", replacement_hex="00")],
+        )
+    assert dst.read_text() == "previous trace"
+    import_candump_log(
+        src,
+        dst,
+        request_ids={0x123},
+        response_ids={0x124},
+        redaction_rules=[RedactionRule(pattern="A+")],
+    )
+    [(request, _)] = load_replay_pairs(dst)
+    assert decode_can_frame(request) == CanFrame(0x123, b"\xff\x00\x00B\x00\xee", is_fd=True)
+
+
+@pytest.mark.parametrize(
+    ("frame", "reason"),
+    [("123#R", "RTR"), ("123#R4 T", "RTR"), ("20000004#0000000000000000", "CAN error")],
+)
+def test_candump_unsupported_frame(tmp_path: Path, frame: str, reason: str) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_text(f"(1.000000) vcan0 {frame}\n")
+    with pytest.raises(ValueError, match=f"line 1: unsupported {reason} frame"):
+        import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124})
+    assert not dst.exists()
+
+
+@pytest.mark.parametrize(
+    ("frames", "reason"),
+    [
+        (["123#01", "123#02", "124#BB"], "line 2: .*unmatched request"),
+        (["124#AA"], "line 1: .*unsolicited response"),
+        (["123#01", "124#AA", "124#BB"], "line 3: .*unsolicited response"),
+    ],
+)
+def test_candump_ambiguous_pairs(tmp_path: Path, frames: list[str], reason: str) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    src.write_text("".join(f"({i}.000000) vcan0 {frame}\n" for i, frame in enumerate(frames)))
+    dst.write_text("previous trace")
+    with pytest.raises(ValueError, match=reason):
+        import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124})
+    assert dst.read_text() == "previous trace"
+    assert set(tmp_path.iterdir()) == {src, dst}
+
+
+def test_candump_interleaved_interfaces(tmp_path: Path) -> None:
+    src, dst = tmp_path / "capture.log", tmp_path / "trace.jsonl"
+    # CanutilsLogWriter-style R/T columns describe capture direction, not protocol roles.
+    src.write_bytes(
+        b"(1700000000.100000) vcan0 123#1122 R\n"
+        b"(1700000000.110000) vcan1 123#33 T\n"
+        b"(1700000000.120000) vcan1 124#BB R\n"
+        b"(1700000000.130000) vcan0 124##0AA T\n"
+    )
+    import_candump_log(src, dst, request_ids={0x123}, response_ids={0x124})
+    assert [
+        (decode_can_frame(q).data, decode_can_frame(r).data) for q, r in load_replay_pairs(dst)
+    ] == [(b"\x33", b"\xbb"), (b"\x11\x22", b"\xaa")]
