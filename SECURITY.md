@@ -1,11 +1,21 @@
 # Security Policy
 
-## Supported Versions
+## Release channels and security reports
 
-| Version | Supported |
-| :--- | :--- |
-| `0.3.x` (Release Candidate / `main`) | Yes |
-| `< 0.3.0` | No (upgrade to latest) |
+Please report suspected vulnerabilities privately. Include the exact package
+version, or the commit ID for a source checkout.
+
+| Channel | Version at the December 2026 review | Where to reproduce |
+| --- | --- | --- |
+| Stable | [0.6.0](https://pypi.org/project/virtrig/0.6.0/) | Default PyPI installation |
+| Pre-release | [0.7.0rc2](https://pypi.org/project/virtrig/0.7.0rc2/) | Explicit opt-in |
+| Development | `main` | A checkout identified by its commit ID |
+
+The earlier policy listed `0.3.x` as supported and versions below `0.3.0`
+as unsupported. Those entries do not identify the current release candidate.
+The release channels above describe available builds. A revised backport window
+requires a separate maintainer decision. Reports for older versions should
+include the result of retesting on a current build when possible.
 
 ## Threat Model & Safe Deployment
 
@@ -17,10 +27,11 @@ VirtRig is a **local development and CI testing simulator**. It binds local loop
 
 ## Dependency & Vulnerability Hygiene
 
-Runtime dependencies are minimal and audited for both license compatibility (`scripts/audit_licenses.py`) and known vulnerabilities (OSV database):
-- `pydantic` (MIT)
-- `PyYAML` (MIT)
-- `pymodbus` (BSD-3-Clause)
+The three direct runtime requirements are `pydantic`, `PyYAML` and `pymodbus`.
+The [supply-chain audit](docs/audits/SUPPLY_CHAIN_AUDIT.md) describes locked
+transitive dependencies, optional printing and IPP packages, build and development
+tools, Action pins, license notices and the separate third-party test environments.
+Recheck the resolved versions for your own deployment.
 
 ## Reporting a Vulnerability
 
