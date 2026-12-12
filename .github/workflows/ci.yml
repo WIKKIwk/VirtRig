@@ -14,18 +14,23 @@ jobs:
     name: Lint & Typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        run: uv sync --dev --python 3.12
+        run: uv sync --locked --dev --python 3.12
       - name: Ruff lint
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
       - name: Ruff format check
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
       - name: Mypy typecheck
-        run: uv run mypy src tests
+        run: uv run --no-sync mypy src tests
 
   test:
     name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
@@ -36,14 +41,19 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
       - name: Install Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
       - name: Install dependencies
-        run: uv sync --dev --python ${{ matrix.python-version }}
+        run: uv sync --locked --dev --python ${{ matrix.python-version }}
       - name: Run pytest (unit + real network integration + cleanup)
-        run: uv run pytest -v
+        run: uv run --no-sync pytest -v
 
   test-printing-extra:
     name: Test Optional Printing Extras (${{ matrix.os }} / Python 3.12)
@@ -53,8 +63,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
       - name: Install Python 3.12
         run: uv python install 3.12
       - name: Install upstream CUPS IPP tools & disposable CUPS/Avahi on Linux
@@ -64,51 +79,64 @@ jobs:
           sudo apt-get install -y --no-install-recommends cups cups-bsd cups-client cups-ipp-utils avahi-daemon avahi-utils
           sudo systemctl start avahi-daemon || true
           sudo systemctl start cups
-          sudo usermod -aG lpadmin "$USER"
+      - name: Allow disposable queue management on reviewed main only
+        if: runner.os == 'Linux' && github.event_name == 'push'
+        run: sudo usermod -aG lpadmin "$USER"
       - name: Install dev + optional printing & IPP dependencies
-        run: uv sync --dev --extra printing --extra printing-ipp --python 3.12
-      - name: Run Virtual Printing Lab (ZPL, ESC/POS, IPP, Fidelity & Security) tests
-        run: |
-          uv run pytest tests/test_virtual_printing.py tests/test_ipp_virtual_printing.py tests/test_printing_reliability_and_security.py tests/test_native_os_printing.py tests/test_printing_fidelity_and_inspector.py -v
+        run: uv sync --locked --dev --extra printing --extra printing-ipp --python 3.12
+      - name: Discover the complete test suite with printing and IPP enabled
+        run: uv run --no-sync pytest -v
       - name: Run disposable Linux CUPS L2 & Avahi L3 integration tests
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name == 'push'
         run: |
-          sg lpadmin -c "VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 VIRTRIG_ALLOW_DISPOSABLE_MDNS_L3=1 uv run pytest tests/test_native_os_printing.py -v"
+          sg lpadmin -c "VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 VIRTRIG_ALLOW_DISPOSABLE_MDNS_L3=1 uv run --no-sync pytest tests/test_native_os_printing.py -v"
       - name: Run disposable macOS CUPS L2 integration tests
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name == 'push'
         run: |
-          VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 uv run pytest tests/test_native_os_printing.py -v
+          VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 uv run --no-sync pytest tests/test_native_os_printing.py -v
       - name: Run synthetic industrial & IPP workflow demos
         run: |
-          uv run python examples/printing/erp_label_demo.py --dpi 203
-          uv run python examples/printing/pos_receipt_demo.py
-          uv run python examples/printing/ipp_document_workflow.py
+          uv run --no-sync python examples/printing/erp_label_demo.py --dpi 203
+          uv run --no-sync python examples/printing/pos_receipt_demo.py
+          uv run --no-sync python examples/printing/ipp_document_workflow.py
 
   dependency-license-audit:
     name: Dependency & License Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
       - name: Set up Python 3.12
         run: uv python install 3.12
-      - name: Install dependencies
-        run: uv sync --dev --python 3.12
-      - name: Audit runtime dependency licenses and security
+      - name: Install all locked Python groups
+        run: uv sync --locked --all-groups --all-extras --python 3.12
+      - name: Audit locked dependencies, license declarations and workflow references
         run: |
-          uv run python scripts/audit_licenses.py
-          uv run python scripts/audit_security.py
+          uv run --no-sync python scripts/audit_licenses.py
+          uv run --no-sync python scripts/audit_security.py
 
   package-build:
     name: Build & Clean Install Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Build wheel and sdist
-        run: uv build --python 3.12
+        run: |
+          uv sync --locked --only-group build --python 3.12
+          uv build --no-build-isolation --python .venv/bin/python
       - name: Verify clean wheel install and CLI
         run: |
           uv venv /tmp/virtrig-ci-clean --python 3.12
@@ -122,7 +150,9 @@ jobs:
     name: Docker Build & Container Smoke Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Docker image
         run: docker build -t virtrig:ci-smoke .
       - name: Verify CLI commands inside container

@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -78,6 +80,29 @@ def scan_files() -> list[str]:
     return findings
 
 
+def action_pins(directory: Path) -> set[tuple[str, str]]:
+    """Validate third-party actions and reusable workflows before querying OSV."""
+    pins: set[tuple[str, str]] = set()
+    for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job in workflow["jobs"].values():
+            for step in (job, *job.get("steps", [])):
+                ref = step.get("uses")
+                if not ref or ref.startswith("./"):
+                    continue
+                match = re.fullmatch(r"([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@([0-9a-f]{40})", ref)
+                if match is None:
+                    raise ValueError(f"{path.name}: need a full commit SHA for {ref}")
+                action, sha = match.groups()
+                if (
+                    action.lower() == "actions/checkout"
+                    and step.get("with", {}).get("persist-credentials") is not False
+                ):
+                    raise ValueError(f"{path.name}: disable checkout credential persistence")
+                pins.add((action, sha))
+    return pins
+
+
 def audit_osv() -> tuple[int, list[str]]:
     packages = inventory()
     labels = [pkg.label for pkg in packages]
@@ -85,6 +110,15 @@ def audit_osv() -> tuple[int, list[str]]:
         {"package": {"name": pkg.name, "ecosystem": "PyPI"}, "version": pkg.version}
         for pkg in packages
     ]
+    workflows = ROOT / ".github" / "workflows"
+    pins = action_pins(workflows)
+    if not pins:
+        if (ROOT / ".git").exists() or workflows.exists():
+            raise ValueError("Missing GitHub Actions inventory")
+        print("  Source distribution without workflows. Action pins require a checkout.")
+    for action, sha in sorted(pins):
+        labels.append(f"{action}@{sha} [workflow]")
+        queries.append({"commit": sha})
     payload = json.dumps({"queries": queries})
     try:
         raw = subprocess.check_output(
@@ -128,7 +162,7 @@ def main() -> int:
         return 1
     print("  [OK] 0 private paths or credentials found.")
 
-    print("\n2) Auditing all locked dependency groups against OSV vulnerability database...")
+    print("\n2) Querying OSV for locked dependencies and workflow commits...")
     vuln_count, details = audit_osv()
     if vuln_count < 0:
         for d in details:
