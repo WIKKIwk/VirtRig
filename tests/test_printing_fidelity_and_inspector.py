@@ -281,7 +281,7 @@ class TestSyntheticIndustrialLabelWorkloads:
             "^XA^CI28\n"
             "^FO12,12^GB376,536,3,B^FS\n"
             "^FO12,12^GB376,48,48,B^FS\n"
-            "^FO24,24^FR^A0N,22,20^FDSYNTHETIC INDUSTRIAL PRODUCT^FS\n"
+            "^FO24,26^FR^A0N,18,16^FDSYNTHETIC INDUSTRIAL LABEL^FS\n"
             + self._synthetic_logo_gf(352, 72)
             + "\n"
             "^FO24,72^A0N,20,20^FDSKU: SYN-VALVE-042^FS\n"
@@ -313,7 +313,7 @@ class TestSyntheticIndustrialLabelWorkloads:
             b"^BY2,2,56\n"
             b"^FO22,68^BEN,56,Y,N^FD5901234123457^FS\n"
             b"^FO22,154^BXN,4,200^FDSYN-BIN-A14^FS\n"
-            b"^FO188,168^A0N,14,14^FD40x30mm 8dpmm^FS\n"
+            b"^FO180,168^A0N,12,11^FD40x30 8dpmm^FS\n"
             b"^XZ\n"
         )
         pages, diags, comp, _ = PillowZplBackend().render(zpl, media)
