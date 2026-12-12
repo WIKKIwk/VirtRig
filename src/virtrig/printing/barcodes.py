@@ -10,9 +10,27 @@ from __future__ import annotations
 from io import BytesIO
 from typing import Any
 
-from virtrig.printing.models import DecodedBarcode
+from virtrig.printing.media import DEFAULT_MAX_PIXELS
+from virtrig.printing.models import DecodedBarcode, DiagnosticSeverity, RenderDiagnostic
 
 INSTALL_HINT = "Install optional printing support with: pip install 'virtrig[printing]'"
+
+
+class RasterLimitError(ValueError):
+    """A requested raster exceeds the caller's preallocation limit."""
+
+    def diagnostic(self, command: str) -> RenderDiagnostic:
+        return RenderDiagnostic(
+            severity=DiagnosticSeverity.ERROR,
+            code="RASTER_TOO_LARGE",
+            command=command,
+            message=str(self),
+        )
+
+
+def check_raster(width: int, height: int, max_pixels: int) -> None:
+    if width < 1 or height < 1 or width * height > max_pixels:
+        raise RasterLimitError(f"Raster {width}x{height} outside max_pixels ({max_pixels}).")
 
 
 def require_printing_extras() -> tuple[Any, Any, Any, Any]:
@@ -36,6 +54,7 @@ def render_1d_barcode(
     module_width: int = 2,
     height_px: int = 60,
     quiet_zone_px: int = 10,
+    max_pixels: int = DEFAULT_MAX_PIXELS,
 ) -> Any:
     """Render a crisp 1D barcode (code128, code39, ean13, upca) as an ``L`` PIL Image.
 
@@ -75,6 +94,7 @@ def render_1d_barcode(
     qz = 0 if int(quiet_zone_px) <= 0 else max(mod * 4, int(quiet_zone_px))
 
     width_px = len(bits) * mod + 2 * qz
+    check_raster(width_px, bar_h, max_pixels)
     img = image_mod.new("L", (width_px, bar_h), 255)
     pixels = img.load()
     for idx, bit in enumerate(bits):
@@ -91,14 +111,19 @@ def render_qr_code(
     *,
     scale: int = 4,
     error_correction: str = "M",
-    border_modules: int = 2,
+    border_modules: int = 4,
+    max_pixels: int = DEFAULT_MAX_PIXELS,
 ) -> Any:
     """Render an ISO/IEC 18004 QR code via ``segno`` (BSD-3-Clause) as an ``L`` PIL Image."""
     image_mod, _, segno_mod, _ = require_printing_extras()
     ecc = error_correction.lower() if error_correction.upper() in ("L", "M", "Q", "H") else "m"
-    qr = segno_mod.make(data, error=ecc)
+    qr = segno_mod.make(data, error=ecc, micro=False)
+    scale = max(1, int(scale))
+    border = max(4, int(border_modules))
+    width, height = qr.symbol_size(scale=scale, border=border)
+    check_raster(width, height, max_pixels)
     buf = BytesIO()
-    qr.save(buf, kind="png", scale=max(1, int(scale)), border=max(1, int(border_modules)))
+    qr.save(buf, kind="png", scale=scale, border=border)
     buf.seek(0)
     return image_mod.open(buf).convert("L")
 
@@ -108,13 +133,19 @@ def render_datamatrix(
     *,
     scale: int = 4,
     quiet_zone_px: int = 8,
+    max_pixels: int = DEFAULT_MAX_PIXELS,
 ) -> Any:
     """Render a Data Matrix 2D symbol via ``zxing-cpp`` (Apache-2.0) as an ``L`` PIL Image."""
     image_mod, _, _, zxing_mod = require_printing_extras()
     bc = zxing_mod.create_barcode(data, zxing_mod.BarcodeFormat.DataMatrix)
-    arr = zxing_mod.write_barcode_to_image(bc, scale=max(2, int(scale)))
-    raw_img = image_mod.fromarray(arr).convert("L")
+    # Generated symbols have inclusive module coordinates and the ZXing
+    # renderer adds one quiet module to each edge, including rectangular codes.
+    scale = max(2, int(scale))
     qz = max(4, int(quiet_zone_px))
+    corner = bc.position.bottom_right
+    check_raster((corner.x + 3) * scale + 2 * qz, (corner.y + 3) * scale + 2 * qz, max_pixels)
+    arr = zxing_mod.write_barcode_to_image(bc, scale=scale)
+    raw_img = image_mod.fromarray(arr).convert("L")
     canvas = image_mod.new("L", (raw_img.width + 2 * qz, raw_img.height + 2 * qz), 255)
     canvas.paste(raw_img, (qz, qz))
     return canvas

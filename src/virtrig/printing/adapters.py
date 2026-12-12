@@ -12,6 +12,7 @@ from typing import Any
 from virtrig.config import FramingConfig
 from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
 from virtrig.printing.barcodes import require_printing_extras
+from virtrig.printing.escpos_parser import DLE, next_stream_command
 from virtrig.printing.media import MediaConfig, Orientation
 from virtrig.printing.models import (
     DiagnosticSeverity,
@@ -377,6 +378,12 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
         backend: RenderBackend = opts.get("backend") or PillowEscPosBackend()
         super().__init__(opts, backend=backend)
 
+        self._scan_offsets: dict[str, int] = {}
+
+    async def on_stop(self, state: DeviceStateStore) -> None:
+        self._scan_offsets.clear()
+        await super().on_stop(state)
+
     def _build_dle_eot_reply(self, n: int) -> bytes:
         """Build spec-accurate 1-byte Epson ESC/POS DLE EOT n real-time status byte.
 
@@ -409,19 +416,6 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
                 base |= 0x0C  # Paper near-end bits 2+3
         return bytes([base])
 
-    @staticmethod
-    def _find_cut_end(data: bytes) -> int:
-        i = 0
-        n = len(data)
-        while i < n - 2:
-            if data[i] == 0x1D and data[i + 1] == ord("V"):
-                mode = data[i + 2]
-                if mode in (65, 66):
-                    return (i + 4) if (i + 3 < n) else -1
-                return i + 3
-            i += 1
-        return -1
-
     async def handle_frame(
         self,
         frame: bytes,
@@ -430,13 +424,11 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
     ) -> ProtocolResponse:
         self._sync_state_from_store(state)
 
-        if len(frame) == 3 and frame[0] == 0x10 and frame[1] == 0x04:
-            return ProtocolResponse(payload=self._build_dle_eot_reply(frame[2]), encode_frame=False)
-
         buf = self._buffers.setdefault(context.connection_id, bytearray())
         if len(buf) + len(frame) > self.limits.max_job_bytes:
             buf.clear()
-            self.printer_state.buffer_used_bytes = 0
+            self._scan_offsets.pop(context.connection_id, None)
+            self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             self.printer_state.status = PrinterStatus.BUFFER_FULL
             self.printer_state.jobs_failed += 1
             self.printer_state.last_error = (
@@ -446,17 +438,26 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
             return ProtocolResponse()
 
         buf.extend(frame)
-        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
-
+        cursor = self._scan_offsets.get(context.connection_id, 0)
+        replies = bytearray()
         while True:
-            cut_end = self._find_cut_end(bytes(buf))
-            if cut_end == -1:
+            cursor, end = next_stream_command(buf, cursor)
+            if end is None:
                 break
-            raw_job = bytes(buf[:cut_end])
-            del buf[:cut_end]
+            if buf[cursor] == DLE:
+                replies.extend(self._build_dle_eot_reply(buf[cursor + 2]))
+                del buf[cursor:end]
+                continue
+            raw_job = bytes(buf[:end])
+            del buf[:end]
+            cursor = 0
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             self._ingest_and_render_job(raw_job, state, interrupted=False)
 
+        self._scan_offsets[context.connection_id] = cursor
+        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+        if replies:
+            return ProtocolResponse(payload=bytes(replies), encode_frame=False)
         return ProtocolResponse()
 
     async def on_disconnect(
@@ -465,6 +466,7 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
         context: ConnectionContext,
     ) -> None:
         self._sync_state_from_store(state)
+        self._scan_offsets.pop(context.connection_id, None)
         buf = self._buffers.pop(context.connection_id, None)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and len(buf) > 0:

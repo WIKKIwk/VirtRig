@@ -105,6 +105,62 @@ def _strip_code128_prefix(raw: str) -> str:
     return out
 
 
+def next_stream_command(data: bytearray, offset: int) -> tuple[int, int | None]:
+    """Find a cut or status request outside supported command parameters.
+
+    With no complete command, return the resume position and None. A known
+    payload length can advance that position beyond the current TCP fragment.
+    """
+    i, n = offset, len(data)
+    while i < n:
+        lead = data[i]
+        if lead not in (ESC, GS, FS, DLE):
+            i += 1
+            continue
+        if i + 2 > n:
+            break
+        cmd = data[i + 1]
+        if lead == DLE:
+            if cmd == 4:
+                return i, i + 3 if i + 3 <= n else None
+            i += 1
+        elif lead == ESC:
+            i += 5 if cmd == ord("p") else 3 if cmd in b"aE-M!dJt3GR" else 2
+        elif lead == FS:
+            i += 2
+        elif cmd in b"Vv(k":
+            if i + 3 > n:
+                break
+            mode = data[i + 2]
+            if cmd == ord("V"):
+                end = i + (4 if mode in (65, 66) else 3)
+                return i, end if end <= n else None
+            if cmd == ord("v") and mode == ord("0"):
+                if i + 8 > n:
+                    break
+                width = data[i + 4] + (data[i + 5] << 8)
+                height = data[i + 6] + (data[i + 7] << 8)
+                i += 8 + width * height
+            elif cmd == ord("(") and mode == ord("k"):
+                if i + 5 > n:
+                    break
+                i += 5 + data[i + 3] + (data[i + 4] << 8)
+            elif cmd == ord("k") and mode in (65, 67, 69, 73):
+                if i + 4 > n:
+                    break
+                i += 4 + data[i + 3]
+            elif cmd == ord("k") and mode in (0, 2, 4):
+                end = data.find(b"\x00", i + 3)
+                if end < 0:
+                    break
+                i = end + 1
+            else:
+                i += 3 if cmd == ord("k") else 2
+        else:
+            i += 3 if cmd in b"!BhwHf" else 2
+    return i, None
+
+
 def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> EscPosParsedJob:
     """Parse an Epson ESC/POS byte stream into structured receipt items and diagnostics."""
     sec = limits or SecurityLimits()
@@ -142,7 +198,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
 
     qr_size = 4
     qr_ecc = "M"
-    qr_buffer = b""
+    qr_buffer = ""
 
     receipts: list[EscPosReceipt] = []
     current = EscPosReceipt(receipt_index=0)
@@ -167,8 +223,31 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 return buf.decode("cp437", errors="replace")
         return buf.decode(encoding, errors="replace")
 
+    elements = 0
+
+    def _reserve_element() -> bool:
+        nonlocal elements
+        elements += 1
+        if elements == sec.max_elements_per_page + 1:
+            result.diagnostics.append(
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="ELEMENT_LIMIT_EXCEEDED",
+                    message=f"Exceeded max_elements_per_page ({sec.max_elements_per_page}).",
+                )
+            )
+        return elements <= sec.max_elements_per_page
+
+    def _add_item(item: EscPosItem) -> None:
+        # A styled line already reserved one element per rendered span.
+        if isinstance(item, EscPosLineItem) or _reserve_element():
+            current.items.append(item)
+
     def _flush_span() -> None:
         if text_buf:
+            if not _reserve_element():
+                text_buf.clear()
+                return
             line_spans.append(
                 EscPosTextSpan(
                     text=_decode_bytes(bytes(text_buf)),
@@ -185,11 +264,10 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     def _flush_line(*, emit_blank: bool = False) -> None:
         _flush_span()
         if line_spans:
-            if len(current.items) < sec.max_elements_per_page:
-                current.items.append(EscPosLineItem(align=align, spans=tuple(line_spans)))
+            _add_item(EscPosLineItem(align=align, spans=tuple(line_spans)))
             line_spans.clear()
-        elif emit_blank and len(current.items) < sec.max_elements_per_page:
-            current.items.append(EscPosFeedItem(lines=1))
+        elif emit_blank:
+            _add_item(EscPosFeedItem(lines=1))
 
     n = len(raw_bytes)
     i = 0
@@ -238,11 +316,11 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 _flush_line(emit_blank=False)
                 lines = min(20, raw_bytes[i + 2])
                 if lines > 0:
-                    current.items.append(EscPosFeedItem(lines=lines))
+                    _add_item(EscPosFeedItem(lines=lines))
                 i += 3
             elif cmd == ord("J") and i + 2 < n:  # ESC J n — Feed n dots
                 _flush_line(emit_blank=False)
-                current.items.append(EscPosFeedItem(dots=raw_bytes[i + 2]))
+                _add_item(EscPosFeedItem(dots=raw_bytes[i + 2]))
                 i += 3
             elif cmd == ord("t") and i + 2 < n:  # ESC t n — Codepage
                 cp_id = raw_bytes[i + 2]
@@ -304,15 +382,24 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 if mode in (65, 66) and i + 3 < n:
                     feed_dots = raw_bytes[i + 3]
                     if feed_dots > 0:
-                        current.items.append(EscPosFeedItem(dots=min(120, feed_dots)))
+                        _add_item(EscPosFeedItem(dots=min(120, feed_dots)))
                     i += 4
                 else:
                     i += 3
                 current.cut_performed = True
                 receipts.append(current)
-                if len(receipts) >= sec.max_pages_per_job:
-                    break
+                elements = 0
                 current = EscPosReceipt(receipt_index=len(receipts))
+                if len(receipts) >= sec.max_pages_per_job:
+                    if i < n:
+                        result.diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                code="PAGE_LIMIT_EXCEEDED",
+                                message=f"Exceeded max_pages_per_job ({sec.max_pages_per_job}).",
+                            )
+                        )
+                    break
             elif cmd == ord("k") and i + 2 < n:  # GS k — 1D barcode
                 _flush_line(emit_blank=False)
                 m = raw_bytes[i + 2]
@@ -323,7 +410,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     if end == -1:
                         end = n
                     bc_text = raw_bytes[i + 3 : end].decode("ascii", errors="replace")
-                    current.items.append(
+                    _add_item(
                         EscPosBarcodeItem(
                             symbology=sym_map_1[m],
                             data=bc_text,
@@ -340,7 +427,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     sym = sym_map_2[m]
                     if sym == "code128":
                         bc_raw = _strip_code128_prefix(bc_raw)
-                    current.items.append(
+                    _add_item(
                         EscPosBarcodeItem(
                             symbology=sym,
                             data=bc_raw,
@@ -377,13 +464,13 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     elif fn == 69 and len(body) >= 3:  # Error correction
                         qr_ecc = {48: "L", 49: "M", 50: "Q", 51: "H"}.get(body[2], "M")
                     elif fn == 80 and len(body) >= 3:  # Store symbol data
-                        qr_buffer = body[3:]
+                        qr_buffer = body[3:].decode("utf-8", errors="replace")
                     elif fn == 81:  # Print stored QR code
                         _flush_line(emit_blank=False)
                         if qr_buffer:
-                            current.items.append(
+                            _add_item(
                                 EscPosQrItem(
-                                    data=qr_buffer.decode("utf-8", errors="replace"),
+                                    data=qr_buffer,
                                     align=align,
                                     module_size=qr_size,
                                     error_correction=qr_ecc,
@@ -417,10 +504,11 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                             message=f"Invalid GS v 0 bitmap dimensions {x_bytes}B x {y_dots}px.",
                         )
                     )
-                    i += 8
+                    # A truncated body is still binary, even if it contains a cut.
+                    i = n if data_len else i + 8
                 else:
                     bmp = raw_bytes[i + 8 : i + 8 + data_len]
-                    current.items.append(
+                    _add_item(
                         EscPosBitmapItem(
                             width_bytes=x_bytes,
                             height_dots=y_dots,
