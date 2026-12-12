@@ -36,9 +36,28 @@ PRINTING = importlib.util.find_spec("zxingcpp") is not None
 COUNTER = "handles" if os.name == "nt" else "fds"
 
 
+def tcp_pairs() -> set[tuple[tuple[str, int], tuple[str, int]]]:
+    return {
+        ((s.laddr.ip, s.laddr.port), (s.raddr.ip, s.raddr.port))
+        for s in psutil.Process().net_connections(kind="tcp")
+        if s.status == psutil.CONN_ESTABLISHED and s.raddr
+    }
+
+
 def snapshot(root: Path) -> dict[str, int]:
     process = psutil.Process()
     sockets = process.net_connections(kind="tcp")
+    # The Windows proactor uses a private loopback TCP pair to wake its loop.
+    # Match both endpoints exactly. An unrelated pair with the same count fails.
+    loop = asyncio.get_running_loop()
+    wakeups = set()
+    for name in ("_ssock", "_csock"):
+        sock = getattr(loop, name, None)
+        if sock is not None and sock.family in (socket.AF_INET, socket.AF_INET6):
+            wakeups.add((sock.getsockname()[:2], sock.getpeername()[:2]))
+    actual = tcp_pairs()
+    if actual != wakeups:
+        raise AssertionError(f"Unexpected TCP endpoints (actual={actual}, loop={wakeups})")
     return {
         "rss_bytes": process.memory_info().rss,
         COUNTER: getattr(process, "num_" + COUNTER)(),
@@ -47,7 +66,8 @@ def snapshot(root: Path) -> dict[str, int]:
         "native_threads": process.num_threads(),
         "children": len(process.children(recursive=True)),
         "listeners": sum(s.status == psutil.CONN_LISTEN for s in sockets),
-        "established": sum(s.status == psutil.CONN_ESTABLISHED for s in sockets),
+        "established": len(actual),
+        "loop_wakeups": len(wakeups),
         "temp_entries": len(list(root.iterdir())),
     }
 
@@ -319,7 +339,7 @@ async def qualify(root: Path, cycles: int, trials: int) -> dict[str, Any]:
             "warmup_per_phase": 1,
             "before": snapshot(root),
         }
-        for key in ("children", "listeners", "established", "temp_entries"):
+        for key in ("children", "listeners", "temp_entries"):
             assert report["before"][key] == 0, (key, report["before"])
         for name, operation in operations.items():
             result = await measure(root, cycles if name == "normal" else trials, operation)
@@ -346,7 +366,10 @@ def main() -> None:
         parser.error("Use 1..100000 cycles and 1..10000 trials")
     with tempfile.TemporaryDirectory(prefix="virtrig_lifecycle_") as directory:
         root = Path(directory)
+        assert not tcp_pairs()
         result = asyncio.run(qualify(root, args.cycles, args.trials))
+        result["established_after_loop_close"] = len(tcp_pairs())
+        assert result["established_after_loop_close"] == 0
     assert not root.exists()
     print(json.dumps(result, indent=2))
 

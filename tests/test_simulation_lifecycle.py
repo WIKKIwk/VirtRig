@@ -531,3 +531,94 @@ async def test_cancel_before_start_child_runs_closes_recorder(tmp_path: Path) ->
         await task
     assert rec._file is None and not engine.events._subscribers
     assert not engine.is_running and engine.devices.get("a").address is None
+
+
+async def test_cancelled_handoff_preserves_previously_running_listener() -> None:
+    engine = SimulationEngine(config("prior", "new"))
+    address = await engine.lifecycle.start_device("prior")
+    fresh: list[TransportAddress] = []
+
+    def interrupt(event: Event) -> None:
+        if event.kind == "engine.started":
+            fresh.append(engine.get_address("new"))
+            owner.cancel()
+
+    engine.events.subscribe(interrupt)
+    try:
+        owner = asyncio.create_task(engine.start())
+        other = asyncio.create_task(engine.start())
+        for result in await asyncio.gather(owner, other, return_exceptions=True):
+            assert isinstance(result, asyncio.CancelledError)
+        assert engine.get_address("prior") == address
+        assert not engine.is_running and len(fresh) == 1
+        assert_released(fresh)
+        _, writer = await asyncio.open_connection(*address.as_tuple())
+        writer.close()
+        await writer.wait_closed()
+    finally:
+        await engine.stop()
+
+
+async def test_repeat_start_acquires_late_device_without_replacing_session() -> None:
+    async with SimulationEngine(config("a")) as engine:
+        address = engine.get_address("a")
+        late = engine.add_device(config("late").devices[0])
+        with patch.object(late.protocol, "on_start", side_effect=OSError), pytest.raises(OSError):
+            await engine.start()
+        assert engine.is_running and engine.get_address("a") == address
+        assert not late.needs_cleanup
+        addresses = await engine.start()
+        assert addresses["a"] == address and late.is_running
+        assert len(engine.events.history(kind="engine.started")) == 1
+    assert_released(list(addresses.values()))
+
+
+async def test_stop_all_cannot_join_its_current_callback() -> None:
+    engine = SimulationEngine(config("a"))
+
+    async def recurse(_state: object) -> None:
+        await engine.lifecycle.stop_all()
+
+    with (
+        patch.object(engine.devices.get("a").protocol, "on_start", recurse),
+        pytest.raises(RuntimeError, match="re-enter"),
+    ):
+        await asyncio.wait_for(engine.start(), timeout=3)
+    assert not engine.is_running
+    async with engine:
+        assert engine.is_running
+
+
+async def test_rejecting_task_factory_still_closes_recorder(tmp_path: Path) -> None:
+    engine = SimulationEngine(config("a"))
+    recorder = TrafficRecorder(engine.events, tmp_path / "trace.jsonl").start()
+    # Reuse the same exception, as a failing scheduler may do on every attempt.
+    error = RuntimeError("reject task")
+    with patch("asyncio.create_task", side_effect=error), pytest.raises(RuntimeError) as caught:
+        await engine.start()
+    assert caught.value is error
+    assert len(error.__notes__) == 1
+    assert recorder._file is None and not engine.events._subscribers
+    async with engine:
+        assert engine.is_running
+
+
+def test_sync_thread_started_before_start_raises() -> None:
+    harness = SyncSimulationHarness(config("a"))
+    started: list[threading.Thread] = []
+    original = threading.Thread.start
+
+    def interrupt(thread: threading.Thread) -> None:
+        original(thread)
+        started.append(thread)
+        raise RuntimeError("after thread start")
+
+    with (
+        patch.object(threading.Thread, "start", interrupt),
+        pytest.raises(RuntimeError, match="after thread"),
+    ):
+        harness.start()
+    assert started and not any(t.is_alive() for t in started)
+    assert harness._thread is None and harness._loop is None
+    with harness:
+        assert harness.get_address("a")[1] > 0

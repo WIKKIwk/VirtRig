@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -162,3 +163,58 @@ async def test_windows_serial_handle_prototype_and_cancel_io_ex_order(
     assert transport._win_handle is None
     assert calls.index("CancelIoEx") < calls.index("CloseHandle")
     assert calls.index("thread_exit") < calls.index("CloseHandle")
+
+    # If the setup error and CloseHandle both fail, retain the handle for retry.
+    calls.clear()
+    fake_kernel32.CreateFileW.impl = lambda *a: 0x12345678
+    fake_kernel32.GetCommState.impl = lambda *a: 0
+    fake_kernel32.CloseHandle.impl = lambda *a: 0
+    with pytest.raises(OSError, match="GetCommState") as error:
+        transport._start_windows()
+    assert "CloseHandle" in str(error.value.__notes__)
+    assert transport._win_handle == 0x12345678
+    fake_kernel32.CloseHandle.impl = lambda *a: 1
+    await transport.stop()
+    assert transport._win_handle is None and calls.count("CloseHandle") == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows native handles")
+async def test_windows_cancel_releases_exclusive_file_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use a private file for actual Windows handle ownership, without a COM driver."""
+    import ctypes
+
+    from virtrig.transport.serial_port import _configure_kernel32_prototypes
+
+    windll = getattr(ctypes, "windll", None)
+    assert windll is not None
+    kernel = windll.kernel32
+    _configure_kernel32_prototypes(kernel)
+    path = tmp_path / "exclusive.tmp"
+    path.write_bytes(b"retained")
+    transport = SerialPortTransport(device_id="win-s", port="COM20", framer=DelimiterFramer(b"\n"))
+
+    def acquire() -> None:
+        # GENERIC_READ, no sharing, OPEN_EXISTING.
+        handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+        assert handle not in (None, 0, ctypes.c_void_p(-1).value)
+        transport._win_handle = int(handle)
+
+    def interrupt() -> None:
+        with pytest.raises(PermissionError):
+            path.read_bytes()
+        raise asyncio.CancelledError
+
+    async def unexpected(_conn: object) -> None:
+        raise AssertionError("Session must not run")
+
+    monkeypatch.setattr(transport, "_start_windows", acquire)
+    monkeypatch.setattr(transport, "_spawn_session", interrupt)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await transport.start(unexpected)
+        assert transport._win_handle is None
+        assert path.read_bytes() == b"retained"
+    finally:
+        await transport.stop()
