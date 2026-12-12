@@ -35,7 +35,9 @@ from virtrig.printing.zpl_parser import (
     ZplBitmapElement,
     ZplBoxElement,
     ZplCircleElement,
+    ZplEllipseElement,
     ZplLabel,
+    ZplLineElement,
     ZplTextElement,
     parse_zpl,
 )
@@ -486,6 +488,88 @@ class PillowZplBackend:
                             code="CONTENT_CLIPPED",
                             command="^GC",
                             message=f"Graphic circle {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, ZplLineElement):
+                x0 = ox + elem.x1
+                y0 = oy + elem.y1
+                x1 = ox + elem.x2
+                y1 = oy + elem.y2
+                w = max(1, abs(x1 - x0))
+                h = max(1, abs(y1 - y0))
+                t = max(1, elem.thickness)
+                color_val = 0 if elem.color == "B" else 255
+                patch = image_mod.new("L", (max(w, 1), max(h, 1)), 255)
+                draw = image_draw_mod.Draw(patch)
+                end_x = w - 1
+                end_y = h - 1 if w > 1 and h > 1 else 0
+                draw.line([(0, 0), (end_x, end_y)], fill=color_val, width=t)
+                _composite_bw(
+                    canvas,
+                    patch,
+                    x0,
+                    y0,
+                    reverse=elem.reverse,
+                    erase_white=(elem.color == "W" and not elem.reverse),
+                )
+                box = (x0, y0, x0 + w, y0 + h)
+                element_boxes.append(("line", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<line x1="0" y1="0" x2="{w}" y2="{h}" '
+                        f'stroke="{"black" if elem.color == "B" else "white"}" '
+                        f'stroke-width="{t}"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^GD",
+                            message=f"Graphic diagonal line {box} extends outside printable area.",
+                        )
+                    )
+
+            elif isinstance(elem, ZplEllipseElement):
+                x0 = ox + elem.x
+                y0 = oy + elem.y
+                w = max(1, elem.width)
+                h = max(1, elem.height)
+                t = max(1, elem.thickness)
+                patch = image_mod.new("L", (max(w, 1), max(h, 1)), 255)
+                draw = image_draw_mod.Draw(patch)
+                is_white = elem.color == "W"
+                draw.ellipse([0, 0, w - 1, h - 1], outline=0 if not is_white else 255, width=t)
+                _composite_bw(
+                    canvas,
+                    patch,
+                    x0,
+                    y0,
+                    reverse=elem.reverse,
+                    erase_white=(is_white and not elem.reverse),
+                )
+                box = (x0, y0, x0 + w, y0 + h)
+                element_boxes.append(("ellipse", box))
+                if include_svg:
+                    r_x = w / 2.0
+                    r_y = h / 2.0
+                    svg_parts.append(
+                        f'<oval cx="{x0 + r_x:.1f}" cy="{y0 + r_y:.1f}" '
+                        f'rx="{r_x:.1f}" ry="{r_y:.1f}" '
+                        f'fill="{"none" if not is_white else "black"}" '
+                        f'stroke="{"black" if not is_white else "white"}" '
+                        f'stroke-width="{t}"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="^GE",
+                            message=f"Graphic ellipse {box} extends outside printable area.",
                         )
                     )
 

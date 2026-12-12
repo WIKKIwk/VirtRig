@@ -234,6 +234,43 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 width_scale = 2 if (mode & 0x20) else 1
                 underline = 1 if (mode & 0x80) else 0
                 i += 3
+            elif cmd == 0x2A and i + 1 < n:  # ESC * — Select Bit-Image Mode
+                # ESC * <mode> <widthM> <widthL> <heightM> <heightL> <data>
+                mode = raw_bytes[i + 2]
+                width_l = raw_bytes[i + 3]
+                width_h = raw_bytes[i + 4]
+                height_l = raw_bytes[i + 5]
+                height_h = raw_bytes[i + 6]
+                w = width_h * 256 + width_l
+                h = height_h * 256 + height_l
+                width_bytes = (w + 7) // 8
+                data_len = width_bytes * h
+                data_start = i + 7
+                if data_len <= 0 or data_start + data_len > n:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="MALFORMED_RASTER_IMAGE",
+                            command="ESC *",
+                            offset=i,
+                            message=f"Invalid ESC * bitmap dimensions {w}x{h}.",
+                        )
+                    )
+                    i = n
+                else:
+                    bmp = raw_bytes[data_start : data_start + data_len]
+                    current.items.append(
+                        EscPosBitmapItem(
+                            width_bytes=width_bytes,
+                            height_dots=h,
+                            bitmap_bytes=bmp,
+                            align=align,
+                            mode=mode,
+                        )
+                    )
+                    i = data_start + data_len
+                continue
+
             elif cmd == ord("d") and i + 2 < n:  # ESC d n — Feed n lines
                 _flush_line(emit_blank=False)
                 lines = min(20, raw_bytes[i + 2])

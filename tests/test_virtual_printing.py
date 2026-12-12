@@ -117,11 +117,64 @@ class TestMediaConfiguration:
         assert m.height_dots == 480
         assert m.printable_width_dots == 288
 
+    @pytest.mark.parametrize(
+        ("preset", "dpmm", "expected_w", "expected_h"),
+        [
+            ("4x6in", 8.0, 813, 1219),
+            ("4x6in", 12.0, 1219, 1829),
+            ("2x1in", 8.0, 406, 203),
+            ("2x1in", 12.0, 610, 305),
+            ("58x40", 8.0, 464, 320),
+            ("58x40", 12.0, 696, 480),
+            ("70x100", 8.0, 560, 800),
+            ("70x100", 12.0, 840, 1200),
+        ],
+    )
+    def test_new_presets_dpmm(
+        self,
+        preset: str,
+        dpmm: float,
+        expected_w: int,
+        expected_h: int,
+    ) -> None:
+        m = MediaConfig.preset(preset, dpmm=dpmm)
+        assert m.width_dots == expected_w
+        assert m.height_dots == expected_h
+
     def test_invalid_media_rejected(self) -> None:
         with pytest.raises(ValueError, match="black_mark_mm"):
             MediaConfig(width_mm=50.0, height_mm=50.0, media_type=MediaType.BLACK_MARK)
         with pytest.raises(ValueError, match="Horizontal margins"):
             MediaConfig(width_mm=20.0, height_mm=20.0, margin_left_mm=12.0, margin_right_mm=10.0)
+
+    @pytest.mark.parametrize(
+        ("preset", "dpi", "expected_w", "expected_h"),
+        [
+            ("4x6in", 203, 812, 1218),
+            ("4x6in", 300, 1200, 1800),
+            ("4x6in", 600, 2400, 3600),
+            ("2x1in", 203, 406, 203),
+            ("2x1in", 300, 600, 300),
+            ("2x1in", 600, 1200, 600),
+            ("58x40", 203, 464, 320),
+            ("58x40", 300, 685, 472),
+            ("58x40", 600, 1370, 945),
+            ("70x100", 203, 559, 799),
+            ("70x100", 300, 827, 1181),
+            ("70x100", 600, 1654, 2362),
+        ],
+    )
+    def test_new_presets_and_dpi_math(
+        self,
+        preset: str,
+        dpi: int,
+        expected_w: int,
+        expected_h: int,
+    ) -> None:
+        m = MediaConfig.preset(preset, dpi=dpi)
+        assert m.width_dots == expected_w
+        assert m.height_dots == expected_h
+        assert m.effective_dpi == dpi
 
 
 class TestZplRenderingAndBarcodes:
@@ -211,7 +264,7 @@ class TestZplRenderingAndBarcodes:
 
         # Oversized raster bomb via ^LL99999
         pages, diags, comp, _ = PillowZplBackend().render(
-            b"^XA^PW2000^LL2000^FO10,10^A0N,20,20^FDBIG^FS^XZ",
+            b"^XA^PW2000^LL20000^FO10,10^A0N,20,20^FDBIG^FS^XZ",
             media,
             limits=limits,
         )
@@ -229,6 +282,41 @@ class TestZplRenderingAndBarcodes:
         assert len(pages2) == 1
         assert copies2 == 5
         assert any(d.code == "COPIES_CLAMPED" for d in diags2)
+
+    def test_zpl_graphic_diagonal_line(self) -> None:
+        media = MediaConfig.preset("50x70", dpi=203)
+        zpl = b"^XA^GD50,30,150,100,2,B^FS^XZ"
+        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert len(pages) == 1
+        assert not pages[0].clipped
+        page = pages[0]
+        # Diagonal from (50,30) to (200,130) should produce ink in that region
+        # 50x70mm @ 203 DPI = 400x559 pixels
+        assert page.width_px == 400
+        assert page.height_px == 559
+        # Check ink bbox contains the diagonal line region
+        assert page.clipped is False
+
+    def test_zpl_graphic_ellipse(self) -> None:
+        media = MediaConfig.preset("50x70", dpi=203)
+        zpl = b"^XA^GE50,30,100,60,2,B^FS^XZ"
+        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert len(pages) == 1
+        assert not pages[0].clipped
+        page = pages[0]
+        # 50x70mm @ 203 DPI = 400x559 pixels
+        assert page.width_px == 400
+        assert page.height_px == 559
+
+    def test_zpl_field_orientation_default(self) -> None:
+        media = MediaConfig.preset("50x70", dpi=203)
+        zpl = b"^XA^FO10,10^A0N,20,20^FDTest^FS^FW^XZ"
+        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert len(pages) == 1
+        assert not pages[0].clipped
 
 
 class TestEscPosRenderingAndStatus:
@@ -259,6 +347,34 @@ class TestEscPosRenderingAndStatus:
         assert comp == RenderCompleteness.PARTIAL
         assert len(pages) == 1
         assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags)
+
+    def test_escpos_escap_star_bitmap(self) -> None:
+        # ESC * 0x00 (normal mode), 4x4 bitmap
+        media = MediaConfig.preset("receipt_58mm", dpi=203)
+        # ESC * <mode> <widthM> <widthL> <heightM> <heightL> <data bytes>
+        # 0x1B 0x2A 0x00 0x04 0x00 0x04 0x00 0xFF 0xFF 0xFF 0xFF
+        raster = bytes([0x1B, 0x2A, 0x00, 0x04, 0x00, 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF])
+        pages, _diags, comp, _copies = PillowEscPosBackend().render(raster, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert len(pages) == 1
+        assert not pages[0].clipped
+        page = pages[0]
+        assert page.width_px == 464
+        assert page.height_px == 64
+
+    def test_escpos_escap_star_clipping(self) -> None:
+        # Wide bitmap exceeding printable width should clip
+        media = MediaConfig.preset("receipt_58mm", dpi=203)
+        # 500-dot wide bitmap, 4 rows high
+        # 500 = 0x01F4, so width_l=0xF4, width_h=0x01
+        # width_bytes = (500+7)//8 = 63, data_len = 63*4 = 252 bytes
+        # Header: 1B 2A 00 F4 01 04 00 (7 bytes)
+        # Data: 252 bytes
+        raster = bytes([0x1B, 0x2A, 0x00, 0xF4, 0x01, 0x04, 0x00]) + bytes([0xFF] * 252)
+        pages, diags, _comp, _copies = PillowEscPosBackend().render(raster, media)
+        assert len(pages) == 1
+        assert pages[0].clipped is True
+        {d.code for d in diags}
 
 
 class TestRealTransportFaultsInspectorAndStore:

@@ -53,12 +53,18 @@ VirtRig distinguishes **verified subsets** from full manufacturer firmware emula
 
 Supported presets (`MediaConfig.preset(name, dpi=...)`) plus arbitrary custom millimeter dimensions, margins, portrait/landscape orientation, gap & black-mark sensing, and native `dpmm` pitches (`8`, `12`, `24`):
 
+New presets added for issue \#30: ``4x6in`` / `101.6 × 152.4 mm`, ``2x1in`` / `50.8 × 25.4 mm`, ``58x40`` / `58 × 40 mm` shelf/price labels, and ``70x100`` / `70 × 100 mm` pallet stickers.
+
 | Preset Name | Physical Size | Media Mode | `203 DPI` Pixels | `300 DPI` Pixels | `600 DPI` Pixels |
 | :--- | :--- | :--- | :---: | :---: | :---: |
 | `30x20` | `30 × 20 mm` | Gap label (`2 mm`) | `240 × 160` | `354 × 236` | `709 × 472` |
 | `40x30` | `40 × 30 mm` | Gap label (`2 mm`) | `320 × 240` | `472 × 354` | `945 × 709` |
 | `50x70` | `50 × 70 mm` | Gap label (`3 mm`) | `400 × 559` | `591 × 827` | `1181 × 1654` |
 | `100x150` | `100 × 150 mm` | Gap label (`3 mm`) | `799 × 1199` | `1181 × 1772` | `2362 × 3543` |
+| `4x6in` | `101.6 × 152.4 mm` | Sheet | `812 × 1218` | `1200 × 1800` | `2400 × 3600` |
+| `2x1in` | `50.8 × 25.4 mm` | Sheet | `406 × 203` | `600 × 300` | `1200 × 600` |
+| `58x40` | `58 × 40 mm` | Sheet (`gap 3 mm`) | `464 × 320` | `685 × 472` | `1370 × 945` |
+| `70x100` | `70 × 100 mm` | Sheet | `559 × 799` | `827 × 1181` | `1654 × 2362` |
 | `receipt_58mm` | `58 mm` roll (`48 mm` printable) | Continuous receipt | `464 × dynamic` | `685 × dynamic` | `1370 × dynamic` |
 | `receipt_80mm` | `80 mm` roll (`72 mm` printable) | Continuous receipt | `639 × dynamic` | `945 × dynamic` | `1890 × dynamic` |
 | `a4` / `a5` | `210 × 297 mm` / `148 × 210 mm` | Cut sheet (`iso_a4_210x297mm`, `iso_a5_148x210mm`) | `1678 × 2374` / `1183 × 1678` | `2480 × 3508` / `1748 × 2480` | *(clamped by `max_pixels`)* |
