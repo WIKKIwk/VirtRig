@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import importlib.util
 import socket
 import subprocess
 import sys
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -15,6 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from virtrig import DeviceConfig, EngineConfig, SimulationEngine, TransportConfig
+from virtrig.config import ScenarioConfig
 from virtrig.printing import (
     IppPrinterConfig,
     IppProviderInfo,
@@ -72,6 +75,36 @@ async def test_lookup_only_returns_a_unique_active_owner() -> None:
         assert get_printer_store("shared") is saved
     assert get_printer_store("shared") is None
     assert saved.get("kept") is not None
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("PIL") is None or sys.implementation.name != "cpython",
+    reason="requires printing and CPython reference counting",
+)
+def test_discarded_session_releases_store_before_cyclic_collection() -> None:
+    async def use() -> tuple[
+        weakref.ReferenceType[SimulationEngine], weakref.ReferenceType[PrintJobStore]
+    ]:
+        device = DeviceConfig(
+            id="unused", protocol="zpl_printer", transport=TransportConfig(type="tcp", port=0)
+        )
+        engine = SimulationEngine(EngineConfig(devices=[device]))
+        async with engine:
+            store = get_printer_store("unused")
+            assert store is not None
+            runner = engine.scenarios
+            assert runner is engine.scenarios
+            await runner.run(ScenarioConfig(name="idle"))
+        return weakref.ref(engine), weakref.ref(store)
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        owner_ref, store_ref = asyncio.run(use())
+        assert owner_ref() is None and store_ref() is None
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_inspector_closes_incomplete_requests(monkeypatch: pytest.MonkeyPatch) -> None:
