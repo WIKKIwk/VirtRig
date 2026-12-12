@@ -83,6 +83,16 @@ uv run --extra printing python examples/printing/erp_label_demo.py --dpi 300 --o
 | :---: | :---: |
 | ![ERP 50x70mm Label at 203 DPI](../assets/printing/erp_label_50x70_203dpi.png) | ![ERP 50x70mm Label at 300 DPI](../assets/printing/erp_label_50x70_300dpi.png) |
 
+### 1b. Synthetic Industrial Inventory & Shipping Labels (Native `8 dots/mm`, ZPL II)
+
+Rendered at exact manufacturer metric density (`dpmm=8.0` = `203.2 DPI` exact) and independently verified for `0`-dot `^FO`/`^FT` barcode positioning, exact PDF `/MediaBox` geometry, and `zxing-cpp` decoding:
+
+| `40 × 30 mm Inventory @ 8 dpmm` (`320 × 240 px`, EAN-13 + Data Matrix) | `100 × 150 mm Shipping @ 8 dpmm` (`800 × 1200 px`, Code 128 + QR + Data Matrix) |
+| :---: | :---: |
+| ![Industrial 40x30mm Inventory Label at 8 dpmm](../assets/printing/industrial_40x30_inventory_8dpmm.png) | ![Industrial 100x150mm Shipping Label at 8 dpmm](../assets/printing/industrial_100x150_shipping_8dpmm.png) |
+
+> **Manufacturer Model Reference & Honest Boundaries:** See [`PRINT_RENDERING_FIDELITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md) for the model-specific compatibility matrix covering **Zebra ZD421/ZT411**, **Epson TM-T88VII/TM-T20III**, **TSC TE200/TE300**, **Xprinter XP-420B/XP-80T**, **Godex G500/G530**, and **Brother TD-4420DN**, separating documented hardware specs from verified VirtRig subsets and physical hardware compatibility.
+
 ### 2. Synthetic Retail POS Receipt (`80 mm` Continuous Roll, Epson ESC/POS, `203 DPI`)
 
 Run locally:
@@ -191,7 +201,13 @@ with VirtualIppPrinter(cfg, store=store) as printer:
 ```python
 import socket
 from virtrig import DeviceConfig, EngineConfig, SyncSimulationHarness, TransportConfig
-from virtrig.printing import PrintAssertions, PrinterStatus, PrintJobStore, get_printer_store
+from virtrig.printing import (
+    PrintAssertions,
+    PrinterStatus,
+    PrintJobStore,
+    RenderCompleteness,
+    get_printer_store,
+)
 
 cfg = EngineConfig(
     seed=42,
@@ -221,13 +237,29 @@ with SyncSimulationHarness(cfg, ephemeral_ports=False) as sim:
     pa.assert_dimensions(job, expected_width_px=400, expected_height_px=559, expected_dpi=203)
     pa.assert_barcode_decoded(job, "LOT-42", expected_format="Code128")
 
-    # Simulate paper-out fault and recovery
+    # Simulate paper-out fault, verify rejection, then recover to READY
     sim.set_state("shipping-zpl", {"printer_status": PrinterStatus.MEDIA_OUT.value})
+    with socket.create_connection((host, port), timeout=5.0) as sock:
+        sock.sendall(zpl)
+    fault_job = pa.wait_for_jobs(2)[1]
+    assert fault_job.completeness == RenderCompleteness.FAILED
+    assert fault_job.printer_status_at_ingest == PrinterStatus.MEDIA_OUT
+
+    sim.set_state("shipping-zpl", {"printer_status": PrinterStatus.READY.value})
+    with socket.create_connection((host, port), timeout=5.0) as sock:
+        sock.sendall(zpl)
+    recovered_job = pa.wait_for_jobs(3)[2]
+    pa.assert_complete(recovered_job)
 ```
 
 ### Optional Read-Only Local Print Inspector
 
-To inspect captured labels, diagnostics, and raw command bytes in a local browser (loopback-only `127.0.0.1`, zero external dependencies, strictly read-only):
+To inspect captured labels, receipts, and multi-page IPP documents in a local browser (loopback-only `127.0.0.1`/`::1`, zero external dependencies or JS frameworks, strictly read-only with strict `default-src 'none'` CSP):
+
+- **Multi-printer filtering** (`?device=<id>`) and job history sidebar with `COMPLETE`/`PARTIAL`/`FAILED` & clipping badges.
+- **Zoom controls** (`Fit`, `50%`, `100%` 1:1 pixelated dots, `150%`, `200%`) and **paginated multi-page navigation** for large documents.
+- **Physical geometry metadata** (`width_mm × height_mm`, `dots/mm` + DPI, printable area, backend, render time, printer status at ingest).
+- **Exports & bounded inline command preview:** PNG, PDF, SVG (`sandbox` CSP), JSON metadata, raw bytes, and bounded 4 KiB ZPL text / binary hex+ASCII preview.
 
 ```python
 from virtrig.printing import PrintJobInspectorServer
@@ -243,4 +275,4 @@ with PrintJobInspectorServer(store, host="127.0.0.1", port=8765) as inspector:
 - **Ecosystem Research:** [`docs/research/PRINTER_ECOSYSTEM_RESEARCH.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINTER_ECOSYSTEM_RESEARCH.md), [`docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/DRIVERLESS_PRINTING_ECOSYSTEM.md), & [`docs/research/NATIVE_PRINTER_INTEGRATION.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/NATIVE_PRINTER_INTEGRATION.md)
 - **Open-Source Renderer Comparison:** [`docs/research/PRINT_RENDERER_COMPARISON.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/PRINT_RENDERER_COMPARISON.md)
 - **Architecture Decision Records:** [`ADR-0007`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0007-virtual-printing-lab-architecture.md) & [`ADR-0008`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/decisions/ADR-0008-driverless-ipp-virtual-printing.md)
-- **Verification & Benchmark Reports:** [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md), [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md), [`PRINTING_RELIABILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md), [`PRINTING_SECURITY_AUDIT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md), & [`OS_PRINTING_COMPATIBILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md)
+- **Verification & Benchmark Reports:** [`PRINT_RENDERING_FIDELITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md), [`PRINT_RENDERING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_VERIFICATION_REPORT.md), [`DRIVERLESS_PRINTING_VERIFICATION_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/DRIVERLESS_PRINTING_VERIFICATION_REPORT.md), [`PRINTING_RELIABILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_RELIABILITY_REPORT.md), [`PRINTING_SECURITY_AUDIT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_SECURITY_AUDIT.md), & [`OS_PRINTING_COMPATIBILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md)

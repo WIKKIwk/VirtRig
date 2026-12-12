@@ -190,10 +190,19 @@
 
 ---
 
-## 21. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 21. Milestone 22 — Print Rendering Fidelity & Developer Experience (Completed on `main`)
 
-- [ ] **Welcome New Contributor Interest on [Issue #4](https://github.com/WIKKIwk/VirtRig/issues/4):** Respond to `@yousseffaouzi` who volunteered to implement the synthetic Modbus energy meter YAML profile (`yousseffaouzi/VirtRig` fork).
+- [x] **Independent Geometry Audit & Fidelity Fixes (`FID-1`–`FID-6`, `DX-3`):** Measured raw PNG ink bboxes, scanline barcode run-widths, and `pypdfium2` `/MediaBox` geometry independently; fixed native `dpmm` PDF/PNG resolution (`0.0000 mm` drift), ZPL `^GB`/`^GC` white-erase (`W`), `0`-dot ZPL 1D barcode `^FO`/`^FT` positioning, pixel-accurate `^FB` wrapping, `^A` horizontal width scaling, ESC/POS barcode/QR/bitmap clipping diagnostics, and `orientation` forwarding on `media_preset`.
+- [x] **Manufacturer-Specific Matrix & Synthetic Industrial Label Suite (`docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md`, `tests/test_printing_fidelity_and_inspector.py`):** Documented model-specific specs for Zebra ZD421/ZT411, Epson TM-T88VII/TM-T20III, TSC TE200/TE300, Xprinter XP-420B/XP-80T, Godex G500/G530, and Brother TD-4420DN; verified `50×70`, `40×30`, `100×150`, rotated landscape, multi-copy, and tight-boundary/invalid synthetic labels with `zxing-cpp`.
+- [x] **Print Job Inspector Usability & Security Upgrade (`src/virtrig/printing/inspector.py`):** Added multi-printer filter, zoom (`Fit`/`50%`/`100%`/`150%`/`200%`), multi-page pagination, physical geometry header, PNG/PDF/SVG/JSON export endpoints (`sandbox` CSP on SVG), bounded 4 KiB inline ZPL/hex preview, and XSS regression coverage while keeping zero JS frameworks and strict loopback read-only isolation (preserving Issue `#5`).
+- [x] **First-Time DX Audit, Publication-Ready Drafts `20`–`25`, & `v0.7.0-rc.2` Readiness:** Audited clean `v0.7.0rc1` onboarding (`2.16 s`, 4 steps), upgraded local contributor drafts `21`–`25` to full publication-ready specifications (preserving Draft `22` `BinaryKits.Zpl` and active PRs `#24`/`#25`/`#26`), and prepared `v0.7.0-rc.2` GO/NO-GO release readiness report (`GO` for `rc.2` pre-release upon maintainer authorization; `HOLD` on `v0.7.0` final).
+
+---
+
+## 22. Next Recommended Steps (Requires Maintainer Action / Approval)
+
+- [ ] **Optional `v0.7.0-rc.2` Pre-Release Publication:** Upon maintainer authorization after green CI, publish `v0.7.0-rc.2` (`virtrig==0.7.0rc2`) bundling Milestone 21 (native OS CUPS L2/L3 + `virtrig printing doctor|ipp`) and Milestone 22 (rendering fidelity fixes + upgraded Print Job Inspector).
+- [ ] **External Contributor PR Follow-Ups:** Review updated commits on PR `#26` (`@exitliqllm`, Issue `#16` R1–R4), PR `#25` (`@yousseffaouzi`, Issue `#4`), and PR `#24` (`@kartikbhai23`).
+- [ ] **Optional Publication of Staged Local Drafts (`20`–`25`):** Review publication-ready drafts in `docs/issues/20`–`25` before opening remotely on GitHub.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
-- [ ] **Review & Optionally Publish Community Technical Drafts & Local Draft 20:** Review the 5 drafts in `docs/research/ORGANIC_ADOPTION_STRATEGY.md` and `docs/issues/20-intermediate-telegraf-modbus-app-compat.md`.
-- [ ] **Community Support:** Review external contributor PRs on the `16` open community issues (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`).
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.

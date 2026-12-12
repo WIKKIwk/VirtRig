@@ -2,7 +2,7 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-11
+> **Last updated:** 2026-12-12
 
 ---
 
@@ -17,6 +17,11 @@
     - `virtrig-0.6.0-py3-none-any.whl` (`125,824` B): `bd4a82f21c1cdaf41dc39b3c94416acf0cc9c3edc188538f22f0870f353fa0a1`
     - `virtrig-0.6.0.tar.gz` (`477,639` B): `653a79a069c7dc7061fa5bb432e380a0a15c040e30ba976d347fc9c1928d0b16`
   - **Post-Publish Verification:** [`docs/audits/RELEASE_VERIFICATION_V0_6_0.md`](docs/audits/RELEASE_VERIFICATION_V0_6_0.md) (`pip install virtrig` → `0.6.0`, `35` schema `2.0` catalog providers, runtime/SDK validation parity fix `f72e111`, Modbus TCP, MT-SICS PTY, external `SerialPortTransport`, `pytest11` `Mode.STRICT` `2/2`, and live upgrades `0.5.0` → `0.6.0` and `0.6.0rc1` → `0.6.0`).
+- **Milestone 22 — Print Rendering Fidelity & Developer Experience (`main`, `docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md`, `tests/test_printing_fidelity_and_inspector.py`):**
+  - Conducted independent raw-PNG pixel, scanline run-width, and `pypdfium2` `/MediaBox` fidelity audits plus model-specific manufacturer specification research (Zebra ZD421/ZT411, Epson TM-T88VII/TM-T20III, TSC TE200/TE300, Xprinter XP-420B/XP-80T, Godex G500/G530, Brother TD-4420DN).
+  - Remediated 6 measured rendering fidelity defects (`FID-1`–`FID-6`) and 1 DX adapter gap (`DX-3`): exact floating-point `dpmm` PDF/PNG resolution (`0.0000 mm` `/MediaBox` error at `8`/`12 dpmm`), ZPL white-erase `^GB`/`^GC` (`W`) knockout support, `0`-dot ZPL 1D barcode `^FO` X origin & `^FT` baseline Y positioning, pixel-accurate `^FB` wrapping, `^A` horizontal `font_width` scaling, ESC/POS barcode/QR/bitmap `CONTENT_CLIPPED` diagnostics, and `orientation` forwarding on `media_preset`.
+  - Upgraded read-only loopback `PrintJobInspectorServer` (zero extra deps, zero JS, strict `default-src 'none'` CSP + `sandbox` SVG CSP, XSS-tested) with multi-printer filtering, zoom (`Fit`/`50%`/`100%`/`150%`/`200%`), multi-page pagination, physical geometry header, PNG/PDF/SVG/JSON export links, and bounded 4 KiB inline ZPL/hex command preview.
+  - Added 12 independent geometry, synthetic industrial label (`50×70`, `40×30`, `100×150`, landscape rotated, copies, boundary/invalid layouts), and inspector security tests (`tests/test_printing_fidelity_and_inspector.py`), audited fresh `0.7.0rc1` first-time DX (`2.16 s`, 4 steps), upgraded staged contributor drafts `21`–`25` to publication-ready quality (preserving Draft `22` `BinaryKits.Zpl` & all open PRs `#24`/`#25`/`#26`), and issued a **`GO` recommendation for `v0.7.0-rc.2`** pre-release (conditional on green CI and maintainer authorization; `HOLD` on `v0.7.0` final).
 - **Milestone 21 — Native Printer Discovery & OS Integration (`main`, `src/virtrig/printing/os_integration.py`, `virtrig printing doctor|ipp`, `docs/research/NATIVE_PRINTER_INTEGRATION.md`, `docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md`):**
   - Added read-only `detect_os_printing_capabilities()`, safe opt-in temporary CUPS driverless queue manager (`CupsQueueManager` — refuses overwriting existing queues, never touches default destination, guarantees `lpadmin -x` cleanup), `virtrig printing doctor|ipp` CLI ergonomics, and dual opt-in mDNS safety gate (`enable_mdns=True` requires explicit `allow_network_discovery=True`; `-r off` remains default).
   - Fixed macOS CUPS `Validate-Job` ISO A4 `media-col` precision mismatch by emitting exact 2-decimal floating-point PPD media dimensions (`ce8c7e1`).
