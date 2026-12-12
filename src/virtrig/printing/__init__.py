@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from virtrig.printing.adapters import (
     EscPosPrinterAdapter,
+    TsplPrinterAdapter,
     ZplPrinterAdapter,
     get_printer_store,
 )
-from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
+from virtrig.printing.backends import (
+    PillowEscPosBackend,
+    PillowTsplBackend,
+    PillowZplBackend,
+    RenderBackend,
+)
 from virtrig.printing.barcodes import (
     decode_barcodes_from_image,
     decode_barcodes_from_png,
@@ -50,6 +56,7 @@ from virtrig.printing.os_integration import (
 )
 from virtrig.printing.store import PrintJobStore
 from virtrig.printing.testing import PrintAssertions, VisualDiffResult, compare_png_images
+from virtrig.printing.tspl_parser import TsplParsedJob, parse_tspl
 from virtrig.printing.zpl_parser import ZplParsedJob, parse_zpl
 
 __all__ = [
@@ -67,6 +74,7 @@ __all__ = [
     "Orientation",
     "OsPrintingCapabilities",
     "PillowEscPosBackend",
+    "PillowTsplBackend",
     "PillowZplBackend",
     "PrintAssertions",
     "PrintJob",
@@ -80,6 +88,8 @@ __all__ = [
     "RenderedPage",
     "SecurityLimits",
     "SyntheticPdfPage",
+    "TsplParsedJob",
+    "TsplPrinterAdapter",
     "VirtualIppPrinter",
     "VisualDiffResult",
     "ZplParsedJob",
@@ -96,6 +106,7 @@ __all__ = [
     "generate_ipp_ppd",
     "get_printer_store",
     "parse_escpos",
+    "parse_tspl",
     "parse_zpl",
     "render_document_bytes",
 ]

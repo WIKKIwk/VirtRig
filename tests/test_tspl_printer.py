@@ -1,0 +1,427 @@
+"""Tests for the TSPL / TSPL2 virtual label printer subsystem (Issue #28).
+
+Covers:
+    - ``tspl_parser`` subset parsing (``SIZE``, ``GAP``, ``BLINE``, ``DIRECTION``,
+      ``REFERENCE``, ``CLS``, ``TEXT``, ``BARCODE``, ``QRCODE``, ``BOX``, ``BAR``,
+      ``BITMAP``, ``PRINT``) with line-level ``UNSUPPORTED_COMMAND`` diagnostics and
+      ``SECURITY_BLOCKED_COMMAND`` rejection for storage/filesystem commands.
+    - ``PillowTsplBackend`` rendering at exact ``dpmm`` (8.0 / 12.0), PNG + optional PDF,
+      ``SecurityLimits`` enforcement, and ``CONTENT_CLIPPED`` detection.
+    - ``TsplPrinterAdapter`` (``protocol_name = "tspl_printer"``) over real loopback TCP
+      with ``SyncSimulationHarness``, ``PrintJobStore``, ``PrintAssertions``, independent
+      ``zxing-cpp`` decoding, and stateful printer faults (``MEDIA_OUT``, ``COVER_OPEN``,
+      ``PAPER_JAM``).
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import urllib.request
+from io import BytesIO
+from typing import Any
+
+import pytest
+
+pytest.importorskip("PIL")
+pytest.importorskip("zxingcpp")
+
+from PIL import Image
+
+from virtrig import (
+    DeviceConfig,
+    EngineConfig,
+    SyncSimulationHarness,
+    TransportConfig,
+)
+from virtrig.printing import (
+    MediaConfig,
+    PillowTsplBackend,
+    PrintAssertions,
+    PrinterStatus,
+    PrintJobInspectorServer,
+    PrintJobStore,
+    RenderCompleteness,
+    SecurityLimits,
+    decode_barcodes_from_png,
+    get_printer_store,
+    parse_tspl,
+)
+from virtrig.printing.tspl_parser import (
+    TsplBarcodeElement,
+    TsplBoxElement,
+    TsplQrElement,
+    TsplTextElement,
+)
+
+_SYNTHETIC_50X70 = (
+    b"SIZE 50 mm, 70 mm\n"
+    b"GAP 3 mm, 0 mm\n"
+    b"DIRECTION 1\n"
+    b"CLS\n"
+    b"BOX 12,12,388,548,3\n"
+    b'TEXT 24,24,"3",0,1,1,"SYNTHETIC TSPL2 LABEL"\n'
+    b'BARCODE 28,90,"128",64,1,0,2,2,"TSPL-2026-01"\n'
+    b'QRCODE 28,200,M,4,A,0,"VIRTRIG|TSPL2|OK"\n'
+    b"PRINT 1,1\n"
+)
+
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _scan_ink_bbox(png_bytes: bytes, threshold: int = 128) -> tuple[int, int, int, int] | None:
+    """Return ``(min_x, min_y, max_x + 1, max_y + 1)`` of pixels below threshold."""
+    with Image.open(BytesIO(png_bytes)) as im:
+        gray = im.convert("L")
+        w, h = gray.size
+        buf = gray.tobytes()
+        min_x, min_y, max_x, max_y = w, h, -1, -1
+        for y in range(h):
+            row_off = y * w
+            for x in range(w):
+                if buf[row_off + x] < threshold:
+                    if x < min_x:
+                        min_x = x
+                    if y < min_y:
+                        min_y = y
+                    if x > max_x:
+                        max_x = x
+                    if y > max_y:
+                        max_y = y
+        if max_x < 0:
+            return None
+        return (min_x, min_y, max_x + 1, max_y + 1)
+
+
+class TestTsplParser:
+    def test_parse_synthetic_50x70_label(self) -> None:
+        job = parse_tspl(_SYNTHETIC_50X70)
+        assert not job.diagnostics
+        assert len(job.labels) == 1
+        label = job.labels[0]
+        assert label.width_mm == 50.0
+        assert label.height_mm == 70.0
+        assert label.direction == 1
+        assert label.copies == 1
+        assert label.gap_mm == 3.0
+        assert label.reference_x == 0 and label.reference_y == 0
+
+        texts = [e for e in label.elements if isinstance(e, TsplTextElement)]
+        assert len(texts) == 1
+        assert texts[0].text == "SYNTHETIC TSPL2 LABEL"
+        assert texts[0].x == 24 and texts[0].y == 24 and texts[0].font == "3"
+
+        boxes = [e for e in label.elements if isinstance(e, TsplBoxElement)]
+        assert len(boxes) == 1
+        assert (boxes[0].x1, boxes[0].y1, boxes[0].x2, boxes[0].y2, boxes[0].thickness) == (
+            12,
+            12,
+            388,
+            548,
+            3,
+        )
+
+        barcodes = [e for e in label.elements if isinstance(e, TsplBarcodeElement)]
+        assert len(barcodes) == 1
+        assert barcodes[0].symbology == "code128"
+        assert barcodes[0].data == "TSPL-2026-01"
+        assert barcodes[0].height == 64
+        assert barcodes[0].human_readable is True
+        assert barcodes[0].rotation == 0
+
+        qrs = [e for e in label.elements if isinstance(e, TsplQrElement)]
+        assert len(qrs) == 1
+        assert qrs[0].data == "VIRTRIG|TSPL2|OK"
+        assert qrs[0].error_correction == "M"
+        assert qrs[0].scale == 4
+        assert qrs[0].rotation == 0
+
+    def test_parse_inches_size_and_direction_mirror(self) -> None:
+        job = parse_tspl(b"SIZE 2 inch, 3 inch\nDIRECTION 0,1\nCLS\nPRINT 2,1\n")
+        label = job.labels[0]
+        assert label.width_mm == 50.8
+        assert label.height_mm == 76.2
+        assert label.direction == 0
+        assert label.mirror is True
+        assert label.copies == 2
+
+    def test_unsupported_and_security_blocked_diagnostics(self) -> None:
+        job = parse_tspl(
+            b"SIZE 50 mm, 70 mm\n"
+            b"DOWNLOAD R:EVIL.TPL\n"
+            b"RUN\n"
+            b"KILL\n"
+            b"EOP\n"
+            b"FOOBAR 1,2,3\n"
+            b"CLS\n"
+            b"PRINT 1,1\n"
+        )
+        codes = {d.code for d in job.diagnostics}
+        assert "SECURITY_BLOCKED_COMMAND" in codes
+        assert "UNSUPPORTED_COMMAND" in codes
+        blocked = [d for d in job.diagnostics if d.code == "SECURITY_BLOCKED_COMMAND"]
+        assert {d.command for d in blocked} == {"DOWNLOAD", "RUN", "KILL", "EOP"}
+
+    def test_malformed_commands_are_diagnosed(self) -> None:
+        job = parse_tspl(
+            b'SIZE 50 mm, 70 mm\nBOX 12,12\nBARCODE 10,10,"999",20,1,0,2,2,"X"\nPRINT 1,1\n'
+        )
+        codes = {d.code for d in job.diagnostics}
+        assert "UNSUPPORTED_COMMAND" in codes
+        # The label is still finalised (copies default 1) despite malformed lines.
+        assert len(job.labels) == 1
+
+    def test_unterminated_label_without_print(self) -> None:
+        job = parse_tspl(b'SIZE 50 mm, 70 mm\nCLS\nTEXT 10,10,"3",0,1,1,"HI"\n')
+        assert any(d.code == "UNTERMINATED_LABEL" for d in job.diagnostics)
+        assert len(job.labels) == 1
+
+    def test_job_too_large(self) -> None:
+        limits = SecurityLimits(max_job_bytes=1024)
+        job = parse_tspl(b"X" * 2000, limits=limits)
+        assert any(
+            d.code == "JOB_TOO_LARGE" and d.severity.value == "error" for d in job.diagnostics
+        )
+        assert job.labels == []
+
+
+class TestTsplRendering:
+    def test_synthetic_50x70_label_400x560_no_clipping_and_decodes(self) -> None:
+        media = MediaConfig.preset("50x70", dpmm=8.0)  # exact 400 x 560 dots
+        pages, diags, comp, copies = PillowTsplBackend().render(_SYNTHETIC_50X70, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert copies == 1
+        assert len(pages) == 1
+        page = pages[0]
+        assert (page.width_px, page.height_px) == (400, 560)
+        assert page.width_mm == 50.0
+        assert page.height_mm == 70.0
+        assert page.dpi == 203  # 8 dpmm * 25.4 -> 203.2 -> rounded 203
+        assert not page.clipped
+        assert not diags
+
+        decoded = {d.text: d.format_name for d in decode_barcodes_from_png(page.png_bytes)}
+        assert decoded.get("TSPL-2026-01") == "Code128"
+        assert decoded.get("VIRTRIG|TSPL2|OK") == "QRCode"
+
+        # Optional PDF output.
+        pages_pdf, _, comp_pdf, _ = PillowTsplBackend().render(
+            _SYNTHETIC_50X70, media, include_pdf=True
+        )
+        assert comp_pdf == RenderCompleteness.COMPLETE
+        assert pages_pdf[0].pdf_bytes is not None
+        assert pages_pdf[0].pdf_bytes.startswith(b"%PDF")
+
+    def test_40x30_label_320x240_decodes(self) -> None:
+        media = MediaConfig.preset("40x30", dpmm=8.0)  # exact 320 x 240 dots
+        raw = (
+            b"SIZE 40 mm, 30 mm\n"
+            b"GAP 2 mm, 0 mm\n"
+            b"DIRECTION 1\n"
+            b"CLS\n"
+            b'TEXT 10,10,"3",0,1,1,"40x30 LABEL"\n'
+            b'BARCODE 10,40,"128",40,1,0,2,2,"SHP-40X30"\n'
+            b"PRINT 1,1\n"
+        )
+        pages, diags, comp, _ = PillowTsplBackend().render(raw, media)
+        assert comp == RenderCompleteness.COMPLETE
+        assert len(pages) == 1
+        assert (pages[0].width_px, pages[0].height_px) == (320, 240)
+        assert not pages[0].clipped
+        assert not diags
+        decoded = {d.text for d in decode_barcodes_from_png(pages[0].png_bytes)}
+        assert "SHP-40X30" in decoded
+
+    def test_direction_rotation_changes_rendered_output(self) -> None:
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+        normal = (
+            b"SIZE 50 mm, 70 mm\n"
+            b"DIRECTION 1\n"
+            b"CLS\n"
+            b'TEXT 150,300,"3",0,1,1,"NORMAL DIRECTION"\n'
+            b"PRINT 1,1\n"
+        )
+        rotated = (
+            b"SIZE 50 mm, 70 mm\n"
+            b"DIRECTION 0\n"
+            b"CLS\n"
+            b'TEXT 150,300,"3",0,1,1,"ROTATED DIRECTION"\n'
+            b"PRINT 1,1\n"
+        )
+        p_norm, _, comp_n, _ = PillowTsplBackend().render(normal, media)
+        p_rot, _, comp_r, _ = PillowTsplBackend().render(rotated, media)
+        assert comp_n == RenderCompleteness.COMPLETE
+        assert comp_r == RenderCompleteness.COMPLETE
+        bb_n = _scan_ink_bbox(p_norm[0].png_bytes)
+        bb_r = _scan_ink_bbox(p_rot[0].png_bytes)
+        assert bb_n is not None and bb_r is not None
+        assert bb_n != bb_r  # DIRECTION 0 adds a 90-degree field rotation
+
+    def test_clipping_detection(self) -> None:
+        media = MediaConfig.preset("30x20", dpmm=8.0)  # 240 x 160 dots
+        raw = (
+            b"SIZE 30 mm, 20 mm\n"
+            b"CLS\n"
+            b'TEXT 200,20,"3",0,1,1,"CLIPPED_TEXT"\n'
+            b"BOX 0,0,300,160,2\n"
+            b"PRINT 1,1\n"
+        )
+        pages, diags, comp, _ = PillowTsplBackend().render(raw, media)
+        assert pages[0].clipped is True
+        assert comp == RenderCompleteness.COMPLETE
+        assert any(d.code == "CONTENT_CLIPPED" for d in diags)
+
+    def test_security_limits_enforced(self) -> None:
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+
+        # Oversized job bytes.
+        big_job = b"SIZE 50 mm, 70 mm\n" + (b"X" * 2000) + b"\nCLS\nPRINT 1,1\n"
+        pages, diags, comp, _ = PillowTsplBackend().render(
+            big_job, media, limits=SecurityLimits(max_job_bytes=1024)
+        )
+        assert comp == RenderCompleteness.FAILED
+        assert pages == []
+        assert any(d.code == "JOB_TOO_LARGE" for d in diags)
+
+        # Oversized raster (200 mm x 200 mm at 8 dpmm = 1600 x 1600 dots).
+        bomb = b"SIZE 200 mm, 200 mm\nCLS\nBOX 0,0,100,100,2\nPRINT 1,1\n"
+        pages2, diags2, comp2, _ = PillowTsplBackend().render(
+            bomb, media, limits=SecurityLimits(max_pixels=10000)
+        )
+        assert comp2 == RenderCompleteness.FAILED
+        assert pages2 == []
+        assert any(d.code == "RASTER_TOO_LARGE" for d in diags2)
+
+        # Copy-count clamping.
+        copies_label = _SYNTHETIC_50X70.replace(b"PRINT 1,1", b"PRINT 9999,1")
+        _pages3, diags3, _, copies3 = PillowTsplBackend().render(
+            copies_label, media, limits=SecurityLimits(max_copies_per_job=3)
+        )
+        assert copies3 == 3
+        assert any(d.code == "COPIES_CLAMPED" for d in diags3)
+
+
+class TestTsplAdapterOverTcp:
+    def _engine(self, device_id: str = "tcp-tspl-01", **options: Any) -> EngineConfig:
+        return EngineConfig(
+            seed=42,
+            devices=[
+                DeviceConfig(
+                    id=device_id,
+                    protocol="tspl_printer",
+                    transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                    protocol_options={"media_preset": "50x70", "dpmm": 8.0, **options},
+                )
+            ],
+        )
+
+    def test_tcp_synthetic_label_captured_and_decoded(self) -> None:
+        cfg = self._engine()
+        with SyncSimulationHarness(cfg, ephemeral_ports=False) as sim:
+            host, port = sim.get_address("tcp-tspl-01")
+            store = get_printer_store("tcp-tspl-01")
+            assert store is not None
+            assertions = PrintAssertions(store, device_id="tcp-tspl-01")
+
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(_SYNTHETIC_50X70)
+
+            job = assertions.wait_for_jobs(1)[0]
+            assertions.assert_complete(job)
+            assertions.assert_no_clipping(job)
+            assertions.assert_dimensions(
+                job, expected_width_px=400, expected_height_px=560, tolerance_px=0
+            )
+            assertions.assert_barcode_decoded(job, "TSPL-2026-01", expected_format="Code128")
+            assertions.assert_barcode_decoded(job, "VIRTRIG|TSPL2|OK", expected_format="QRCode")
+
+            # Read-only loopback inspector server.
+            with PrintJobInspectorServer(store, host="127.0.0.1", port=0) as inspector:
+                with _LOCAL_OPENER.open(f"{inspector.url}/jobs.json", timeout=5.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    assert len(data["jobs"]) == 1
+                with _LOCAL_OPENER.open(
+                    f"{inspector.url}/jobs/{job.job_id}/page/0.png", timeout=5.0
+                ) as resp:
+                    assert resp.read().startswith(b"\x89PNG")
+
+    def test_tcp_tspl_stateful_faults_media_out_cover_open_paper_jam(self) -> None:
+        cfg = self._engine()
+        with SyncSimulationHarness(cfg, ephemeral_ports=False) as sim:
+            host, port = sim.get_address("tcp-tspl-01")
+            store = get_printer_store("tcp-tspl-01")
+            assert store is not None
+            assertions = PrintAssertions(store, device_id="tcp-tspl-01")
+
+            # Baseline good job.
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(_SYNTHETIC_50X70)
+            assertions.wait_for_jobs(1)
+
+            # Inject faults one at a time; each job must fail cleanly without rendering.
+            for fault in (
+                PrinterStatus.MEDIA_OUT.value,
+                PrinterStatus.COVER_OPEN.value,
+                PrinterStatus.PAPER_JAM.value,
+            ):
+                sim.set_state("tcp-tspl-01", {"printer_status": fault})
+                with socket.create_connection((host, port), timeout=5.0) as sock:
+                    sock.sendall(_SYNTHETIC_50X70)
+                jobs = assertions.wait_for_jobs(
+                    2 + ["media_out", "cover_open", "paper_jam"].index(fault)
+                )
+                assert jobs[-1].completeness == RenderCompleteness.FAILED
+                assert jobs[-1].printer_status_at_ingest.value == fault
+
+            # Recover to READY.
+            sim.set_state("tcp-tspl-01", {"printer_status": PrinterStatus.READY.value})
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(_SYNTHETIC_50X70)
+            job = assertions.wait_for_jobs(5)[-1]
+            assertions.assert_complete(job)
+
+    def test_tcp_tspl_interrupted_job_on_disconnect(self) -> None:
+        cfg = self._engine()
+        with SyncSimulationHarness(cfg, ephemeral_ports=False) as sim:
+            host, port = sim.get_address("tcp-tspl-01")
+            store = get_printer_store("tcp-tspl-01")
+            assert store is not None
+            assertions = PrintAssertions(store, device_id="tcp-tspl-01")
+
+            # Label without PRINT terminator, then disconnect -> interrupted PARTIAL job.
+            unterminated = _SYNTHETIC_50X70.replace(b"PRINT 1,1\n", b"")
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(unterminated)
+            job = assertions.wait_for_jobs(1)[0]
+            assert job.interrupted is True
+            assert job.completeness == RenderCompleteness.PARTIAL
+
+    def test_bounded_store_fifo_eviction(self) -> None:
+        limits = SecurityLimits(max_stored_jobs=2)
+        store = PrintJobStore(limits=limits)
+        backend = PillowTsplBackend()
+        media = MediaConfig.preset("30x20", dpmm=8.0)
+
+        for i in range(4):
+            pages, diags, comp, _ = backend.render(
+                f'SIZE 30 mm, 20 mm\nCLS\nTEXT 5,5,"3",0,1,1,"JOB-{i}"\nPRINT 1,1\n'.encode(),
+                media,
+            )
+            from virtrig.printing.models import PrintJob
+
+            store.add(
+                PrintJob(
+                    job_id=f"job-{i}",
+                    device_id="dev-1",
+                    language="tspl",
+                    backend_name="pillow-tspl",
+                    media=media,
+                    raw_bytes=b"SIZE 30 mm, 20 mm\nCLS\nPRINT 1,1\n",
+                    completeness=comp,
+                    pages=pages,
+                    diagnostics=diags,
+                )
+            )
+        assert store.count() == 2
+        assert store.evicted_count == 2
+        assert [j.job_id for j in store.list_jobs()] == ["job-2", "job-3"]

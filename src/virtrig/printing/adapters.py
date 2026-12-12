@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from virtrig.config import FramingConfig
-from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
+from virtrig.printing.backends import (
+    PillowEscPosBackend,
+    PillowTsplBackend,
+    PillowZplBackend,
+    RenderBackend,
+)
 from virtrig.printing.barcodes import require_printing_extras
 from virtrig.printing.media import MediaConfig, Orientation
 from virtrig.printing.models import (
@@ -457,3 +462,89 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
             self._ingest_and_render_job(bytes(buf), state, interrupted=False)
         else:
             self._publish_state(state)
+
+
+class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
+    """Stateful TSPL / TSPL2 virtual label printer adapter with local rendering.
+
+    Jobs are accumulated line by line and rendered on a ``PRINT`` / ``END``
+    terminator, or on client disconnect (interrupted). Integrates with the
+    shared fault lifecycle (``MEDIA_OUT``, ``COVER_OPEN``, ``PAPER_JAM``, ...).
+    """
+
+    protocol_name = "tspl_printer"
+    default_media_preset = "50x70"
+
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        opts = dict(options or {})
+        backend: RenderBackend = opts.get("backend") or PillowTsplBackend()
+        super().__init__(opts, backend=backend)
+        self._pending_lines: dict[str, list[bytes]] = {}
+
+    async def handle_frame(
+        self,
+        frame: bytes,
+        state: DeviceStateStore,
+        context: ConnectionContext,
+    ) -> ProtocolResponse:
+        self._sync_state_from_store(state)
+        buf = self._buffers.setdefault(context.connection_id, bytearray())
+
+        if len(buf) + len(frame) > self.limits.max_job_bytes:
+            buf.clear()
+            self.printer_state.buffer_used_bytes = 0
+            self.printer_state.status = PrinterStatus.BUFFER_FULL
+            self.printer_state.jobs_failed += 1
+            self.printer_state.last_error = (
+                f"Incoming TSPL stream exceeded max_job_bytes ({self.limits.max_job_bytes})."
+            )
+            self._publish_state(state)
+            return ProtocolResponse()
+
+        buf.extend(frame)
+        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+
+        data = bytes(buf)
+        complete_lines, leftover = self._split_complete_lines(data)
+        del buf[: len(data) - len(leftover)]
+        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+
+        pending = self._pending_lines.setdefault(context.connection_id, [])
+        for line in complete_lines:
+            line = line.strip(b"\r")
+            if not line.strip():
+                continue
+            pending.append(line)
+            upper = line.upper()
+            if upper.startswith(b"PRINT") or upper.startswith(b"END"):
+                raw_job = b"\n".join(pending)
+                pending.clear()
+                self._ingest_and_render_job(raw_job, state, interrupted=False)
+
+        self._pending_lines[context.connection_id] = pending
+        return ProtocolResponse()
+
+    async def on_disconnect(
+        self,
+        state: DeviceStateStore,
+        context: ConnectionContext,
+    ) -> None:
+        self._sync_state_from_store(state)
+        buf = self._buffers.pop(context.connection_id, None)
+        pending = self._pending_lines.pop(context.connection_id, [])
+        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+
+        chunks = [p for p in pending if p]
+        if buf and bytes(buf).strip():
+            chunks.append(bytes(buf))
+        raw_job = b"\n".join(chunks)
+        if raw_job.strip():
+            self._ingest_and_render_job(raw_job, state, interrupted=True)
+        else:
+            self._publish_state(state)
+
+    @staticmethod
+    def _split_complete_lines(data: bytes) -> tuple[list[bytes], bytes]:
+        """Split ``data`` into ``\n``-terminated lines plus a trailing partial line."""
+        parts = data.split(b"\n")
+        return parts[:-1], parts[-1] if parts else b""
