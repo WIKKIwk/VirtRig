@@ -45,7 +45,8 @@ class SimulationEngine:
             s.name: s for s in self.config.scenarios
         }
         self._started = False
-        self._starting: asyncio.Task[dict[str, TransportAddress]] | None = None
+        self._starting: asyncio.Future[dict[str, TransportAddress]] | None = None
+        self._startup_task: asyncio.Task[dict[str, TransportAddress]] | None = None
         self._stopping: asyncio.Task[None] | None = None
 
         for device_cfg in self.config.devices:
@@ -135,9 +136,12 @@ class SimulationEngine:
                     raise
             initialized = True
 
+        # The allocation task may finish just before the initiating caller is
+        # cancelled. Publish the result to joiners only after that handoff.
+        self._starting = asyncio.get_running_loop().create_future()
         try:
-            self._starting = spawn(self.lifecycle.start_all(initialize=initialize))
-            return await self._starting
+            self._startup_task = spawn(self.lifecycle.start_all(initialize=initialize))
+            addresses = await self._startup_task
         except BaseException as exc:
             # A cancellation can arrive between the child committing and the
             # caller accepting its result. Only unwind this call's acquisitions.
@@ -151,8 +155,18 @@ class SimulationEngine:
                         self.events.emit("engine.stopped")
                 with preserve_error(exc):
                     await finish_cleanup(self.events.close())
+            if isinstance(exc, asyncio.CancelledError):
+                self._starting.cancel()
+            else:
+                self._starting.set_exception(exc)
+                # The initiator observes the error even if all joiners left.
+                self._starting.exception()
             raise
+        else:
+            self._starting.set_result(dict(addresses))
+            return addresses
         finally:
+            self._startup_task = None
             self._starting = None
 
     async def stop(self) -> None:
@@ -169,7 +183,8 @@ class SimulationEngine:
 
     async def _stop_once(self) -> None:
         if self._starting is not None:
-            self._starting.cancel()
+            if self._startup_task is not None:
+                self._startup_task.cancel()
             await asyncio.gather(self._starting, return_exceptions=True)
         was_running, self._started = self._started, False
 
