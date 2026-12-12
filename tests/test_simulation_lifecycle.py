@@ -919,3 +919,123 @@ async def test_subscriber_schedule_error_releases_unscheduled_coroutine() -> Non
         inspect.iscoroutine(pending) and inspect.getcoroutinestate(pending) == inspect.CORO_CLOSED
     )
     await bus.close()
+
+
+async def test_shutdown_excludes_controls_until_the_last_subscriber_finishes() -> None:
+    engine = SimulationEngine(config("a"))
+    device = engine.devices.get("a")
+    runner = engine.scenarios
+    entered, closing = asyncio.Event(), Barrier()
+    observed: list[str] = []
+
+    async def subscriber(event: Event) -> None:
+        if event.kind != "engine.started":
+            return
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # Device shutdown has finished. The session still owns the registry.
+            try:
+                await engine.lifecycle.start_device("a")
+            except RuntimeError:
+                observed.append("rejected")
+            await closing.pause()
+
+    engine.events.subscribe(subscriber)
+    await engine.start()
+    await asyncio.wait_for(entered.wait(), 3)
+    first = engine.get_address("a")
+    stop = asyncio.create_task(engine.stop())
+    try:
+        await closing.wait()
+        assert observed == ["rejected"] and not device.needs_cleanup
+        with pytest.raises(RuntimeError, match="transition"):
+            await device.start()
+        with pytest.raises(RuntimeError, match="transition"):
+            await engine.lifecycle.start_all()
+        with pytest.raises(RuntimeError, match="transition"):
+            await engine.lifecycle.restart_device("a")
+        with pytest.raises(RuntimeError, match="lifecycle"):
+            engine.devices.unregister("a")
+        with pytest.raises(RuntimeError, match="transition"):
+            await runner.run(ScenarioConfig(name="late"))
+    finally:
+        closing.release.set()
+        await asyncio.wait_for(stop, 3)
+    assert not engine.is_running and device.address is None
+    assert_released([first])
+    # An explicit per-device start is supported again after stop returns.
+    second = await engine.lifecycle.start_device("a")
+    await engine.stop()
+    assert_released([second])
+
+
+async def test_start_reserves_devices_across_callbacks_and_other_tasks() -> None:
+    engine = SimulationEngine(config("a", "b"))
+    first, second = engine.devices.all()
+    paused = Barrier()
+
+    async def hook(_state: object) -> None:
+        await paused.pause()
+        # This call runs in the startup task but does not own the transaction.
+        await first.stop()
+
+    with patch.object(second.protocol, "on_start", hook):
+        start = asyncio.create_task(engine.start())
+        try:
+            await paused.wait()
+            address = engine.get_address("a")
+            with pytest.raises(RuntimeError, match="transition"):
+                await first.stop()
+            assert first.is_running
+        finally:
+            paused.release.set()
+        with pytest.raises(RuntimeError, match="transition"):
+            await asyncio.wait_for(start, 3)
+    assert not engine.is_running and not first.needs_cleanup and not second.needs_cleanup
+    assert_released([address])
+    async with engine:
+        assert first.is_running and second.is_running
+
+
+async def test_failed_start_blocks_reacquisition_during_recorder_cleanup() -> None:
+    engine = SimulationEngine(config("a"))
+    device = engine.devices.get("a")
+    closing = Barrier()
+    with (
+        patch.object(device.protocol, "on_start", side_effect=OSError("failed protocol")),
+        patch.object(engine.events, "close", closing.pause),
+    ):
+        start = asyncio.create_task(engine.start())
+        try:
+            await closing.wait()
+            assert not device.needs_cleanup
+            with pytest.raises(RuntimeError, match="transition"):
+                await engine.lifecycle.start_device("a")
+            with pytest.raises(RuntimeError, match="transition"):
+                await device.start()
+        finally:
+            closing.release.set()
+        with pytest.raises(OSError, match="failed protocol"):
+            await asyncio.wait_for(start, 3)
+    async with engine:
+        assert device.is_running
+
+
+async def test_registered_device_has_one_controller_until_detached() -> None:
+    first = SimulationEngine(config("a"))
+    second = SimulationEngine()
+    device = first.devices.get("a")
+    with pytest.raises(ValueError, match="already belongs"):
+        second.devices.register(device)
+    assert first.devices.unregister("a") is device
+    # Its configured services stay attached to the device. Return it to its
+    # original registry after checking that removal releases the reservation.
+    second.devices.register(device)
+    assert second.devices.unregister("a") is device
+    first.devices.register(device)
+    async with first:
+        address = first.get_address("a")
+        assert device.is_running
+    assert_released([address])
