@@ -29,12 +29,14 @@ import threading
 from itertools import count
 from typing import Any
 
+from virtrig._cleanup import finish_cleanup, preserve_error, spawn
 from virtrig.events import EventBus
 from virtrig.transport.base import (
     ClientConnection,
     ConnectionHandler,
     Transport,
     TransportAddress,
+    close_session,
 )
 from virtrig.transport.framing import FrameCodec
 
@@ -284,7 +286,8 @@ class _Win32SerialConnection(ClientConnection):
         async with self._write_lock:
             if self._closed:
                 return
-            await asyncio.to_thread(self._write_sync, data)
+            # Cancellation does not stop a native write. Join it before CloseHandle.
+            await finish_cleanup(asyncio.to_thread(self._write_sync, data))
 
     def _write_sync(self, data: bytes) -> None:
         windll = getattr(ctypes, "windll", None)
@@ -405,20 +408,27 @@ class SerialPortTransport(Transport):
         async with self._lifecycle_lock:
             if self._bound_address is not None:
                 return self._bound_address
+            if self._win_handle is not None:
+                raise RuntimeError("Serial port requires cleanup before restart")
 
             self._handler = on_connection
             self._loop = asyncio.get_running_loop()
 
-            if sys.platform == "win32":
-                self._start_windows()
-            else:
-                self._start_posix()
+            try:
+                if sys.platform == "win32":
+                    self._start_windows()
+                else:
+                    self._start_posix()
 
-            self._bound_address = TransportAddress(host=self._port, port=0)
-            self._spawn_session()
-            if sys.platform == "win32":
-                self._start_windows_reader_thread()
-            return self._bound_address
+                self._bound_address = TransportAddress(host=self._port, port=0)
+                self._spawn_session()
+                if sys.platform == "win32":
+                    self._start_windows_reader_thread()
+                return self._bound_address
+            except BaseException as exc:
+                with preserve_error(exc):
+                    await finish_cleanup(self._stop_locked())
+                raise
 
     def _start_posix(self) -> None:
         flags = os.O_RDWR | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -432,8 +442,8 @@ class SerialPortTransport(Transport):
                 parity=self._parity,
                 stopbits=self._stopbits,
             )
-        except Exception:
-            with contextlib.suppress(OSError):
+        except BaseException as exc:
+            with preserve_error(exc):
                 os.close(fd)
             raise
         self._fd = fd
@@ -475,9 +485,10 @@ class SerialPortTransport(Transport):
             timeouts = _Win32CommTimeouts(0, 0, 50, 0, 1000)
             if not kernel32.SetCommTimeouts(ctypes.c_void_p(handle), ctypes.byref(timeouts)):
                 raise OSError(f"SetCommTimeouts failed for {self._port!r}")
-        except Exception:
-            with contextlib.suppress(Exception):
-                kernel32.CloseHandle(ctypes.c_void_p(handle))
+        except BaseException as exc:
+            with preserve_error(exc):
+                if not kernel32.CloseHandle(ctypes.c_void_p(handle)):
+                    raise OSError("CloseHandle failed during serial setup") from exc
             raise
 
         self._win_handle = int(handle)
@@ -491,8 +502,8 @@ class SerialPortTransport(Transport):
             name=f"virtrig-serial-{self._device_id}",
             daemon=True,
         )
-        self._win_thread = thread
         thread.start()
+        self._win_thread = thread
 
     def _windows_read_loop(self, stop_event: threading.Event) -> None:
         windll = getattr(ctypes, "windll", None)
@@ -513,7 +524,11 @@ class SerialPortTransport(Transport):
             if nread.value > 0:
                 chunk = buf.raw[: nread.value]
                 if self._loop is not None and not self._loop.is_closed():
-                    self._loop.call_soon_threadsafe(self._deliver_chunk, chunk)
+                    self._loop.call_soon_threadsafe(self._deliver_windows_chunk, stop_event, chunk)
+
+    def _deliver_windows_chunk(self, source: threading.Event, chunk: bytes) -> None:
+        if source is self._win_stop_event and not source.is_set():
+            self._deliver_chunk(chunk)
 
     def _deliver_chunk(self, chunk: bytes) -> None:
         if (
@@ -550,7 +565,7 @@ class SerialPortTransport(Transport):
                 framer=self._framer,
             )
         self._active_conn = conn
-        self._session_task = asyncio.create_task(self._run_session(conn))
+        self._session_task = spawn(self._run_session(conn))
 
     async def _run_session(self, conn: ClientConnection) -> None:
         try:
@@ -589,55 +604,41 @@ class SerialPortTransport(Transport):
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
-            if self._fd is not None and self._loop is not None:
-                with contextlib.suppress(Exception):
-                    self._loop.remove_reader(self._fd)
+            await finish_cleanup(self._stop_locked())
 
-            if self._win_stop_event is not None:
-                self._win_stop_event.set()
-
-            # Cancel any blocked ReadFile/WriteFile I/O on the Win32 COM handle before
-            # joining the reader thread and closing the handle (avoids stalled/locked ports).
-            if self._win_handle is not None:
-                windll = getattr(ctypes, "windll", None)
-                if windll is not None:
-                    cancel_io_ex = getattr(windll.kernel32, "CancelIoEx", None)
-                    if cancel_io_ex is not None:
-                        with contextlib.suppress(Exception):
-                            cancel_io_ex(ctypes.c_void_p(self._win_handle), None)
-
-            task = self._session_task
-            self._session_task = None
-            if task is not None and not task.done():
-                task.cancel()
-
-            if self._active_conn is not None:
-                await self._active_conn.close(abrupt=False)
-                self._active_conn = None
-
-            if task is not None:
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-            if self._win_thread is not None:
-                await asyncio.to_thread(self._win_thread.join, 0.5)
-                self._win_thread = None
+    async def _stop_locked(self) -> None:
+        fd, self._fd = self._fd, None
+        self._bound_address = None
+        self._handler = None
+        if self._win_stop_event is not None:
+            self._win_stop_event.set()
+        windll = getattr(ctypes, "windll", None)
+        try:
+            if fd is not None and self._loop is not None:
+                self._loop.remove_reader(fd)
+            if self._win_handle is not None and windll is not None:
+                # Interrupt native reads and writes before waiting on either worker.
+                windll.kernel32.CancelIoEx(ctypes.c_void_p(self._win_handle), None)
+        finally:
+            try:
+                await self.disconnect_all(abrupt=False)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+                if self._win_thread is not None:
+                    await asyncio.to_thread(self._win_thread.join, 2.0)
+                    if self._win_thread.is_alive():
+                        raise TimeoutError(
+                            "Serial reader still active, retry stop before restarting"
+                        )
+                    self._win_thread = None
                 self._win_stop_event = None
-
-            if self._fd is not None:
-                with contextlib.suppress(OSError):
-                    os.close(self._fd)
-                self._fd = None
-
-            if self._win_handle is not None:
-                windll = getattr(ctypes, "windll", None)
-                if windll is not None:
-                    with contextlib.suppress(Exception):
-                        windll.kernel32.CloseHandle(ctypes.c_void_p(self._win_handle))
-                self._win_handle = None
-
-            self._reader = None
-            self._bound_address = None
+                if self._win_handle is not None and windll is not None:
+                    if not windll.kernel32.CloseHandle(ctypes.c_void_p(self._win_handle)):
+                        raise OSError("CloseHandle failed for virtual serial port")
+                    self._win_handle = None
+                self._reader = None
+                self._loop = None
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
         previous = self._available
@@ -658,15 +659,8 @@ class SerialPortTransport(Transport):
             )
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
-        if self._active_conn is None:
-            return 0
-        conn = self._active_conn
-        self._active_conn = None
-        await conn.close(abrupt=abrupt)
-        task = self._session_task
-        self._session_task = None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        return 1
+        conn, self._active_conn = self._active_conn, None
+        task, self._session_task = self._session_task, None
+        if conn is not None or task is not None:
+            await finish_cleanup(close_session(task, conn, abrupt=abrupt))
+        return int(conn is not None)

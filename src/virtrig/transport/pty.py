@@ -17,12 +17,14 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
+from virtrig._cleanup import finish_cleanup, preserve_error, spawn
 from virtrig.events import EventBus
 from virtrig.transport.base import (
     ClientConnection,
     ConnectionHandler,
     Transport,
     TransportAddress,
+    close_session,
 )
 from virtrig.transport.framing import FrameCodec
 
@@ -118,8 +120,8 @@ class PosixPtyTransport(Transport):
             )
         self._device_id = device_id
         self._framer = framer
-        self._symlink_target = Path(symlink.strip()) if symlink is not None else None
-        self._created_symlink = False
+        self._symlink_target = Path(symlink.strip()).absolute() if symlink is not None else None
+        self._link_identity: os.stat_result | None = None
         self._event_bus = event_bus
         self._available = available
 
@@ -143,7 +145,7 @@ class PosixPtyTransport(Transport):
     @property
     def symlink_path(self) -> str | None:
         """Return the configured symlink path if created, else None."""
-        return str(self._symlink_target) if self._created_symlink and self._symlink_target else None
+        return str(self._symlink_target) if self._link_identity is not None else None
 
     @property
     def address(self) -> TransportAddress | None:
@@ -177,46 +179,32 @@ class PosixPtyTransport(Transport):
             self._handler = on_connection
             self._loop = asyncio.get_running_loop()
 
-            master_fd, slave_fd = pty.openpty()
-            created_symlink = False
+            self._master_fd, self._slave_fd = pty.openpty()
             try:
-                tty.setraw(slave_fd)
-                os.set_blocking(master_fd, False)
-                slave_path = os.ttyname(slave_fd)
-
-                display_path = slave_path
+                tty.setraw(self._slave_fd)
+                os.set_blocking(self._master_fd, False)
+                self._slave_path = os.ttyname(self._slave_fd)
+                display_path = self._slave_path
                 if self._symlink_target is not None:
-                    self._symlink_target.parent.mkdir(parents=True, exist_ok=True)
-                    if self._symlink_target.is_symlink():
-                        self._symlink_target.unlink()
-                    elif self._symlink_target.exists():
+                    target = self._symlink_target
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.exists() and not target.is_symlink():
                         raise FileExistsError(
                             f"Refusing to overwrite existing non-symlink path "
-                            f"{self._symlink_target} for PTY device {self._device_id!r}"
+                            f"{target} for PTY device {self._device_id!r}"
                         )
-                    os.symlink(slave_path, self._symlink_target)
-                    created_symlink = True
-                    display_path = str(self._symlink_target)
-            except Exception:
-                if created_symlink and self._symlink_target is not None:
-                    with contextlib.suppress(OSError):
-                        if self._symlink_target.is_symlink():
-                            self._symlink_target.unlink()
-                with contextlib.suppress(OSError):
-                    os.close(master_fd)
-                with contextlib.suppress(OSError):
-                    os.close(slave_fd)
+                    # symlink() fails atomically even for a dangling pre-existing link.
+                    os.symlink(self._slave_path, target)
+                    self._link_identity = target.lstat()
+                    display_path = str(target)
+                self._bound_address = TransportAddress(host=display_path, port=0)
+                self._loop.add_reader(self._master_fd, self._on_master_readable)
+                self._spawn_session()
+                return self._bound_address
+            except BaseException as exc:
+                with preserve_error(exc):
+                    await finish_cleanup(self._stop_locked())
                 raise
-
-            self._master_fd = master_fd
-            self._slave_fd = slave_fd
-            self._slave_path = slave_path
-            self._created_symlink = created_symlink
-
-            self._bound_address = TransportAddress(host=display_path, port=0)
-            self._loop.add_reader(master_fd, self._on_master_readable)
-            self._spawn_session()
-            return self._bound_address
 
     def _spawn_session(self) -> None:
         if self._master_fd is None or self._bound_address is None or self._handler is None:
@@ -232,7 +220,7 @@ class PosixPtyTransport(Transport):
             framer=self._framer,
         )
         self._active_conn = conn
-        self._session_task = asyncio.create_task(self._run_session(conn))
+        self._session_task = spawn(self._run_session(conn))
 
     async def _run_session(self, conn: PtyClientConnection) -> None:
         try:
@@ -277,44 +265,42 @@ class PosixPtyTransport(Transport):
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
-            # Remove reader BEFORE feeding EOF/closing so queued callbacks cannot
-            # call StreamReader.feed_data() after feed_eof().
-            if self._master_fd is not None and self._loop is not None:
-                with contextlib.suppress(Exception):
-                    self._loop.remove_reader(self._master_fd)
+            await finish_cleanup(self._stop_locked())
 
-            task = self._session_task
-            self._session_task = None
-            if task is not None and not task.done():
-                task.cancel()
+    def _unlink_owned(self) -> None:
+        target, identity = self._symlink_target, self._link_identity
+        if target is None or identity is None:
+            return
+        with contextlib.suppress(FileNotFoundError):
+            current = target.lstat()
+            if (
+                os.path.samestat(identity, current)
+                and identity.st_ctime_ns == current.st_ctime_ns
+                and os.readlink(target) == self._slave_path
+            ):
+                target.unlink()
+        self._link_identity = None
 
-            if self._active_conn is not None:
-                await self._active_conn.close(abrupt=False)
-                self._active_conn = None
-
-            if task is not None:
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-            if self._master_fd is not None:
-                with contextlib.suppress(OSError):
-                    os.close(self._master_fd)
-                self._master_fd = None
-
+    async def _stop_locked(self) -> None:
+        # Stop reads before EOF and drain the session before releasing its descriptors.
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(self._unlink_owned)
             if self._slave_fd is not None:
-                with contextlib.suppress(OSError):
-                    os.close(self._slave_fd)
-                self._slave_fd = None
-
-            if self._created_symlink and self._symlink_target is not None:
-                with contextlib.suppress(OSError):
-                    if self._symlink_target.is_symlink():
-                        self._symlink_target.unlink()
-                self._created_symlink = False
-
-            self._reader = None
-            self._slave_path = None
+                cleanup.callback(os.close, self._slave_fd)
+            master, loop = self._master_fd, self._loop
+            if master is not None:
+                cleanup.callback(os.close, master)
+            self._master_fd = self._slave_fd = None
             self._bound_address = None
+            self._reader = None
+            self._handler = None
+            self._loop = None
+            try:
+                if master is not None and loop is not None:
+                    loop.remove_reader(master)
+            finally:
+                await self.disconnect_all(abrupt=False)
+        self._slave_path = None
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
         previous = self._available
@@ -331,15 +317,8 @@ class PosixPtyTransport(Transport):
             )
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
-        if self._active_conn is None:
-            return 0
-        conn = self._active_conn
-        self._active_conn = None
-        await conn.close(abrupt=abrupt)
-        task = self._session_task
-        self._session_task = None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        return 1
+        conn, self._active_conn = self._active_conn, None
+        task, self._session_task = self._session_task, None
+        if conn is not None or task is not None:
+            await finish_cleanup(close_session(task, conn, abrupt=abrupt))
+        return int(conn is not None)

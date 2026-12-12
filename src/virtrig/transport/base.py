@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -70,6 +71,22 @@ class ClientConnection(ABC):
 
 
 ConnectionHandler = Callable[[ClientConnection], Awaitable[None]]
+
+
+async def close_session(
+    task: asyncio.Task[None] | None, connection: ClientConnection | None, *, abrupt: bool
+) -> None:
+    """Drain a single-session transport even when its task never ran."""
+    if task is not None:
+        task.cancel()
+    try:
+        if connection is not None:
+            await connection.close(abrupt=abrupt)
+    finally:
+        if task is not None:
+            (result,) = await asyncio.gather(task, return_exceptions=True)
+            if isinstance(result, Exception):
+                raise result
 
 
 class Transport(ABC):

@@ -23,12 +23,14 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
+from virtrig._cleanup import finish_cleanup, preserve_error, spawn
 from virtrig.events import EventBus
 from virtrig.transport.base import (
     ClientConnection,
     ConnectionHandler,
     Transport,
     TransportAddress,
+    close_session,
 )
 
 # Linux <linux/if_arp.h> & <linux/if.h> constants
@@ -440,7 +442,7 @@ class SocketCanTransport(Transport):
 
             af_can: int = getattr(socket, "AF_CAN", 29)
             can_raw: int = getattr(socket, "CAN_RAW", 1)
-            sock = socket.socket(af_can, socket.SOCK_RAW, can_raw)
+            self._sock = sock = socket.socket(af_can, socket.SOCK_RAW, can_raw)
             try:
                 if self._can_fd:
                     sock.setsockopt(SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)
@@ -450,16 +452,16 @@ class SocketCanTransport(Transport):
                     sock.setsockopt(SOL_CAN_RAW, CAN_RAW_RECV_OWN_MSGS, 1)
                 sock.bind((self._interface,))
                 sock.setblocking(False)
-            except Exception:
-                with contextlib.suppress(OSError):
-                    sock.close()
+                self._bound_address = TransportAddress(
+                    host=f"socketcan://{self._interface}", port=0
+                )
+                self._loop.add_reader(sock.fileno(), self._on_readable)
+                self._spawn_session()
+                return self._bound_address
+            except BaseException as exc:
+                with preserve_error(exc):
+                    await finish_cleanup(self._stop_locked())
                 raise
-
-            self._sock = sock
-            self._bound_address = TransportAddress(host=f"socketcan://{self._interface}", port=0)
-            self._loop.add_reader(sock.fileno(), self._on_readable)
-            self._spawn_session()
-            return self._bound_address
 
     def _spawn_session(self) -> None:
         if self._sock is None or self._handler is None:
@@ -474,7 +476,7 @@ class SocketCanTransport(Transport):
             can_fd=self._can_fd,
         )
         self._active_conn = conn
-        self._session_task = asyncio.create_task(self._run_session(conn))
+        self._session_task = spawn(self._run_session(conn))
 
     async def _run_session(self, conn: SocketCanConnection) -> None:
         try:
@@ -518,30 +520,23 @@ class SocketCanTransport(Transport):
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
-            if self._sock is not None and self._loop is not None:
-                with contextlib.suppress(Exception):
-                    self._loop.remove_reader(self._sock.fileno())
+            await finish_cleanup(self._stop_locked())
 
-            task = self._session_task
-            self._session_task = None
-            if task is not None and not task.done():
-                task.cancel()
-
-            if self._active_conn is not None:
-                await self._active_conn.close(abrupt=False)
-                self._active_conn = None
-
-            if task is not None:
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-            if self._sock is not None:
-                with contextlib.suppress(OSError):
-                    self._sock.close()
-                self._sock = None
-
+    async def _stop_locked(self) -> None:
+        sock, self._sock = self._sock, None
+        try:
+            try:
+                if sock is not None and self._loop is not None:
+                    self._loop.remove_reader(sock.fileno())
+            finally:
+                await self.disconnect_all(abrupt=False)
+        finally:
+            if sock is not None:
+                sock.close()
             self._queue = None
             self._bound_address = None
+            self._handler = None
+            self._loop = None
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
         previous = self._available
@@ -558,15 +553,8 @@ class SocketCanTransport(Transport):
             )
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
-        if self._active_conn is None:
-            return 0
-        conn = self._active_conn
-        self._active_conn = None
-        await conn.close(abrupt=abrupt)
-        task = self._session_task
-        self._session_task = None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        return 1
+        conn, self._active_conn = self._active_conn, None
+        task, self._session_task = self._session_task, None
+        if conn is not None or task is not None:
+            await finish_cleanup(close_session(task, conn, abrupt=abrupt))
+        return int(conn is not None)

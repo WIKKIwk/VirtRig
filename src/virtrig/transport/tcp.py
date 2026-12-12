@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 import sys
 from itertools import count
 
+from virtrig._cleanup import finish_cleanup, preserve_error, spawn
 from virtrig.events import EventBus
 from virtrig.transport.base import (
     ClientConnection,
@@ -62,15 +63,18 @@ class TcpClientConnection(ClientConnection):
         if self._closed:
             return
         self._closed = True
+        if abrupt:
+            self._writer.transport.abort()
+            return
+        self._writer.close()
         try:
-            if abrupt:
-                self._writer.transport.abort()
-            else:
-                self._writer.close()
-                with contextlib.suppress(ConnectionError, OSError, asyncio.CancelledError):
-                    await self._writer.wait_closed()
-        except Exception:
-            pass
+            async with asyncio.timeout(1.0):
+                await self._writer.wait_closed()
+        except (TimeoutError, OSError):
+            self._writer.transport.abort()
+        except asyncio.CancelledError:
+            self._writer.transport.abort()
+            raise
 
 
 class AsyncioTcpTransport(Transport):
@@ -133,47 +137,78 @@ class AsyncioTcpTransport(Transport):
     async def _bind_listener(self, host: str, port: int) -> TransportAddress:
         stream_limit = max(64, self._framer.max_frame_bytes + 64)
         reuse_address = sys.platform != "win32"
-        self._server = await asyncio.start_server(
-            self._handle_client,
+
+        def accepted(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            # Register ownership synchronously. A task cancelled before its first
+            # instruction cannot run a finally block to close an accepted socket.
+            if self._server is not server or not server.is_serving():
+                writer.transport.abort()
+                return
+            conn_id = f"{self._device_id}-conn-{next(self._conn_seq)}"
+            conn = TcpClientConnection(conn_id, reader, writer, self._framer)
+            self._active_connections[conn_id] = conn
+            try:
+                task = spawn(self._handle_client(conn))
+            except BaseException:
+                self._active_connections.pop(conn_id, None)
+                writer.transport.abort()
+                raise
+            self._connection_tasks.add(task)
+            task.add_done_callback(self._connection_done)
+
+        server = await asyncio.start_server(
+            accepted,
             host=host,
             port=port,
             limit=stream_limit,
             reuse_address=reuse_address,
+            start_serving=False,
         )
-        sockets = self._server.sockets
-        if not sockets:
-            raise RuntimeError(f"TCP transport for {self._device_id!r} failed to bind any socket")
-        sockname = sockets[0].getsockname()
-        self._bound_address = TransportAddress(host=str(sockname[0]), port=int(sockname[1]))
-        return self._bound_address
+        self._server = server
+        try:
+            sockets = server.sockets
+            if not sockets:
+                raise RuntimeError(f"TCP transport for {self._device_id!r} failed to bind")
+            sockname = sockets[0].getsockname()
+            self._bound_address = TransportAddress(host=str(sockname[0]), port=int(sockname[1]))
+            await server.start_serving()
+            return self._bound_address
+        except BaseException as exc:
+            with preserve_error(exc):
+                await finish_cleanup(self._close_listener_and_connections(abrupt=True))
+            raise
+
+    def _connection_done(self, task: asyncio.Task[None]) -> None:
+        self._connection_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logging.getLogger(__name__).error("TCP connection failed", exc_info=error)
 
     async def _close_listener_and_connections(self, *, abrupt: bool) -> None:
-        if self._server is not None:
-            self._server.close()
-
-        # Cancel active connection tasks FIRST so sleeping delays/timeouts/streams exit promptly.
+        server, self._server = self._server, None
+        self._bound_address = None
+        if server is not None:
+            server.close()
         tasks = list(self._connection_tasks)
         for task in tasks:
-            if not task.done():
-                task.cancel()
-
+            task.cancel()
         await self.disconnect_all(abrupt=abrupt)
-
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
         self._connection_tasks.clear()
         self._active_connections.clear()
-
-        if self._server is not None:
-            await self._server.wait_closed()
-            self._server = None
-        self._bound_address = None
+        if server is not None:
+            await server.wait_closed()
+        failures = [error for error in results if isinstance(error, Exception)]
+        if failures:
+            raise ExceptionGroup("TCP connection cleanup failed", failures)
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
             self._refusing_connections = False
-            await self._close_listener_and_connections(abrupt=False)
             self._reserved_address = None
+            try:
+                await finish_cleanup(self._close_listener_and_connections(abrupt=False))
+            finally:
+                self._handler = None
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
         previous = self._available
@@ -198,7 +233,7 @@ class AsyncioTcpTransport(Transport):
                 if self._bound_address is not None:
                     self._reserved_address = self._bound_address
                 self._refusing_connections = True
-                await self._close_listener_and_connections(abrupt=True)
+                await finish_cleanup(self._close_listener_and_connections(abrupt=True))
                 if self._event_bus is not None:
                     self._event_bus.emit(
                         "device.connection_refused",
@@ -211,7 +246,10 @@ class AsyncioTcpTransport(Transport):
                         },
                     )
             else:
-                target = self._reserved_address or TransportAddress(self._host, self._port)
+                if self._reserved_address is None:
+                    self._refusing_connections = False
+                    return
+                target = self._reserved_address
                 await self._bind_listener(target.host, target.port)
                 self._refusing_connections = False
                 if self._event_bus is not None:
@@ -227,37 +265,20 @@ class AsyncioTcpTransport(Transport):
             await conn.close(abrupt=abrupt)
         return len(connections)
 
-    async def _handle_client(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ) -> None:
-        conn_id = f"{self._device_id}-conn-{next(self._conn_seq)}"
-        conn = TcpClientConnection(conn_id, reader, writer, self._framer)
-
-        if not self._available:
-            if self._event_bus is not None:
-                self._event_bus.emit(
-                    "connection.rejected",
-                    device_id=self._device_id,
-                    connection_id=conn_id,
-                    data={"peer": conn.peer_address, "reason": "device_unavailable"},
-                )
-            await conn.close(abrupt=True)
-            return
-
-        current_task = asyncio.current_task()
-        if current_task is not None:
-            self._connection_tasks.add(current_task)
-        self._active_connections[conn_id] = conn
-
+    async def _handle_client(self, conn: TcpClientConnection) -> None:
         try:
+            if not self._available:
+                if self._event_bus is not None:
+                    self._event_bus.emit(
+                        "connection.rejected",
+                        device_id=self._device_id,
+                        connection_id=conn.connection_id,
+                        data={"peer": conn.peer_address, "reason": "device_unavailable"},
+                    )
+                await conn.close(abrupt=True)
+                return
             if self._handler is not None:
                 await self._handler(conn)
-        except asyncio.CancelledError:
-            pass
         finally:
-            self._active_connections.pop(conn_id, None)
+            self._active_connections.pop(conn.connection_id, None)
             await conn.close(abrupt=False)
-            if current_task is not None:
-                self._connection_tasks.discard(current_task)
