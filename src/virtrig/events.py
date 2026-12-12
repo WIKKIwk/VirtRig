@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
-from virtrig._cleanup import finish_cleanup
+from virtrig._cleanup import finish_cleanup, start_cleanup
 from virtrig.clock import Clock, SystemClock
 
 EventHandler = Callable[["Event"], Awaitable[None] | None]
@@ -38,6 +38,7 @@ class EventBus:
         self._subscribers: list[tuple[EventHandler, Callable[[], None] | None]] = []
         self._subscriber_tasks: set[asyncio.Future[None]] = set()
         self._closing = False
+        self._drain_task: asyncio.Task[None] | None = None
         self._waiters: list[tuple[Callable[[Event], bool], asyncio.Future[Event]]] = []
 
     @property
@@ -127,6 +128,9 @@ class EventBus:
     async def close(self) -> None:
         """Detach session subscriptions, cancel waiters and drain subscriber tasks."""
         if self._closing:
+            # A subscriber finalizing inside the drain cannot join itself.
+            if self._drain_task is not None and not self.in_subscriber:
+                await finish_cleanup(self._drain_task)
             return
         self._closing = True
         try:
@@ -151,10 +155,12 @@ class EventBus:
             # A direct caller may be cancelled while a subscriber is finalizing.
             # Detached recorder callbacks still belong to this close operation.
             if tasks:
-                await finish_cleanup(drain())
+                self._drain_task = await start_cleanup(drain())
+                await finish_cleanup(self._drain_task)
             else:
                 await drain()
         finally:
+            self._drain_task = None
             self._closing = False
 
     def history(

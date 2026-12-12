@@ -7,7 +7,7 @@ import weakref
 from pathlib import Path
 from types import TracebackType
 
-from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn
+from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn, start_cleanup
 from virtrig.clock import Clock, SystemClock
 from virtrig.config import DeviceConfig, EngineConfig, FaultRuleConfig, ScenarioConfig
 from virtrig.devices.base import VirtualDevice
@@ -159,13 +159,7 @@ class SimulationEngine:
         """Join one shutdown, waiting for rollback even if the caller is cancelled."""
         self._check_caller()
         if self._stopping is None:
-            work = self._stop_once()
-            try:
-                self._stopping = asyncio.create_task(work)
-            except BaseException as exc:
-                with preserve_error(exc):
-                    await work
-                raise
+            self._stopping = await start_cleanup(self._stop_once())
         task = self._stopping
         try:
             await finish_cleanup(task)

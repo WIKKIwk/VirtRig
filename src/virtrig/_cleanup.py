@@ -33,18 +33,19 @@ def spawn(coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
         raise
 
 
+async def start_cleanup(work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Create a joinable cleanup task, falling back to inline release on rejection."""
+    try:
+        return asyncio.create_task(work)
+    except BaseException as exc:
+        with preserve_error(exc):
+            await work
+        raise
+
+
 async def finish_cleanup(work: Coroutine[Any, Any, None] | asyncio.Task[None]) -> None:
     """Join owned cleanup before propagating cancellation, even after another cancel()."""
-    if isinstance(work, asyncio.Task):
-        task = work
-    else:
-        try:
-            task = asyncio.create_task(work)
-        except BaseException as exc:
-            # A rejecting task factory must not prevent the last release attempt.
-            with preserve_error(exc):
-                await work
-            raise
+    task = work if isinstance(work, asyncio.Task) else await start_cleanup(work)
     cancelled: asyncio.CancelledError | None = None
     while not task.done():
         try:
