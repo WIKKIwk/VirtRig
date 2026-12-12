@@ -89,6 +89,9 @@ jobs:
       - name: Measure lifecycle resource ownership on loopback and private test endpoints
         timeout-minutes: 5
         run: uv run --no-sync python scripts/lifecycle_stress.py --cycles 1000 --trials 100
+      - name: Compare cold hardware discovery with repeated event loop teardown
+        timeout-minutes: 2
+        run: uv run --no-sync python -m scripts.runner_resource_check
       - name: Run disposable Linux CUPS L2 & Avahi L3 integration tests
         if: runner.os == 'Linux' && github.event_name == 'push'
         run: |
