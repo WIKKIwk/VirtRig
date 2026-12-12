@@ -3,11 +3,11 @@
 These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../CONTRIBUTION_OPPORTUNITIES.md).
 
 - **Completed External Contributions (`#1`, `#2`, `#12`):** Closed via merged external PRs from [@qorud02](https://github.com/qorud02) ([PR #9](https://github.com/WIKKIwk/VirtRig/pull/9)), [@suirindo](https://github.com/suirindo) ([PR #8](https://github.com/WIKKIwk/VirtRig/pull/8)), and [@Tarun160706](https://github.com/Tarun160706) ([PR #22](https://github.com/WIKKIwk/VirtRig/pull/22)).
-- **Live Open Community Issues (`16` total — `#3`–`#7`, `#10`–`#11`, `#13`–`#21`):** All published on GitHub and reserved for external contributors (`5` Beginner / `good first issue`, `8` Intermediate, `3` Advanced).
+- **Live Open Community Issues (`22` total — `#3`–`#7`, `#10`–`#11`, `#13`–`#21`, `#27`–`#32`):** All published on GitHub and reserved for external contributors (`6` Beginner / `good first issue`, `13` Intermediate, `3` Advanced).
 
 ---
 
-## Published GitHub Issues (`#1`–`#7`, `#10`–`#21`)
+## Published GitHub Issues (`#1`–`#7`, `#10`–`#21`, `#27`–`#32`)
 
 | GitHub Issue | Spec File | Difficulty | Labels | Focus |
 | :--- | :--- | :--- | :--- | :--- |
@@ -30,16 +30,9 @@ These specifications are aligned with [`docs/CONTRIBUTION_OPPORTUNITIES.md`](../
 | [#19](https://github.com/WIKKIwk/VirtRig/issues/19) *(Open)* | [`17-advanced-windows11-signed-vcom-verification.md`](17-advanced-windows11-signed-vcom-verification.md) | Advanced | `help wanted`, `testing`, `documentation` | Windows 11 Secure Boot + HVCI signed VCOM verification |
 | [#20](https://github.com/WIKKIwk/VirtRig/issues/20) *(Open)* | [`18-advanced-linux-dummy-hcd-usb-cdc-acm-discovery.md`](18-advanced-linux-dummy-hcd-usb-cdc-acm-discovery.md) | Advanced | `help wanted`, `testing`, `documentation` | Linux `dummy_hcd` Level 3 USB CDC ACM discovery & hotplug |
 | [#21](https://github.com/WIKKIwk/VirtRig/issues/21) *(Open)* | [`19-advanced-ble-gatt-virtualization-bumble-prototype.md`](19-advanced-ble-gatt-virtualization-bumble-prototype.md) | Advanced | `help wanted`, `enhancement`, `architecture`, `protocol` | Optional BLE GATT virtualization plugin (`virtrig[bluetooth]` + Bumble) |
-
----
-
-## Local Staged Drafts (Awaiting Maintainer Review — Not Yet Published on GitHub)
-
-| Draft | Spec File | Difficulty | Recommended Labels | Focus |
-| :--- | :--- | :--- | :--- | :--- |
-| Draft 20 | [`20-intermediate-telegraf-modbus-app-compat.md`](20-intermediate-telegraf-modbus-app-compat.md) | Intermediate | `help wanted`, `testing`, `documentation`, `modbus` | Unmodified InfluxData Telegraf `inputs.modbus` compatibility, coalescing & timeout recovery against `v0.6.0` |
-| Draft 21 | [`21-intermediate-tspl2-label-printer-backend.md`](21-intermediate-tspl2-label-printer-backend.md) | Intermediate | `help wanted`, `enhancement`, `protocol`, `printing` | TSC TSPL / TSPL2 parser & Pillow rendering backend (`tspl_printer`) |
-| Draft 22 | [`22-intermediate-binarykits-zpl-reference-backend.md`](22-intermediate-binarykits-zpl-reference-backend.md) | Intermediate | `help wanted`, `enhancement`, `testing`, `printing` | Optional `.NET` `BinaryKits.Zpl` external subprocess reference renderer & diff suite |
-| Draft 23 | [`23-beginner-printing-media-presets-and-epl2-profile.md`](23-beginner-printing-media-presets-and-epl2-profile.md) | Beginner | `good first issue`, `help wanted`, `enhancement`, `printing` | Additional industrial media presets and ZPL/ESC-POS command coverage tests |
-| Draft 24 | [`24-intermediate-windows-ipp-class-driver-verification.md`](24-intermediate-windows-ipp-class-driver-verification.md) | Intermediate | `help wanted`, `testing`, `documentation`, `windows`, `printing` | Live Windows 10/11 Microsoft IPP Class Driver & WPP verification against Linux/WSL2 VirtRig IPP |
-| Draft 25 | [`25-intermediate-cross-platform-printer-clients-and-discovery.md`](25-intermediate-cross-platform-printer-clients-and-discovery.md) | Intermediate | `help wanted`, `testing`, `printing`, `interop` | Non-Python IPP client interop (Node.js/Java/Go) & controlled `_universal` AirPrint/mDNS TXT testing |
+| [#27](https://github.com/WIKKIwk/VirtRig/issues/27) *(Open)* | [`20-intermediate-telegraf-modbus-app-compat.md`](20-intermediate-telegraf-modbus-app-compat.md) | Intermediate | `help wanted`, `testing`, `documentation`, `modbus` | Unmodified InfluxData Telegraf `inputs.modbus` compatibility, coalescing & timeout recovery |
+| [#28](https://github.com/WIKKIwk/VirtRig/issues/28) *(Open)* | [`21-intermediate-tspl2-label-printer-backend.md`](21-intermediate-tspl2-label-printer-backend.md) | Intermediate | `help wanted`, `enhancement`, `protocol`, `printing` | TSC TSPL / TSPL2 parser & Pillow rendering backend (`tspl_printer`) |
+| [#29](https://github.com/WIKKIwk/VirtRig/issues/29) *(Open)* | [`22-intermediate-binarykits-zpl-reference-backend.md`](22-intermediate-binarykits-zpl-reference-backend.md) | Intermediate | `help wanted`, `enhancement`, `testing`, `printing` | Optional `.NET` `BinaryKits.Zpl` external subprocess reference renderer & diff suite |
+| [#30](https://github.com/WIKKIwk/VirtRig/issues/30) *(Open)* | [`23-beginner-printing-media-presets-and-epl2-profile.md`](23-beginner-printing-media-presets-and-epl2-profile.md) | Beginner | `good first issue`, `help wanted`, `enhancement`, `printing` | Additional industrial media presets and ZPL/ESC-POS command coverage tests |
+| [#31](https://github.com/WIKKIwk/VirtRig/issues/31) *(Open)* | [`24-intermediate-windows-ipp-class-driver-verification.md`](24-intermediate-windows-ipp-class-driver-verification.md) | Intermediate | `help wanted`, `testing`, `documentation`, `printing` | Live Windows 10/11 Microsoft IPP Class Driver & WPP verification against Linux/WSL2 VirtRig IPP |
+| [#32](https://github.com/WIKKIwk/VirtRig/issues/32) *(Open)* | [`25-intermediate-cross-platform-printer-clients-and-discovery.md`](25-intermediate-cross-platform-printer-clients-and-discovery.md) | Intermediate | `help wanted`, `testing`, `printing` | Non-Python IPP client interop (Node.js/Java/Go) & controlled `_universal` AirPrint/mDNS TXT testing |

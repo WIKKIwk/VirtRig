@@ -1,7 +1,7 @@
 # Contribution Opportunities
 
-> **Last audited:** 2026-12-08 (`v0.6.0-rc.1` / `main`).  
-> All **16 open community issues** below (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`) are live on GitHub and reserved for external contributors—you do not need to modify VirtRig's simulation core to make a high-impact contribution.
+> **Last audited:** 2026-12-12 (`v0.7.0-rc.2` / `main`).  
+> All **22 open community issues** below (`#3`–`#7`, `#10`–`#11`, `#13`–`#21`, `#27`–`#32`) are live on GitHub and reserved for external contributors—you do not need to modify VirtRig's simulation core to make a high-impact contribution.
 
 All contributions must follow VirtRig's engineering principles: **verify real problems first, reuse maintained Apache-2.0-compatible libraries before writing custom code, keep core dependencies minimal, never weaken OS security (Secure Boot / HVCI / SIP), and validate against real OS endpoints and independent clients.**
 
@@ -15,7 +15,7 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 
 ---
 
-## Open Beginner Issues (`good first issue` — 5 Live on GitHub)
+## Open Beginner Issues (`good first issue` — 6 Live on GitHub)
 
 | Issue | Skills | Summary & Local Spec |
 | :--- | :--- | :--- |
@@ -24,10 +24,11 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 | **[#10](https://github.com/WIKKIwk/VirtRig/issues/10)** | YAML, Python, QA, Industrial | Add RS-232 / TCP industrial barcode scanner YAML profile & tests ([spec](issues/08-beginner-serial-barcode-scanner-yaml-profile.md)) |
 | **[#11](https://github.com/WIKKIwk/VirtRig/issues/11)** | YAML, Python, QA, Logistics | Add Zebra ZPL TCP port-9100 host-status (`~HI`/`~HS`) YAML profile ([spec](issues/09-beginner-zpl-label-printer-status-profile.md)) |
 | **[#13](https://github.com/WIKKIwk/VirtRig/issues/13)** | Tech Docs, JSON, Research | Add verified schema `2.0` hardware catalog entries & recipes ([spec](issues/11-beginner-hardware-catalog-and-compatibility-recipes.md)) |
+| **[#30](https://github.com/WIKKIwk/VirtRig/issues/30)** | Python, Thermal Printing, QA | Expand Virtual Printing Lab media presets & ZPL/ESC/POS command coverage ([spec](issues/23-beginner-printing-media-presets-and-epl2-profile.md)) |
 
 ---
 
-## Open Intermediate Issues (`help wanted` — 8 Live on GitHub)
+## Open Intermediate Issues (`help wanted` — 13 Live on GitHub)
 
 | Issue | Skills | Summary & Local Spec |
 | :--- | :--- | :--- |
@@ -39,6 +40,11 @@ All contributions must follow VirtRig's engineering principles: **verify real pr
 | **[#16](https://github.com/WIKKIwk/VirtRig/issues/16)** | Python, Linux CAN, Replay | Add zero-dependency `candump -l` capture importer (`import-trace`) ([spec](issues/14-intermediate-candump-log-capture-importer.md)) |
 | **[#17](https://github.com/WIKKIwk/VirtRig/issues/17)** | C++, Qt (`QSerialPort`) | Add independent C++17 / Qt `QSerialPort` transparent serial example ([spec](issues/15-intermediate-cpp-qt-qserialport-interop-example.md)) |
 | **[#18](https://github.com/WIKKIwk/VirtRig/issues/18)** | Python, Linux/macOS/Windows | Expand read-only `virtrig hardware doctor` probes for external providers ([spec](issues/16-intermediate-hardware-doctor-provider-diagnostics.md)) |
+| **[#27](https://github.com/WIKKIwk/VirtRig/issues/27)** | Go, Telegraf, Modbus, Testing | Verify InfluxData Telegraf `inputs.modbus` compatibility with VirtRig ([spec](issues/20-intermediate-telegraf-modbus-app-compat.md)) |
+| **[#28](https://github.com/WIKKIwk/VirtRig/issues/28)** | Python, TSPL2, Pillow | Add TSC TSPL / TSPL2 virtual label printer backend (`tspl_printer`) ([spec](issues/21-intermediate-tspl2-label-printer-backend.md)) |
+| **[#29](https://github.com/WIKKIwk/VirtRig/issues/29)** | C#, .NET, Python, ZPL | Add optional external `BinaryKits.Zpl` (.NET) reference renderer backend ([spec](issues/22-intermediate-binarykits-zpl-reference-backend.md)) |
+| **[#31](https://github.com/WIKKIwk/VirtRig/issues/31)** | Windows, PowerShell, WSL2, IPP | Verify Windows 10/11 Microsoft IPP Class Driver & WPP compatibility ([spec](issues/24-intermediate-windows-ipp-class-driver-verification.md)) |
+| **[#32](https://github.com/WIKKIwk/VirtRig/issues/32)** | Node.js, Java, Go, IPP, mDNS | Add cross-language IPP client interop & controlled AirPrint/mDNS tests ([spec](issues/25-intermediate-cross-platform-printer-clients-and-discovery.md)) |
 
 ---
 

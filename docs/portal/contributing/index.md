@@ -38,7 +38,7 @@ uv run python scripts/audit_security.py
 
 - No formal issue assignment required—leave a short comment on an open issue to coordinate.
 - Maintainers aim to provide initial review within **48 hours**, distinguish blocking CI/spec issues from optional style nits, never overwrite contributor branches uninvited, and preserve full authorship and attribution.
-- Browse all 16 currently open community opportunities on [GitHub Issues](https://github.com/WIKKIwk/VirtRig/issues) and in [`CONTRIBUTING.md`](https://github.com/WIKKIwk/VirtRig/blob/main/CONTRIBUTING.md).
+- Browse all 22 currently open community opportunities (including 6 `good first issue` tickets and Virtual Printing Lab tasks `#27`–`#32`) on [GitHub Issues](https://github.com/WIKKIwk/VirtRig/issues) and in [`CONTRIBUTING.md`](https://github.com/WIKKIwk/VirtRig/blob/main/CONTRIBUTING.md).
 
 ## External Contributors
 

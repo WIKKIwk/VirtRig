@@ -199,10 +199,17 @@
 
 ---
 
-## 22. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 22. Milestone 23 — `v0.7.0-rc.2` Publication & Community Expansion (Completed)
 
-- [ ] **Optional `v0.7.0-rc.2` Pre-Release Publication:** Upon maintainer authorization after green CI, publish `v0.7.0-rc.2` (`virtrig==0.7.0rc2`) bundling Milestone 21 (native OS CUPS L2/L3 + `virtrig printing doctor|ipp`) and Milestone 22 (rendering fidelity fixes + upgraded Print Job Inspector).
-- [ ] **External Contributor PR Follow-Ups:** Review updated commits on PR `#26` (`@exitliqllm`, Issue `#16` R1–R4), PR `#25` (`@yousseffaouzi`, Issue `#4`), and PR `#24` (`@kartikbhai23`).
-- [ ] **Optional Publication of Staged Local Drafts (`20`–`25`):** Review publication-ready drafts in `docs/issues/20`–`25` before opening remotely on GitHub.
+- [x] **Release Qualification & App Compatibility (`docs/releases/v0.7.0-rc.2.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC2.md`):** Passed `16/16` cross-platform CI (`#48953720005` on `eaef76e`), `2/2` Docs Portal (`#48953697770`), `3/3` third-party app compatibility suites (Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, FUXA `v1.3.6-3098`) against the exact `0.7.0rc2` wheel, and `6/6` isolated install/upgrade checks (`0.6.0`/`0.7.0rc1` → `0.7.0rc2`).
+- [x] **PyPI OIDC & GitHub Pre-Release `v0.7.0-rc.2` Publication:** Published `virtrig==0.7.0rc2` via OIDC Trusted Publishing (`#48954009156`) and GitHub Pre-Release `v0.7.0-rc.2` with byte-identical `SHA256SUMS.txt` while preserving `v0.6.0` as `Latest` stable; passed `9/9` live `--no-cache` post-publish PyPI & portal acceptance checks.
+- [x] **Community Expansion (`#27`–`#32`):** Validated and published all 6 staged drafts (`20`–`25`) as non-duplicative GitHub issues (`#27`–`#32`, bringing total open community issues to `22`, including `6` `good first issue` tickets) and synchronized `docs/issues/README.md`, `docs/CONTRIBUTION_OPPORTUNITIES.md`, and the Hardware Hub contributor guide.
+
+---
+
+## 23. Next Recommended Steps (Requires Maintainer Action / Approval)
+
+- [ ] **External Contributor PR Follow-Ups:** Review `@exitliqllm`'s new commit `c237b9d` on PR `#26` (Issue `#16` R1–R4), plus PR `#25` (`@yousseffaouzi`, Issue `#4`) and PR `#24` (`@kartikbhai23`).
+- [ ] **Collect `v0.7.0-rc.2` Feedback Ahead of `v0.7.0` Final:** Gather community feedback on native OS printing and rendering fidelity before preparing `v0.7.0` stable.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
