@@ -27,20 +27,18 @@ from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
 
-# Registry mapping device_id -> active PrintJobStore for convenient harness/pytest access
+# Registration belongs to a running adapter. IDs can be reused by separate harnesses.
 _STORES_LOCK = threading.RLock()
-_DEVICE_STORES: dict[str, PrintJobStore] = {}
+_DEVICE_STORES: dict[str, dict[object, PrintJobStore]] = {}
 
 
 def get_printer_store(device_id: str) -> PrintJobStore | None:
-    """Return the active ``PrintJobStore`` associated with a running virtual printer device."""
+    """Return the unique active store, or None for an inactive or ambiguous ID."""
     with _STORES_LOCK:
-        return _DEVICE_STORES.get(device_id)
-
-
-def _register_store(device_id: str, store: PrintJobStore) -> None:
-    with _STORES_LOCK:
-        _DEVICE_STORES[device_id] = store
+        owners = _DEVICE_STORES.get(device_id)
+        if owners is None or len(owners) != 1:
+            return None
+        return next(iter(owners.values()))
 
 
 def _resolve_media(options: dict[str, Any], default_preset: str) -> MediaConfig:
@@ -104,7 +102,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
             if isinstance(existing_store, PrintJobStore)
             else PrintJobStore(limits=self.limits)
         )
-        _register_store(self.device_label, self.store)
+        self._registered_id: str | None = None
 
         init_status = PrinterStatus(str(opts.get("initial_status", PrinterStatus.READY.value)))
         media_labels = opts.get("media_remaining_labels")
@@ -120,7 +118,23 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         """Bind the adapter's PrintJobStore to its configured VirtRig ``device_id``."""
         if device_id and device_id != self.device_label:
             self.device_label = device_id
-            _register_store(device_id, self.store)
+
+    async def on_start(self, state: DeviceStateStore) -> None:
+        self.bind_device_id(state.device_id)
+        with _STORES_LOCK:
+            self._registered_id = self.device_label
+            _DEVICE_STORES.setdefault(self.device_label, {})[self] = self.store
+
+    async def on_stop(self, state: DeviceStateStore) -> None:
+        with _STORES_LOCK:
+            if self._registered_id is not None:
+                owners = _DEVICE_STORES[self._registered_id]
+                owners.pop(self)
+                if not owners:
+                    del _DEVICE_STORES[self._registered_id]
+                self._registered_id = None
+        self._buffers.clear()
+        self.printer_state.buffer_used_bytes = 0
 
     def default_framing(self) -> FramingConfig:
         return FramingConfig(mode="raw")
@@ -258,7 +272,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         )
         self._publish_state(state, last_job_id=job_id)
         self.store.add(job)
-        if self.output_dir is not None and pages:
+        if self.output_dir is not None and pages and self.store.get(job_id) is job:
             export_fmts: list[str] = ["png"]
             if self.include_pdf:
                 export_fmts.append("pdf")

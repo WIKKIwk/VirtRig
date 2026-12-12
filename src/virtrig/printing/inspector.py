@@ -13,6 +13,7 @@ Security & architectural boundaries:
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import re
@@ -23,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
+from virtrig._cleanup import preserve_error
 from virtrig.printing.models import (
     DiagnosticSeverity,
     PrintJob,
@@ -459,7 +461,39 @@ def _render_inspector_html(
     )
 
 
-class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+class _InspectorHTTPServer(ThreadingHTTPServer):
+    """Close incomplete requests before joining the standard server's workers."""
+
+    daemon_threads = False
+
+    def server_activate(self) -> None:
+        self._clients: set[socket.socket] = set()
+        self._clients_lock = threading.Lock()
+        super().server_activate()
+
+    def get_request(self) -> tuple[socket.socket, Any]:
+        connection, address = super().get_request()
+        with self._clients_lock:
+            self._clients.add(connection)
+        return connection, address
+
+    def close_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
+        assert isinstance(request, socket.socket)
+        with self._clients_lock:
+            self._clients.discard(request)
+        super().close_request(request)
+
+    def server_close(self) -> None:
+        # bind() may have failed before server_activate.
+        if hasattr(self, "_clients_lock"):
+            with self._clients_lock:
+                for client in self._clients:
+                    with contextlib.suppress(OSError):
+                        client.shutdown(socket.SHUT_RDWR)
+        super().server_close()
+
+
+class _IPv6ThreadingHTTPServer(_InspectorHTTPServer):
     address_family = socket.AF_INET6
 
 
@@ -481,6 +515,7 @@ class PrintJobInspectorServer:
         self.store = store
         self.host = host
         self._requested_port = port
+        self._lifecycle_lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -679,29 +714,45 @@ class PrintJobInspectorServer:
 
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
-        server_cls: type[ThreadingHTTPServer] = (
-            _IPv6ThreadingHTTPServer if self.host == "::1" else ThreadingHTTPServer
-        )
-        self._server = server_cls((self.host, self._requested_port), _Handler)
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
-            name="virtrig-print-inspector",
-            daemon=True,
-        )
-        self._thread.start()
+        with self._lifecycle_lock:
+            if self._server is not None:
+                return self
+            server_cls = _IPv6ThreadingHTTPServer if self.host == "::1" else _InspectorHTTPServer
+            server = server_cls((self.host, self._requested_port), _Handler)
+            thread = None
+            try:
+                thread = threading.Thread(
+                    target=server.serve_forever,
+                    name="virtrig-print-inspector",
+                    daemon=True,
+                )
+                thread.start()
+            except BaseException as exc:
+                if thread is not None and thread.ident is not None:
+                    with preserve_error(exc):
+                        server.shutdown()
+                        thread.join(timeout=3.0)
+                with preserve_error(exc):
+                    server.server_close()
+                raise
+            self._server, self._thread = server, thread
         return self
 
     def stop(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
-        if self._thread is not None:
-            self._thread.join(timeout=3.0)
-            self._thread = None
+        with self._lifecycle_lock:
+            if self._server is not None:
+                self._server.shutdown()
+                self._server.server_close()
+                self._server = None
+            if self._thread is not None:
+                self._thread.join(timeout=3.0)
+                if self._thread.is_alive():
+                    raise TimeoutError("Inspector worker did not stop")
+                self._thread = None
 
     def __enter__(self) -> PrintJobInspectorServer:
         return self.start()
 
-    def __exit__(self, *_exc: object) -> None:
-        self.stop()
+    def __exit__(self, _kind: object, exc: BaseException | None, _tb: object) -> None:
+        with preserve_error(exc):
+            self.stop()

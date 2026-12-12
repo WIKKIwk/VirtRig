@@ -32,6 +32,7 @@ class PrintJobStore:
         self._jobs: deque[PrintJob] = deque()
         self._total_bytes = 0
         self._evicted_count = 0
+        self._rejected_count = 0
 
     def __deepcopy__(self, _memo: object) -> PrintJobStore:
         """Preserve shared store identity if embedded in a Pydantic DeviceConfig copy."""
@@ -51,14 +52,23 @@ class PrintJobStore:
         with self._lock:
             return self._evicted_count
 
+    @property
+    def rejected_count(self) -> int:
+        """Jobs too large to retain even in an otherwise empty store."""
+        with self._lock:
+            return self._rejected_count
+
     def add(self, job: PrintJob) -> None:
         """Append a print job, evicting oldest entries when count or byte caps are exceeded."""
         with self._lock:
             job_size = job.storage_bytes
+            if job_size > self._limits.max_store_bytes:
+                self._rejected_count += 1
+                return
             self._jobs.append(job)
             self._total_bytes += job_size
             while len(self._jobs) > self._limits.max_stored_jobs or (
-                self._total_bytes > self._limits.max_store_bytes and len(self._jobs) > 1
+                self._total_bytes > self._limits.max_store_bytes
             ):
                 oldest = self._jobs.popleft()
                 self._total_bytes = max(0, self._total_bytes - oldest.storage_bytes)
