@@ -16,6 +16,7 @@ Reproducible, automated integration suites verifying the **published PyPI `virtr
 | `nodered` | Node-RED `5.0.10`, `node-red-contrib-modbus@5.62.1`, `node-red-node-serialport@2.1.1` | **Full application server** (`node-red` CLI + HTTP runtime) | `modbus_tcp` (`tcp`), `mt_sics` (`pty`, LF `\n` framing) |
 | `homeassistant` | Home Assistant Core `2026.12.1`, `pymodbus==3.13.1`, `modbus-connection[tmodbus]==4.12.8`, `tmodbus==1.1.0` | **Headless Core component bootstrap** (`homeassistant.bootstrap.async_from_config_dict` in an isolated Python 3.14 process, without `home-assistant-frontend` / `default_config` extras) | `modbus_tcp` (`tcp`: `FLOAT32` `CDAB`, `UINT16`, Coil `verify: {}`) |
 | `fuxa` | FUXA `v1.3.6-3098` (`56f9703520`), `modbus-serial@8.0.19` | **Full application server** (`node main.js` Web SCADA/HMI + native REST API) | `modbus_tcp` (`tcp`: `Float32` `ABCD`, `UInt16`, Coil) + `modbus_rtu` (`pty`) |
+| `binarykits_zpl` | `BinaryKits.Zpl.Viewer` `1.3.1` (pinned, MIT) via a local .NET 8 CLI helper | **Subprocess-isolated reference renderer** (`BinaryKitsZplBackend`, opt-in; offline, no Labelary) | ZPL II cross-renderer diff at 8/12 dpmm: dimensions + `zxing-cpp` barcode parity + MAE/bbox report. See [`binarykits_zpl/README.md`](binarykits_zpl/README.md); run it directly, it is not a `run.py` suite |
 
 ## Prerequisites
 
@@ -44,4 +45,13 @@ Force clean re-provisioning of cached environments:
 
 ```bash
 python3 scripts/app_compat/run.py all --reprovision
+```
+
+Run the optional BinaryKits.Zpl cross-renderer comparison (requires the
+.NET 8 SDK; provisioning performs a one-time NuGet restore, rendering is
+offline):
+
+```bash
+python3 scripts/app_compat/binarykits_zpl/cross_renderer_compare.py --build-helper
+python3 scripts/app_compat/binarykits_zpl/cross_renderer_compare.py --report-json /tmp/cross_report.json
 ```

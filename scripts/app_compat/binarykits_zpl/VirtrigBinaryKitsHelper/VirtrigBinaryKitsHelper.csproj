@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>VirtrigBinaryKitsHelper</AssemblyName>
+    <RootNamespace>VirtrigBinaryKitsHelper</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    Pinned upstream renderer. BinaryKits.Zpl.Viewer 1.3.1 (MIT, net8.0 build)
+    pulls SkiaSharp/HarfBuzz native assets transitively. The version is pinned
+    here exactly; bump it deliberately together with
+    BINARYKITS_VIEWER_VERSION in src/virtrig/printing/binarykits_backend.py.
+    NuGet restore (provisioning only, e.g. `dotnet build -c Release`) is the
+    only step that may use the network. Rendering itself is fully offline:
+    this helper contains no HTTP client code.
+  -->
+  <ItemGroup>
+    <PackageReference Include="BinaryKits.Zpl.Viewer" Version="1.3.1" />
+  </ItemGroup>
+
+</Project>
