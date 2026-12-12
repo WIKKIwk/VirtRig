@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 
 from virtrig._cleanup import close_all, finish_cleanup, preserve_error
@@ -18,33 +18,37 @@ class DeviceLifecycleManager:
     def __init__(self, registry: DeviceRegistry) -> None:
         self._registry = registry
         self._lock = asyncio.Lock()
-        self._owner: asyncio.Task[object] | None = None
 
     @property
     def in_control(self) -> bool:
-        return self._owner is not None and self._owner is asyncio.current_task()
+        owner = self._registry._access.owner
+        return owner is not None and owner is asyncio.current_task()
 
     @asynccontextmanager
-    async def control(self, *, wait: bool = False) -> AsyncIterator[None]:
+    async def control(self, *, wait: bool = False, _engine: bool = False) -> AsyncIterator[None]:
         """Exclude competing controls and registry changes during a transaction."""
         if self.in_control or any(d.in_callback for d in self._registry.all()):
             raise RuntimeError("Cannot re-enter lifecycle control from a device callback")
         if not wait and self._lock.locked():
             raise RuntimeError("A device lifecycle operation is already in progress")
+        access = self._registry._access
+        if not _engine and access.transitions:
+            raise RuntimeError("Engine lifecycle transition in progress")
         async with self._lock:
-            self._owner = asyncio.current_task()
-            self._registry._changing = True
-            try:
+            if not _engine and access.transitions:
+                raise RuntimeError("Engine lifecycle transition in progress")
+            with access.control():
                 yield
-            finally:
-                self._registry._changing = False
-                self._owner = None
+
+    async def _release(self, devices: Iterable[VirtualDevice]) -> None:
+        with self._registry._access.control():
+            await close_all(*(d.stop for d in devices if d.needs_cleanup))
 
     async def start_all(
-        self, *, initialize: Callable[[], Awaitable[None]] | None = None
+        self, *, initialize: Callable[[], Awaitable[None]] | None = None, _engine: bool = False
     ) -> dict[str, TransportAddress]:
         """Roll back only resources acquired in this call, including initialization."""
-        async with self.control():
+        async with self.control(_engine=_engine):
             owned: list[VirtualDevice] = []
             addresses: dict[str, TransportAddress] = {}
             try:
@@ -58,15 +62,17 @@ class DeviceLifecycleManager:
                     await initialize()
             except BaseException as exc:
                 with preserve_error(exc):
-                    await finish_cleanup(close_all(*(d.stop for d in reversed(owned))))
+                    await finish_cleanup(self._release(reversed(owned)))
                 raise
             return addresses
 
-    async def stop_all(self, *, exclude: frozenset[VirtualDevice] = frozenset()) -> None:
+    async def stop_all(
+        self, *, exclude: frozenset[VirtualDevice] = frozenset(), _engine: bool = False
+    ) -> None:
         """Drain devices, optionally preserving owners from before a failed handoff."""
-        async with self.control(wait=True):
+        async with self.control(wait=True, _engine=_engine):
             devices = (d for d in reversed(self._registry.all()) if d not in exclude)
-            await finish_cleanup(close_all(*(d.stop for d in devices if d.needs_cleanup)))
+            await finish_cleanup(self._release(devices))
 
     async def start_device(self, device_id: str) -> TransportAddress:
         async with self.control():

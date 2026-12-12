@@ -59,6 +59,7 @@ class ScenarioEngine:
 
     async def run(self, scenario: ScenarioConfig) -> ScenarioExecutionReport:
         """Run all steps, request triggers, and declarative assertions in ``scenario``."""
+        self._engine._check_stable()
         # Execute inline so first-step effects and manual-clock deadlines keep their timing.
         caller = asyncio.current_task()
         assert caller is not None

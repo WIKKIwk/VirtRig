@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import weakref
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 
@@ -114,6 +115,10 @@ class SimulationEngine:
             raise RuntimeError("Cannot start while the engine is stopping")
         if self._starting is not None:
             return dict(await asyncio.shield(self._starting))
+        with self.devices._access.transition():
+            return await self._start_once()
+
+    async def _start_once(self) -> dict[str, TransportAddress]:
         session_active = self._started
         prior = frozenset(d for d in self.devices.all() if d.is_running)
         if session_active and len(prior) == len(self.devices):
@@ -140,7 +145,9 @@ class SimulationEngine:
         # cancelled. Publish the result to joiners only after that handoff.
         self._starting = asyncio.get_running_loop().create_future()
         try:
-            self._startup_task = spawn(self.lifecycle.start_all(initialize=initialize))
+            self._startup_task = spawn(
+                self.lifecycle.start_all(initialize=initialize, _engine=True)
+            )
             addresses = await self._startup_task
         except BaseException as exc:
             # A cancellation can arrive between the child committing and the
@@ -148,7 +155,7 @@ class SimulationEngine:
             if initialized:
                 self._started = session_active
                 with preserve_error(exc):
-                    await finish_cleanup(self.lifecycle.stop_all(exclude=prior))
+                    await finish_cleanup(self.lifecycle.stop_all(exclude=prior, _engine=True))
             if not session_active:
                 with preserve_error(exc):
                     if initialized:
@@ -172,14 +179,16 @@ class SimulationEngine:
     async def stop(self) -> None:
         """Join one shutdown, waiting for rollback even if the caller is cancelled."""
         self._check_caller()
-        if self._stopping is None:
-            self._stopping = await start_cleanup(self._stop_once())
-        task = self._stopping
-        try:
-            await finish_cleanup(task)
-        finally:
-            if self._stopping is task:
-                self._stopping = None
+        # Device control stays reserved through scenario and event finalizers.
+        with self.devices._access.transition():
+            if self._stopping is None:
+                self._stopping = await start_cleanup(self._stop_once())
+            task = self._stopping
+            try:
+                await finish_cleanup(task)
+            finally:
+                if self._stopping is task:
+                    self._stopping = None
 
     async def _stop_once(self) -> None:
         if self._starting is not None:
@@ -195,7 +204,9 @@ class SimulationEngine:
             finally:
                 await self.events.close()
 
-        await close_all(self.scenarios.stop, self.lifecycle.stop_all, close_events)
+        await close_all(
+            self.scenarios.stop, partial(self.lifecycle.stop_all, _engine=True), close_events
+        )
 
     async def inject_fault(self, rule: FaultRuleConfig) -> None:
         """Add or replace a fault rule and apply immediate lifecycle faults if needed."""

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Iterator
-from typing import Any
+from dataclasses import dataclass, field
 
 from virtrig._cleanup import close_all, finish_cleanup, preserve_error, spawn
 from virtrig.clock import Clock, SystemClock
@@ -22,6 +22,37 @@ from virtrig.transport.base import (
     TransportAddress,
 )
 from virtrig.transport.framing import FrameCodec, FramingError
+
+
+@dataclass
+class _DeviceAccess:
+    """A registry and its devices share this guard without retaining each other."""
+
+    owner: asyncio.Task[object] | None = None
+    transitions: int = 0
+    callbacks: set[asyncio.Task[object]] = field(default_factory=set)
+
+    @contextlib.contextmanager
+    def transition(self) -> Iterator[None]:
+        # A stop can overlap a cancelled start and other callers joining that stop.
+        self.transitions += 1
+        try:
+            yield
+        finally:
+            self.transitions -= 1
+
+    @contextlib.contextmanager
+    def control(self) -> Iterator[None]:
+        # The manager temporarily hands ownership to shielded cleanup tasks.
+        previous, self.owner = self.owner, asyncio.current_task()
+        try:
+            yield
+        finally:
+            self.owner = previous
+
+    @property
+    def busy(self) -> bool:
+        return self.transitions > 0 or self.owner is not None
 
 
 class VirtualDevice:
@@ -49,10 +80,11 @@ class VirtualDevice:
         self._event_bus = event_bus
         self._request_counter = 0
         self._running = False
+        self._access: _DeviceAccess | None = None
         self._transition = asyncio.Lock()
         self._owns_protocol = False
         self._owns_transport = False
-        self._callback_tasks: set[asyncio.Task[Any]] = set()
+        self._local_callbacks: set[asyncio.Task[object]] = set()
         self._stream_tasks: dict[str, asyncio.Task[None]] = {}
 
     @property
@@ -80,6 +112,12 @@ class VirtualDevice:
         return self._owns_protocol or self._owns_transport
 
     @property
+    def _callback_tasks(self) -> set[asyncio.Task[object]]:
+        # A protocol hook runs in the manager's task. It must not be able to
+        # use that authority to stop another device during the same startup.
+        return self._access.callbacks if self._access is not None else self._local_callbacks
+
+    @property
     def in_callback(self) -> bool:
         task = asyncio.current_task()
         return task in self._callback_tasks or task in self._stream_tasks.values()
@@ -88,16 +126,25 @@ class VirtualDevice:
     def _callback(self) -> Iterator[None]:
         task = asyncio.current_task()
         assert task is not None
-        self._callback_tasks.add(task)
+        tasks = self._callback_tasks
+        tasks.add(task)
         try:
             yield
         finally:
-            self._callback_tasks.discard(task)
+            tasks.discard(task)
+
+    def _check_control(self) -> None:
+        access = self._access
+        if (
+            self.in_callback
+            or self._transition.locked()
+            or (access is not None and access.busy and access.owner is not asyncio.current_task())
+        ):
+            raise RuntimeError(f"Device {self.device_id!r} is in a lifecycle transition")
 
     async def start(self) -> TransportAddress:
         """Acquire the protocol and transport as one transaction."""
-        if self.in_callback or self._transition.locked():
-            raise RuntimeError(f"Device {self.device_id!r} is in a lifecycle transition")
+        self._check_control()
         async with self._transition:
             if self._running and self.address is not None:
                 return self.address
@@ -128,8 +175,7 @@ class VirtualDevice:
 
     async def stop(self) -> None:
         """Stop accepting work and drain the resources acquired by this device."""
-        if self.in_callback or self._transition.locked():
-            raise RuntimeError(f"Device {self.device_id!r} is in a lifecycle transition")
+        self._check_control()
         async with self._transition:
             if self.needs_cleanup:
                 await finish_cleanup(self._shutdown())
@@ -152,16 +198,19 @@ class VirtualDevice:
             self._owns_protocol = False
 
     async def set_available(self, available: bool, *, disconnect_existing: bool = True) -> None:
+        self._check_control()
         if not available and disconnect_existing:
             await self._cancel_all_streams()
         await self.transport.set_available(available, disconnect_existing=disconnect_existing)
 
     async def set_refusing_connections(self, refusing: bool) -> None:
+        self._check_control()
         if refusing:
             await self._cancel_all_streams()
         await self.transport.set_refusing_connections(refusing)
 
     async def disconnect_all(self, *, abrupt: bool = True) -> int:
+        self._check_control()
         closed = 0
 
         async def disconnect() -> None:
