@@ -183,7 +183,8 @@ class MediaConfig(BaseModel):
         """Create a standard physical media configuration by preset name.
 
         Supported presets: ``30x20``, ``40x30``, ``50x70``, ``100x150``,
-        ``receipt_58mm``, ``receipt_80mm``, ``a4``, ``a5``, ``letter``, ``legal``.
+        ``receipt_58mm``, ``receipt_80mm``, ``a4``, ``a5``, ``letter``, ``legal``,
+        ``4x6in``, ``2x1in``, ``58x40``, ``70x100``.
         """
         key = name.strip().lower().replace("-", "_").replace(" ", "_")
         presets: dict[str, dict[str, object]] = {
@@ -282,6 +283,40 @@ class MediaConfig(BaseModel):
                 "margin_top_mm": 5.0,
                 "margin_bottom_mm": 5.0,
                 "gap_mm": 0.0,
+            },
+            "4x6in": {
+                "name": "4x6in",
+                "width_mm": 101.6,
+                "height_mm": 152.4,
+                "media_type": MediaType.SHEET,
+                "margin_left_mm": 0.0,
+                "margin_right_mm": 0.0,
+                "margin_top_mm": 0.0,
+                "margin_bottom_mm": 0.0,
+            },
+            "2x1in": {
+                "name": "2x1in",
+                "width_mm": 50.8,
+                "height_mm": 25.4,
+                "media_type": MediaType.SHEET,
+                "margin_left_mm": 0.0,
+                "margin_right_mm": 0.0,
+                "margin_top_mm": 0.0,
+                "margin_bottom_mm": 0.0,
+            },
+            "58x40": {
+                "name": "58x40",
+                "width_mm": 58.0,
+                "height_mm": 40.0,
+                "media_type": MediaType.SHEET,
+                "gap_mm": 3.0,
+            },
+            "70x100": {
+                "name": "70x100",
+                "width_mm": 70.0,
+                "height_mm": 100.0,
+                "media_type": MediaType.SHEET,
+                "gap_mm": 3.0,
             },
         }
         if key not in presets:

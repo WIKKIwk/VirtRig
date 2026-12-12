@@ -48,6 +48,28 @@ class ZplCircleElement:
 
 
 @dataclass(frozen=True)
+class ZplEllipseElement:
+    x: int
+    y: int
+    width: int
+    height: int
+    thickness: int = 1
+    color: str = "B"
+    reverse: bool = False
+
+
+@dataclass(frozen=True)
+class ZplLineElement:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    thickness: int = 1
+    color: str = "B"
+    reverse: bool = False
+
+
+@dataclass(frozen=True)
 class ZplBarcodeElement:
     x: int
     y: int
@@ -75,7 +97,13 @@ class ZplBitmapElement:
 
 
 ZplElement = (
-    ZplTextElement | ZplBoxElement | ZplCircleElement | ZplBarcodeElement | ZplBitmapElement
+    ZplTextElement
+    | ZplBoxElement
+    | ZplCircleElement
+    | ZplEllipseElement
+    | ZplLineElement
+    | ZplBarcodeElement
+    | ZplBitmapElement
 )
 
 
@@ -502,6 +530,48 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     reverse=field_reverse,
                 )
             )
+        elif cmd == "^GD":
+            # ^GD<x1>,<y1>,<x2>,<y2>,<thickness>,<color>
+            x1 = _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            y1 = _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            x2 = _parse_int(parts[2] if len(parts) > 2 else "", 0)
+            y2 = _parse_int(parts[3] if len(parts) > 3 else "", 0)
+            t = max(1, _parse_int(parts[4] if len(parts) > 4 else "", 1))
+            col = parts[5][0].upper() if len(parts) > 5 and parts[5] else "B"
+            current_label.elements.append(
+                ZplLineElement(
+                    x1=current_label.home_x + field_x + x1,
+                    y1=current_label.home_y + field_y + y1,
+                    x2=current_label.home_x + field_x + x2,
+                    y2=current_label.home_y + field_y + y2,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
+                )
+            )
+        elif cmd == "^GE":
+            # ^GE<x>,<y>,<width>,<height>,<thickness>,<color>
+            cx = current_label.home_x + field_x + _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            cy = current_label.home_y + field_y + _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            w = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 0))
+            h = max(1, _parse_int(parts[3] if len(parts) > 3 else "", 0))
+            t = max(1, _parse_int(parts[4] if len(parts) > 4 else "", 1))
+            col = parts[5][0].upper() if len(parts) > 5 and parts[5] else "B"
+            current_label.elements.append(
+                ZplEllipseElement(
+                    x=cx - w // 2,
+                    y=cy - h // 2,
+                    width=w,
+                    height=h,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
+                )
+            )
+        elif cmd == "^FW":
+            # ^FW — Field Orientation default (reset to N)
+            # No-op: just reset any active field orientation state
+            field_orient = "N"
         elif cmd == "^GF":
             # ^GF<format>,<binary_byte_count>,<graphic_field_count>,<bytes_per_row>,<data>
             gf_parts = args.split(",", 4)
