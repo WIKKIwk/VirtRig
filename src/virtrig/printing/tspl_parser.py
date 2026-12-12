@@ -287,7 +287,15 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
             if len(nums) >= 2:
                 width = float(nums[0])
                 height = float(nums[1])
-                if "INCH" in line.upper():
+                args_lower = args.lower().strip()
+                if " dot" in args_lower:
+                    # dot unit: keep raw values as printer dots, do not convert to mm
+                    pass
+                elif "mm" in args_lower:
+                    # mm unit: keep as millimetres (no conversion needed)
+                    pass
+                else:
+                    # No unit specified: default to inches per TSPL2 manual review
                     width *= 25.4
                     height *= 25.4
                 label = _ensure_label()
@@ -303,7 +311,19 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
             nums = _NUMBER_RE.findall(args)
             if len(nums) >= 1:
                 label = _ensure_label()
-                label.gap_mm = float(nums[0])
+                args_lower = args.lower().strip()
+                if " dot" in args_lower:
+                    # dot unit: keep raw value as printer dots
+                    label.gap_mm = float(nums[0])
+                elif "mm" in args_lower:
+                    # mm unit: keep as millimetres
+                    label.gap_mm = float(nums[0])
+                elif "inch" in args_lower:
+                    # inch unit: convert to millimetres
+                    label.gap_mm = float(nums[0]) * 25.4
+                else:
+                    # No unit specified: default to inches per TSPL2 manual review
+                    label.gap_mm = float(nums[0]) * 25.4
                 if len(nums) >= 2:
                     label.gap_offset_mm = float(nums[1])
             else:
@@ -314,10 +334,27 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
 
         if cmd == "BLINE":
             # Black-mark sensing line position (dots); accepted and recorded.
-            m = _NUMBER_RE.search(args)
-            if m:
+            m = _NUMBER_RE.findall(args)
+            if len(m) >= 1:
                 label = _ensure_label()
-                label.gap_offset_mm = float(m.group()) / 8.0  # approximate dot -> mm at 8 dpmm
+                args_lower = args.lower().strip()
+                if " dot" in args_lower:
+                    # dot unit: keep raw values as printer dots
+                    label.gap_offset_mm = float(m[0])
+                elif "mm" in args_lower:
+                    # mm unit: keep as millimetres
+                    label.gap_offset_mm = float(m[0])
+                elif "inch" in args_lower:
+                    # inch unit: convert to millimetres
+                    label.gap_offset_mm = float(m[0]) * 25.4
+                else:
+                    # No unit specified: default to inches per TSPL2 manual review
+                    label.gap_offset_mm = float(m[0]) * 25.4
+                # Preserve black-line length/height separately and document sensor limitations
+                if len(m) >= 2:
+                    label.elements.append(
+                        TsplBarElement(x=0, y=0, width=int(float(m[1])), height=int(float(m[1])))
+                    )
             continue
 
         if cmd == "DIRECTION":
