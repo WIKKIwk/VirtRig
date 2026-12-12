@@ -1,0 +1,533 @@
+"""Failure injection at ownership boundaries, using real loopback sockets and test PTYs."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from virtrig import DeviceConfig, EngineConfig, FaultRuleConfig, SimulationEngine, TransportConfig
+from virtrig.clock import ManualClock
+from virtrig.config import RequestTriggerConfig, ScenarioConfig, ScenarioStepConfig
+from virtrig.events import Event, EventBus
+from virtrig.recording import TrafficRecorder, import_tshark_json
+from virtrig.testing import SimulationHarness, SyncSimulationHarness
+from virtrig.transport.base import TransportAddress
+
+
+def config(*names: str) -> EngineConfig:
+    return EngineConfig(
+        devices=[
+            DeviceConfig(
+                id=name,
+                protocol="generic_tcp",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+            )
+            for name in names
+        ]
+    )
+
+
+def assert_released(addresses: list[TransportAddress]) -> None:
+    for address in addresses:
+        with socket.socket() as probe:
+            probe.bind(address.as_tuple())
+            probe.listen(1)
+
+
+class Barrier:
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def pause(self, *_args: Any, **_kwargs: Any) -> None:
+        self.entered.set()
+        await self.release.wait()
+
+    async def wait(self) -> None:
+        await asyncio.wait_for(self.entered.wait(), timeout=3)
+
+
+@pytest.mark.parametrize("stage", ["allocation", "protocol", "serving", "second", "faults"])
+async def test_cancel_and_retry(
+    stage: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engine = SimulationEngine(config("a", "b", "c"))
+    recorder = TrafficRecorder(engine.events, tmp_path / "startup.jsonl").start()
+    barrier = Barrier()
+    first, second, _ = engine.devices.all()
+    with monkeypatch.context() as m:
+        if stage == "allocation":
+            m.setattr(first.transport, "start", barrier.pause)
+        elif stage == "protocol":
+            m.setattr(second.protocol, "on_start", barrier.pause)
+        elif stage == "serving":
+            # Observe cancellation after asyncio owns a bound socket, before start returns.
+            original = asyncio.Server.start_serving
+
+            async def starting(server: asyncio.Server) -> None:
+                await original(server)
+                await barrier.pause()
+
+            m.setattr(asyncio.Server, "start_serving", starting)
+        elif stage == "second":
+            m.setattr(second, "start", barrier.pause)
+        else:
+            m.setattr(engine, "_sync_lifecycle_faults", barrier.pause)
+
+        task = asyncio.create_task(engine.start())
+        await barrier.wait()
+        addresses = [d.address for d in engine.devices.all() if d.address is not None]
+        assert len(addresses) == {"allocation": 0, "faults": 3}.get(stage, 1)
+        assert not engine.is_running
+        with pytest.raises(RuntimeError, match="transition"):
+            engine.add_device(config("late").devices[0])
+        with pytest.raises(RuntimeError, match="transition"):
+            await engine.inject_fault(FaultRuleConfig(id="f", kind="unavailable"))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 3)
+        assert all(not d.needs_cleanup and d.address is None for d in engine.devices.all())
+        assert recorder._file is None and not engine.events._subscribers
+        assert_released(addresses)
+    async with engine:
+        assert engine.is_running and len(await engine.start()) == 3
+    assert not engine.is_running
+
+
+@pytest.mark.parametrize("order", [("x", "a", "b"), ("a", "x", "b"), ("a", "b", "x")])
+async def test_partial_start_preserves_unrelated_resources(order: tuple[str, ...]) -> None:
+    with socket.socket() as external:
+        external.bind(("127.0.0.1", 0))
+        external.listen(1)
+        cfg = config("prior", *order)
+        cfg.devices[1 + order.index("x")].transport.port = external.getsockname()[1]
+        engine = SimulationEngine(cfg)
+        prior = await engine.lifecycle.start_device("prior")
+        try:
+            with pytest.raises(OSError):
+                await engine.start()
+            assert not engine.is_running
+            assert engine.get_address("prior") == prior
+            external.setblocking(False)
+            _, writer = await asyncio.open_connection(*external.getsockname())
+            client, _ = await asyncio.wait_for(asyncio.get_running_loop().sock_accept(external), 2)
+            writer.close()
+            client.close()
+            await writer.wait_closed()
+            for name in order:
+                assert engine.devices.get(name).address is None
+            with pytest.raises(RuntimeError, match="Stop device"):
+                engine.devices.unregister("prior")
+        finally:
+            await engine.stop()
+        assert_released([prior])
+
+
+async def test_start_fault_and_failed_cleanup_keep_the_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = SimulationEngine(config("a", "b", "c"))
+    teardown = []
+
+    async def fail() -> None:
+        raise ValueError("initial fault")
+
+    monkeypatch.setattr(engine, "_sync_lifecycle_faults", fail)
+    for device in engine.devices.all():
+
+        async def release(state: Any) -> None:
+            teardown.append(state.device_id)
+            if state.device_id == "b":
+                raise OSError("secondary release error")
+
+        monkeypatch.setattr(device.protocol, "on_stop", release)
+    with pytest.raises(ValueError, match="initial fault") as error:
+        await engine.start()
+    assert "secondary release error" in str(error.value.__notes__)
+    assert teardown == ["c", "b", "a"]
+    assert not engine.is_running and all(d.address is None for d in engine.devices.all())
+    monkeypatch.undo()
+    await engine.stop()
+    async with engine:
+        assert engine.is_running
+
+
+async def test_concurrent_starts_and_cancelled_waiter(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = SimulationEngine(config("a"))
+    barrier = Barrier()
+    monkeypatch.setattr(engine.devices.get("a").protocol, "on_start", barrier.pause)
+    owner = asyncio.create_task(engine.start())
+    await barrier.wait()
+    joined = asyncio.create_task(engine.start())
+    cancelled = asyncio.create_task(engine.start())
+    asyncio.get_running_loop().call_soon(cancelled.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    barrier.release.set()
+    assert await owner == await joined == await engine.start()
+    assert len(engine.events.history(kind="engine.started")) == 1
+    await asyncio.gather(engine.stop(), engine.stop(), engine.stop())
+    await engine.stop()
+    assert len(engine.events.history(kind="engine.stopped")) == 1
+
+
+async def test_stop_during_start_cancels_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = SimulationEngine(config("a", "b"))
+    barrier = Barrier()
+    monkeypatch.setattr(engine.devices.get("b").protocol, "on_start", barrier.pause)
+    owner = asyncio.create_task(engine.start())
+    await barrier.wait()
+    address = engine.get_address("a")
+    await asyncio.wait_for(engine.stop(), timeout=3)
+    with pytest.raises(asyncio.CancelledError):
+        await owner
+    assert_released([address])
+    assert not engine.is_running and not engine.events.history(kind="engine.started")
+
+
+async def test_repeated_cancellation_during_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = SimulationEngine(config("a", "b"))
+    startup, cleanup = Barrier(), Barrier()
+    monkeypatch.setattr(engine.devices.get("b").protocol, "on_start", startup.pause)
+    monkeypatch.setattr(engine.devices.get("b").protocol, "on_stop", cleanup.pause)
+    task = asyncio.create_task(engine.start())
+    await startup.wait()
+    address = engine.get_address("a")
+    task.cancel()
+    await cleanup.wait()
+    task.cancel()
+    cleanup.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 3)
+    assert_released([address])
+
+
+async def test_stop_cancellation_drains_active_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = SimulationEngine(config("a", "b"))
+    barrier = Barrier()
+    monkeypatch.setattr(engine.devices.get("b").protocol, "on_stop", barrier.pause)
+    await engine.start()
+    reader, writer = await asyncio.open_connection(*engine.get_address("a").as_tuple())
+    try:
+        await engine.events.wait_for(lambda e: e.kind == "connection.opened", include_history=True)
+        owner = asyncio.create_task(engine.stop())
+        await barrier.wait()
+        owner.cancel()
+        joined = asyncio.create_task(engine.stop())
+        with pytest.raises(RuntimeError, match="stopping"):
+            await engine.start()
+        barrier.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(owner, 3)
+        await joined
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+        assert not engine.devices.get("a").transport.active_connection_count
+        assert len(engine.events.history(kind="engine.stopped")) == 1
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def test_callback_shutdown_and_waiters() -> None:
+    engine = SimulationEngine(config("a"))
+    subscribed, blocked = asyncio.Event(), asyncio.Event()
+    observed: list[str] = []
+
+    async def callback(event: Event) -> None:
+        if event.kind == "engine.started":
+            subscribed.set()
+            try:
+                await blocked.wait()
+            finally:
+                engine.events.emit("subscriber.cleanup")
+                with pytest.raises(RuntimeError, match="callbacks"):
+                    await engine.stop()
+                observed.append("cleaned")
+
+    engine.events.subscribe(callback)
+    await engine.start()
+    await asyncio.wait_for(subscribed.wait(), 2)
+    waiter = asyncio.create_task(engine.events.wait_for(lambda _: False))
+    await asyncio.wait_for(engine.stop(), 3)
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert observed == ["cleaned"]
+    assert engine.events.pending_subscriber_tasks == 0
+    assert not engine.events._subscribers and not engine.events._waiters
+
+
+async def test_scenario_and_trigger_cancel_without_advancing_virtual_time() -> None:
+    clock = ManualClock()
+    engine = SimulationEngine(config("a"), clock=clock)
+    step = ScenarioStepConfig(action="wait", duration_ms=60000)
+    scenario = ScenarioConfig(
+        name="suspended",
+        steps=[step],
+        triggers=[RequestTriggerConfig(id="hold", device_id="a", actions=[step])],
+    )
+    await engine.start()
+    run = asyncio.create_task(engine.run_scenario(scenario))
+    await engine.events.wait_for(lambda e: e.kind == "scenario.step", timeout=2)
+    engine.events.emit("frame.received", device_id="a")
+    await engine.events.wait_for(
+        lambda e: e.kind == "scenario.step" and e.data["scenario"] == "suspended:hold", timeout=2
+    )
+    assert clock.pending_sleepers == 2
+    await asyncio.wait_for(engine.stop(), 3)
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert not clock._waiters and not engine.events._subscribers
+    assert not engine.events.history(kind="scenario.completed")
+
+
+async def test_async_context_body_error_survives_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = SimulationHarness(config("a", "b"))
+    monkeypatch.setattr(
+        harness.engine.devices.get("b").protocol,
+        "on_stop",
+        AsyncMock(side_effect=OSError("stop failed")),
+    )
+    with pytest.raises(ValueError, match="body") as error:
+        async with harness:
+            raise ValueError("body")
+    assert "stop failed" in str(error.value.__notes__)
+    assert all(d.address is None for d in harness.engine.devices.all())
+    assert not harness.engine.is_running
+    monkeypatch.undo()
+    await harness.stop()
+
+
+async def test_stop_reports_all_failures_and_can_be_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = SimulationEngine(config("a", "b", "c"))
+    addresses = await engine.start()
+    for name in ("a", "c"):
+        monkeypatch.setattr(
+            engine.devices.get(name).protocol, "on_stop", AsyncMock(side_effect=OSError(name))
+        )
+    with pytest.raises(ExceptionGroup) as error:
+        await engine.stop()
+    assert [str(e) for e in error.value.exceptions] == ["c", "a"]
+    assert_released(list(addresses.values()))
+    monkeypatch.undo()
+    await engine.stop()
+    async with engine:
+        assert engine.is_running
+
+
+async def test_recorder_subscription_cancel_and_session_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bus = EventBus()
+    path = tmp_path / "owned.jsonl"
+    recorder = TrafficRecorder(bus, path, max_records=1)
+    with monkeypatch.context() as m:
+
+        def cancel(*_args: Any, **_kwargs: Any) -> None:
+            raise asyncio.CancelledError
+
+        m.setattr(bus, "subscribe", cancel)
+        with pytest.raises(asyncio.CancelledError):
+            recorder.start()
+    assert recorder._file is None and not bus._subscribers
+    for _ in range(2):
+        recorder.start()
+        bus.emit("frame.received", data={"hex": "0123"})
+        await bus.close()
+        assert recorder.record_count == 1 and recorder._file is None
+        assert len(path.read_text().splitlines()) == 1
+        assert not bus._subscribers
+
+
+def test_tshark_aliases_and_transactional_output(tmp_path: Path) -> None:
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.write_bytes(b"[]")
+    hardlink = tmp_path / "alternate"
+    hardlink.hardlink_to(src)
+    aliases = [src, hardlink]
+    if os.name == "posix":
+        link = tmp_path / "link"
+        link.symlink_to(src)
+        aliases.append(link)
+    for other in aliases:
+        with pytest.raises(ValueError, match="different files"):
+            import_tshark_json(src, other, device_port=502)
+        assert src.read_bytes() == b"[]"
+    dst.write_bytes(b"prior")
+    paths = set(tmp_path.iterdir())
+    with (
+        patch.object(Path, "replace", side_effect=OSError("commit failed")),
+        pytest.raises(OSError, match="commit failed"),
+    ):
+        import_tshark_json(src, dst, device_port=502)
+    assert set(tmp_path.iterdir()) == paths
+    assert dst.read_bytes() == b"prior" and src.read_bytes() == b"[]"
+    import_tshark_json(src, dst, device_port=502)
+    assert dst.read_bytes() == b""
+
+
+def test_sync_early_worker_failure_does_not_wait_or_leak() -> None:
+    harness = SyncSimulationHarness(config("a"))
+    with (
+        patch("asyncio.new_event_loop", side_effect=RuntimeError("no loop")),
+        pytest.raises(RuntimeError, match="no loop"),
+    ):
+        harness.start()
+    assert harness._thread is None and harness._loop is None
+    with (
+        patch.object(threading.Thread, "start", side_effect=RuntimeError("cannot spawn")),
+        pytest.raises(RuntimeError, match="cannot spawn"),
+    ):
+        harness.start()
+    assert harness._thread is None and harness._loop is None
+    with harness:
+        assert harness.get_address("a")[1] > 0
+    assert harness._thread is None and harness._loop is None
+
+
+def test_sync_harness_joins_after_stop_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = SyncSimulationHarness(config("a"))
+    with pytest.raises(ValueError, match="application") as error, harness:
+        worker = harness._thread
+        monkeypatch.setattr(
+            harness._harness.engine.devices.get("a").protocol,
+            "on_stop",
+            AsyncMock(side_effect=OSError("cleanup failed")),
+        )
+        raise ValueError("application")
+    assert "cleanup failed" in str(error.value.__notes__)
+    assert worker is not None and not worker.is_alive()
+    assert harness._thread is None and harness._loop is None
+    harness.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pseudo-terminal")
+async def test_pty_link_provenance_and_registration_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "external"
+    link = tmp_path / "alias"
+    link.symlink_to(target)
+    cfg = config("pt")
+    cfg.devices[0].transport = TransportConfig(type="pty", options={"symlink": str(link)})
+    engine = SimulationEngine(cfg)
+    with pytest.raises(FileExistsError):
+        await engine.start()
+    assert link.readlink() == target
+    link.unlink()
+    with monkeypatch.context() as m:
+
+        def cancel(*_args: Any) -> None:
+            raise asyncio.CancelledError
+
+        m.setattr(asyncio.get_running_loop(), "add_reader", cancel)
+        with pytest.raises(asyncio.CancelledError):
+            await engine.start()
+    assert not link.is_symlink()
+    async with engine:
+        assert link.is_symlink()
+        link.unlink()
+        link.symlink_to(target)
+    assert link.readlink() == target
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pseudo-terminal")
+@pytest.mark.parametrize("mode", ["serial", "pty"])
+async def test_background_session_failure_releases_only_owned_descriptors(
+    mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pty
+
+    master, slave = pty.openpty()
+    serial = os.ttyname(slave)
+    link = tmp_path / "owned"
+    options = {"port": serial} if mode == "serial" else {"symlink": str(link)}
+    cfg = config("a", "b")
+    cfg.devices[1].transport = TransportConfig(type=mode, options=options)
+    engine = SimulationEngine(cfg)
+    transport = engine.devices.get("b").transport
+    captured: list[int] = []
+
+    def interrupt() -> None:
+        captured.extend(
+            getattr(transport, field)
+            for field in (["_fd"] if mode == "serial" else ["_master_fd", "_slave_fd"])
+        )
+        raise asyncio.CancelledError
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(transport, "_spawn_session", interrupt)
+            with pytest.raises(asyncio.CancelledError):
+                await engine.start()
+        assert captured
+        for fd in captured:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert os.ttyname(slave) == serial and os.fstat(master)
+        assert not link.is_symlink() and engine.devices.get("a").address is None
+        async with engine:
+            assert engine.is_running
+        assert not link.is_symlink()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+async def test_cancel_at_success_handoff() -> None:
+    """A cancelled __aenter__ never transfers resource ownership to a caller."""
+    engine = SimulationEngine(config("a"))
+    addresses: list[TransportAddress] = []
+
+    def cancel_on_commit(event: Event) -> None:
+        if event.kind == "engine.started":
+            addresses.append(engine.get_address("a"))
+            start.cancel()
+
+    engine.events.subscribe(cancel_on_commit)
+    start = asyncio.create_task(engine.start())
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(start, 3)
+    assert not engine.is_running and len(addresses) == 1
+    assert_released(addresses)
+
+
+async def test_cancelled_shutdown_keeps_failure_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = SimulationEngine(config("a"))
+    barrier = Barrier()
+
+    async def fail(_state: Any) -> None:
+        await barrier.pause()
+        raise OSError("secondary close error")
+
+    await engine.start()
+    monkeypatch.setattr(engine.devices.get("a").protocol, "on_stop", fail)
+    task = asyncio.create_task(engine.stop())
+    await barrier.wait()
+    task.cancel()
+    barrier.release.set()
+    with pytest.raises(asyncio.CancelledError) as error:
+        await task
+    assert "secondary close error" in str(error.value.__notes__)
+    monkeypatch.undo()
+    await engine.stop()
+
+
+async def test_cancel_before_start_child_runs_closes_recorder(tmp_path: Path) -> None:
+    engine = SimulationEngine(config("a"))
+    rec = TrafficRecorder(engine.events, tmp_path / "session.jsonl").start()
+    task = asyncio.create_task(engine.start())
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert rec._file is None and not engine.events._subscribers
+    assert not engine.is_running and engine.devices.get("a").address is None
