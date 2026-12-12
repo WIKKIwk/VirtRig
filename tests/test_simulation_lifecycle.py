@@ -19,7 +19,8 @@ from virtrig.config import RequestTriggerConfig, ScenarioConfig, ScenarioStepCon
 from virtrig.events import Event, EventBus
 from virtrig.recording import TrafficRecorder, import_tshark_json
 from virtrig.testing import SimulationHarness, SyncSimulationHarness
-from virtrig.transport.base import TransportAddress
+from virtrig.transport.base import ClientConnection, TransportAddress, close_session
+from virtrig.transport.tcp import AsyncioTcpTransport
 
 
 def config(*names: str) -> EngineConfig:
@@ -622,3 +623,127 @@ def test_sync_thread_started_before_start_raises() -> None:
     assert harness._thread is None and harness._loop is None
     with harness:
         assert harness.get_address("a")[1] > 0
+
+
+async def test_direct_bus_close_finalizes_detached_recorder_on_cancel(tmp_path: Path) -> None:
+    bus, entered, draining = EventBus(), asyncio.Event(), Barrier()
+    recorder = TrafficRecorder(bus, tmp_path / "direct.jsonl").start()
+    handle = recorder._file
+
+    async def subscriber(event: Event) -> None:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await draining.pause()
+
+    bus.subscribe(subscriber)
+    bus.emit("engine.started")
+    await asyncio.wait_for(entered.wait(), 3)
+    closing = asyncio.create_task(bus.close())
+    await draining.wait()
+    closing.cancel()
+    draining.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(closing, 3)
+    assert handle is not None and handle.closed and recorder._file is None
+    assert not bus.pending_subscriber_tasks and not bus._subscribers
+
+
+@pytest.mark.parametrize("failure", [ValueError, OSError])
+async def test_connection_teardown_preserves_protocol_exception(failure: type[Exception]) -> None:
+    device = SimulationEngine(config("a")).devices.get("a")
+    conn = AsyncMock(spec=ClientConnection)
+    conn.peer_address = "test"
+    conn.connection_id = "one"
+    with (
+        patch.object(device.protocol, "on_connect", side_effect=failure("primary")),
+        patch.object(device.protocol, "on_disconnect", side_effect=RuntimeError("secondary")),
+        pytest.raises(failure, match="primary") as error,
+    ):
+        await device._handle_connection(conn)
+    conn.close.assert_awaited_once()
+    assert "secondary" in str(error.value.__notes__)
+
+
+async def test_stream_drains_retrieve_completed_and_interrupted_failures() -> None:
+    device = SimulationEngine(config("a")).devices.get("a")
+
+    async def finished() -> None:
+        raise ValueError("finished")
+
+    async def pending() -> None:
+        try:
+            await barrier.pause()
+        finally:
+            raise RuntimeError("interrupted")
+
+    barrier = Barrier()
+    for key in ("first", "second"):
+        task = asyncio.create_task(finished())
+        device._stream_tasks[key] = task
+        await asyncio.wait([task])
+    with pytest.raises(ValueError, match="finished"):
+        await device._cancel_stream("first")
+    device._stream_tasks["third"] = asyncio.create_task(pending())
+    await barrier.wait()
+    with (
+        patch.object(device.transport, "disconnect_all", return_value=2) as disconnect,
+        pytest.raises(ExceptionGroup) as errors,
+    ):
+        await device.disconnect_all()
+    assert [str(e) for e in errors.value.exceptions] == ["finished", "interrupted"]
+    disconnect.assert_awaited_once()
+    assert not device._stream_tasks
+
+
+async def test_tcp_disconnect_attempts_every_writer_after_failure() -> None:
+    cfg = config("a")
+    cfg.devices[0].protocol_options["default_response"] = "OK"
+    async with SimulationEngine(cfg) as engine:
+        transport = engine.devices.get("a").transport
+        assert isinstance(transport, AsyncioTcpTransport)
+        clients = []
+        try:
+            for _ in range(2):
+                reader, writer = await asyncio.open_connection(*engine.get_address("a").as_tuple())
+                clients.append(writer)
+                writer.write(b"PING\n")
+                await writer.drain()
+                assert await asyncio.wait_for(reader.readline(), 3) == b"OK\n"
+            first, second = transport._active_connections.values()
+            original = first.close
+
+            async def broken(*, abrupt: bool = False) -> None:
+                await original(abrupt=abrupt)
+                raise RuntimeError("first close")
+
+            with (
+                patch.object(first, "close", broken),
+                pytest.raises(RuntimeError, match="first close"),
+            ):
+                await transport.disconnect_all()
+            assert second.is_closing
+        finally:
+            for writer in clients:
+                writer.close()
+                await writer.wait_closed()
+
+
+async def test_single_session_reports_both_close_and_handler_errors() -> None:
+    conn = AsyncMock(spec=ClientConnection)
+    conn.close.side_effect = OSError("descriptor")
+    barrier = Barrier()
+
+    async def session() -> None:
+        try:
+            await barrier.pause()
+        finally:
+            raise RuntimeError("handler")
+
+    task = asyncio.create_task(session())
+    await barrier.wait()
+    with pytest.raises(ExceptionGroup) as caught:
+        await close_session(task, conn, abrupt=True)
+    assert [str(e) for e in caught.value.exceptions] == ["descriptor", "handler"]
+    assert task.done()
