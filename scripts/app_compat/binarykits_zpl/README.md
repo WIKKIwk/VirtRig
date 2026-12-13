@@ -18,21 +18,48 @@ Labelary.
 
 ## Provisioning (one-time, may use the network for NuGet restore)
 
-Requires the .NET 8 SDK on `PATH` (`dotnet --version`):
+Requires the .NET 8 SDK on `PATH` (`dotnet --version`). `packages.lock.json`
+is committed, so restore is reproducible:
 
 ```bash
 python3 scripts/app_compat/binarykits_zpl/cross_renderer_compare.py --build-helper
 # equivalently:
-dotnet build -c Release scripts/app_compat/binarykits_zpl/VirtrigBinaryKitsHelper
+dotnet restore --locked-mode scripts/app_compat/binarykits_zpl/VirtrigBinaryKitsHelper
+dotnet build -c Release --no-restore scripts/app_compat/binarykits_zpl/VirtrigBinaryKitsHelper
+dotnet list scripts/app_compat/binarykits_zpl/VirtrigBinaryKitsHelper package --vulnerable --include-transitive
 ```
 
 Rendering itself is offline: the backend invokes the pre-built helper with
-`subprocess.run(..., shell=False)`, `timeout=limits.max_render_seconds`,
-proxy variables stripped, `dotnet run --no-restore` when invoked from the
-project, and bounded output inside a temporary directory that is removed
-afterwards. Subprocess separation bounds crashes/timeouts; it is not an OS
-kernel sandbox, and results are not claimed to be physically identical to
-Zebra hardware output.
+`subprocess.Popen(..., shell=False)` under `timeout=limits.max_render_seconds`,
+a minimal allowlisted child environment (no proxy or unrelated caller
+variables), concurrently drained and byte-capped stdout/stderr, and page /
+pixel / output-byte budgets passed to and independently enforced by the helper
+(`--max-pages`, `--max-pixels`, `--max-total-pixels`, `--max-output-bytes`,
+`--max-total-output-bytes`). The helper's manifest, PNG and PDF outputs must be
+regular, non-symlink files inside the private output directory and are read
+under hard byte caps. Subprocess separation bounds crashes/timeouts; it is not
+an OS kernel sandbox, and results are not claimed to be physically identical
+to Zebra hardware output.
+
+### How offline rendering is verified
+
+- Unit tests (`tests/test_binarykits_backend.py`) mock the subprocess boundary
+  and cover pipe bounds, minimal environment, symlink/escape rejection, byte
+  caps, budget argument passing, and pre-render canvas/page-limit rejection.
+- `VIRTRIG_BINARYKITS_LIVE=1 pytest tests/test_binarykits_backend.py -k live`
+  runs the real pinned helper and compares six label/dpmm combinations against
+  `PillowZplBackend`, including zxing-cpp payload decoding.
+- `cross_renderer_compare.py` performs no network calls; only the one-time
+  NuGet restore above needs the network.
+
+### Dependency audit note
+
+`BinaryKits.Zpl.Viewer` 1.3.1 is the latest upstream release. It pulls
+`BinaryKits.Zpl.Label` 3.3.1 -> `SixLabors.ImageSharp` 3.1.12, which currently
+has published advisories; no compatible licensed ImageSharp release fixes them
+without changing the upstream renderer. The graph is committed in
+`packages.lock.json` and the audit command above reports the current status
+honestly rather than suppressing it.
 
 ## Running the comparison
 

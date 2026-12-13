@@ -13,6 +13,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,13 @@ def _fake_backend(tmp_path: Path) -> BinaryKitsZplBackend:
     helper = tmp_path / "VirtrigBinaryKitsHelper.dll"
     helper.write_bytes(b"fake-helper")
     return BinaryKitsZplBackend(helper_path=helper, dotnet_executable="/fake/dotnet")
+
+
+def _padded_png(width_px: int, height_px: int, total_bytes: int) -> bytes:
+    header = _png_header(width_px, height_px)
+    if total_bytes < len(header):
+        raise ValueError("total_bytes is smaller than the PNG header")
+    return header + b"\x00" * (total_bytes - len(header))
 
 
 def _install_fake_run(
@@ -319,6 +327,223 @@ def test_run_bounded_caps_each_stream_hard() -> None:
     assert len(stderr.encode("utf-8")) <= bk_mod._MAX_CAPTURE_BYTES + 100
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_output_symlinks_are_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from virtrig.printing import MediaConfig
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "page.png").write_bytes(_png_header(400, 560))
+    (outside / "page.pdf").write_bytes(b"%PDF-1.4 outside")
+    (outside / "manifest.json").write_text(json.dumps({"labels": [{"file": "page.png"}]}))
+
+    def run_with(kind: str) -> Any:
+        def fake_run(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
+            out_dir = Path(cmd[cmd.index("--output-dir") + 1])
+            if kind == "manifest":
+                (out_dir / "manifest.json").symlink_to(outside / "manifest.json")
+            else:
+                entry: dict[str, Any] = {"file": "page.png"}
+                if kind == "png":
+                    (out_dir / "page.png").symlink_to(outside / "page.png")
+                else:
+                    (out_dir / "page.png").write_bytes(_png_header(400, 560))
+                if kind == "pdf":
+                    (out_dir / "page.pdf").symlink_to(outside / "page.pdf")
+                    entry["pdf_file"] = "page.pdf"
+                (out_dir / "manifest.json").write_text(json.dumps({"labels": [entry]}))
+            return 0, "", ""
+
+        return fake_run
+
+    backend = _fake_backend(tmp_path)
+    media = MediaConfig.preset("50x70", dpmm=8.0)
+    for kind in ("manifest", "png", "pdf"):
+        monkeypatch.setattr(bk_mod, "_run_bounded", run_with(kind))
+        pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media, include_pdf=True)
+        if kind == "manifest":
+            assert pages == []
+            assert comp == RenderCompleteness.FAILED
+            assert any(d.code == "BINARYKITS_HELPER_ERROR" for d in diags)
+        elif kind == "png":
+            assert pages == []
+            assert comp == RenderCompleteness.FAILED
+            assert any(d.code == "RENDER_OUTPUT_TOO_LARGE" for d in diags)
+        else:
+            assert len(pages) == 1
+            assert pages[0].pdf_bytes is None
+            assert any(d.code == "BINARYKITS_PDF_MISSING" for d in diags)
+
+
+def test_output_byte_caps_enforced_before_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from virtrig.printing import MediaConfig
+
+    monkeypatch.setattr(bk_mod, "_MAX_PAGE_OVERHEAD_BYTES", 0)
+    monkeypatch.setattr(bk_mod, "_MAX_MANIFEST_BYTES", 1024)
+    media = MediaConfig(name="tiny", width_mm=10.0, height_mm=10.0, dpmm=8.0)
+    limits = SecurityLimits(max_pixels=10_000, max_total_pixels_per_job=12_800)
+    backend = _fake_backend(tmp_path)
+
+    def run_with(png_sizes: list[int], pdf_size: int = 0) -> Any:
+        def fake_run(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
+            out_dir = Path(cmd[cmd.index("--output-dir") + 1])
+            entries = []
+            for i, size in enumerate(png_sizes):
+                name = f"label-{i:03d}.png"
+                (out_dir / name).write_bytes(_padded_png(80, 80, size))
+                entry: dict[str, Any] = {"file": name}
+                if pdf_size:
+                    pdf_name = f"label-{i:03d}.pdf"
+                    data = b"%PDF-1.4 " + b"x" * max(0, pdf_size - 9)
+                    (out_dir / pdf_name).write_bytes(data[:pdf_size])
+                    entry["pdf_file"] = pdf_name
+                entries.append(entry)
+            (out_dir / "manifest.json").write_text(json.dumps({"labels": entries}))
+            return 0, "", ""
+
+        return fake_run
+
+    two_labels = SIMPLE_ZPL.replace(b"^XZ", b"^XZ^XA^FO10,10^GB5,5,1^FS^XZ")
+
+    total_limit = 12_800 * 4 + 1024
+    monkeypatch.setattr(bk_mod, "_run_bounded", run_with([total_limit // 2, total_limit // 2]))
+    pages, diags, comp, _ = backend.render(two_labels, media, limits=limits)
+    assert len(pages) == 2
+    assert comp == RenderCompleteness.COMPLETE
+
+    monkeypatch.setattr(
+        bk_mod, "_run_bounded", run_with([total_limit // 2 + 1, total_limit // 2])
+    )
+    pages, diags, comp, _ = backend.render(two_labels, media, limits=limits)
+    assert len(pages) == 1
+    assert comp == RenderCompleteness.FAILED
+    assert any(
+        d.code == "RENDER_OUTPUT_TOO_LARGE" and "Cumulative" in d.message for d in diags
+    )
+
+    monkeypatch.setattr(bk_mod, "_run_bounded", run_with([40_001]))
+    pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media, limits=limits)
+    assert pages == []
+    assert any(d.code == "RENDER_OUTPUT_TOO_LARGE" for d in diags)
+
+    monkeypatch.setattr(bk_mod, "_run_bounded", run_with([100], pdf_size=40_001))
+    pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media, include_pdf=True, limits=limits)
+    assert len(pages) == 1
+    assert pages[0].pdf_bytes is None
+    assert any(d.code == "BINARYKITS_PDF_MISSING" for d in diags)
+
+
+def test_child_environment_is_minimal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VIRTRIG_SYNTHETIC_SECRET", "must-not-leak")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+
+    env = bk_mod._clean_subprocess_env()
+
+    assert "VIRTRIG_SYNTHETIC_SECRET" not in env
+    assert not any(k.lower() in ("http_proxy", "https_proxy") for k in env)
+    assert env["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"
+
+
+def test_preflight_rejects_canvas_before_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from virtrig.printing import MediaConfig
+
+    calls = _install_fake_run(monkeypatch)
+    backend = _fake_backend(tmp_path)
+    media = MediaConfig.preset("50x70", dpmm=8.0)
+    limits = SecurityLimits(max_pixels=10_000)
+
+    pages, diags, comp, _ = backend.render(
+        b"^XA^PW80^LL80^FO5,5^GB10,10,1^FS^XZ", media, limits=limits
+    )
+
+    assert calls == []
+    assert pages == []
+    assert comp == RenderCompleteness.FAILED
+    assert any(d.code == "RASTER_TOO_LARGE" for d in diags)
+
+
+def test_preflight_rejects_page_limit_before_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from virtrig.printing import MediaConfig
+
+    calls = _install_fake_run(monkeypatch)
+    backend = _fake_backend(tmp_path)
+    media = MediaConfig.preset("50x70", dpmm=8.0)
+    limits = SecurityLimits(max_pages_per_job=1)
+
+    pages, diags, comp, _ = backend.render(SIMPLE_ZPL * 2, media, limits=limits)
+
+    assert calls == []
+    assert pages == []
+    assert comp == RenderCompleteness.FAILED
+    assert any(d.code == "PAGE_LIMIT_EXCEEDED" for d in diags)
+
+
+def test_budget_arguments_are_passed_to_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from virtrig.printing import MediaConfig
+
+    calls = _install_fake_run(monkeypatch)
+    backend = _fake_backend(tmp_path)
+    media = MediaConfig(name="tiny", width_mm=10.0, height_mm=10.0, dpmm=8.0)
+    limits = SecurityLimits(
+        max_pages_per_job=2, max_pixels=10_000, max_total_pixels_per_job=20_000
+    )
+
+    backend.render(SIMPLE_ZPL, media, limits=limits)
+
+    cmd = calls[0][0]
+    assert cmd[cmd.index("--max-pages") + 1] == "2"
+    assert cmd[cmd.index("--max-pixels") + 1] == "10000"
+    assert cmd[cmd.index("--max-total-pixels") + 1] == "20000"
+    assert cmd[cmd.index("--max-output-bytes") + 1] == str(
+        10_000 * 4 + bk_mod._MAX_PAGE_OVERHEAD_BYTES
+    )
+    assert cmd[cmd.index("--max-total-output-bytes") + 1] == str(
+        20_000 * 4 + bk_mod._MAX_MANIFEST_BYTES
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX subprocess semantics")
+def test_run_bounded_keeps_exact_limit_and_truncates_one_over() -> None:
+    limit = bk_mod._MAX_CAPTURE_BYTES
+    code = (
+        "import sys; "
+        f"sys.stdout.write('a' * {limit}); "
+        f"sys.stderr.write('b' * {limit + 1})"
+    )
+
+    returncode, stdout, stderr = bk_mod._run_bounded(
+        [sys.executable, "-c", code], env=dict(os.environ), timeout=60
+    )
+
+    assert returncode == 0
+    assert stdout == "a" * limit
+    assert "truncated" not in stdout
+    assert stderr.startswith("b" * limit)
+    assert "truncated" in stderr
+
+
+def test_run_bounded_terminates_and_reaps_on_timeout() -> None:
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        bk_mod._run_bounded(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            env=dict(os.environ),
+            timeout=0.2,
+        )
+
+    assert time.monotonic() - started < 10
+
+
 def test_dimension_mismatch_is_honest_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +604,48 @@ def test_synthetic_labels_decode_on_pillow_at_8_and_12_dpmm() -> None:
         assert res.expected_all_present, res.to_dict()
         assert res.mean_abs_error == 0.0
         assert not res.errors
+
+
+def test_helper_enforces_budget_arguments_directly(tmp_path: Path) -> None:
+    from virtrig.printing import MediaConfig
+
+    backend = BinaryKitsZplBackend()
+    if not backend.is_available():
+        pytest.skip(f"BinaryKits backend unavailable: {backend.unavailable_reason()}")
+    helper = backend._resolve_helper()
+    assert helper is not None
+    dotnet = backend._resolve_dotnet() if backend._helper_requires_dotnet(helper) else None
+
+    input_path = tmp_path / "input.zpl"
+    input_path.write_bytes(SIMPLE_ZPL * 2)
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+
+    command = backend._build_command(
+        dotnet=dotnet,
+        helper=helper,
+        input_path=input_path,
+        output_dir=output_dir,
+        media=MediaConfig.preset("50x70", dpmm=8.0),
+        include_pdf=False,
+        limits=SecurityLimits(max_pages_per_job=1),
+    )
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3
+    assert "--max-pages" in proc.stderr
+
+    command = backend._build_command(
+        dotnet=dotnet,
+        helper=helper,
+        input_path=input_path,
+        output_dir=output_dir,
+        media=MediaConfig.preset("50x70", dpmm=8.0),
+        include_pdf=False,
+        limits=SecurityLimits(max_pixels=10_000),
+    )
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3
+    assert "--max-pixels" in proc.stderr
 
 
 _LIVE = os.environ.get("VIRTRIG_BINARYKITS_LIVE") == "1"

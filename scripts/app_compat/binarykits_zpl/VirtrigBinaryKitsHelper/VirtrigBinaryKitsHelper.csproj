@@ -7,6 +7,11 @@
     <Nullable>disable</Nullable>
     <AssemblyName>VirtrigBinaryKitsHelper</AssemblyName>
     <RootNamespace>VirtrigBinaryKitsHelper</RootNamespace>
+    <!-- Reproducible restore: packages.lock.json is committed and audit covers
+         the full transitive graph (see README for the current upstream status). -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
 
   <!--
@@ -19,7 +24,7 @@
     this helper contains no HTTP client code.
   -->
   <ItemGroup>
-    <PackageReference Include="BinaryKits.Zpl.Viewer" Version="1.3.1" />
+    <PackageReference Include="BinaryKits.Zpl.Viewer" Version="[1.3.1]" />
   </ItemGroup>
 
 </Project>

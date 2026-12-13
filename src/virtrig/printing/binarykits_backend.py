@@ -9,8 +9,9 @@ the built-in :class:`PillowZplBackend` remains the default.
 
 Security posture (honest boundary): the helper runs with ``shell=False`` and
 an explicit argument array, an explicit ``timeout=limits.max_render_seconds``,
-proxy environment variables stripped, bounded captured output, and input /
-output files confined to a temporary directory that is removed afterwards.
+a minimal child environment, bounded captured output, resource budgets passed
+to and enforced by the helper, and regular (non-link) input / output files
+confined to a private temporary directory that is removed afterwards.
 Subprocess separation bounds crashes and timeouts; it is *not* an OS kernel
 sandbox, and the backend does not claim physical Zebra hardware equivalence.
 Rendering makes no network calls in the helper itself; building /
@@ -31,6 +32,7 @@ import contextlib
 import json
 import os
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -64,8 +66,46 @@ _MAX_CAPTURE_CHARS = 8192
 _MAX_CAPTURE_BYTES = _MAX_CAPTURE_CHARS * 4
 _READ_CHUNK_BYTES = 65536
 _MAX_MANIFEST_BYTES = 1024 * 1024
+_MAX_PAGE_OVERHEAD_BYTES = 1024 * 1024
+#: Minimal child environment: only variables needed to locate and run the
+#: helper. Everything else (proxies, tokens, unrelated caller state) is dropped.
+_CHILD_ENV_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "path",
+        "home",
+        "user",
+        "logname",
+        "shell",
+        "lang",
+        "lc_all",
+        "lc_ctype",
+        "tmpdir",
+        "temp",
+        "tmp",
+        "systemroot",
+        "windir",
+        "comspec",
+        "pathext",
+        "userprofile",
+        "homedrive",
+        "homepath",
+        "appdata",
+        "localappdata",
+        "programdata",
+        "dotnet_root",
+        "dotnet_root(x86)",
+        "dotnet_cli_home",
+        "dotnet_bundle_extract_base_dir",
+        "ld_library_path",
+        "dyld_library_path",
+        "dyld_fallback_library_path",
+        "nuget_packages",
+        "xdg_cache_home",
+        "xdg_config_home",
+        "xdg_data_home",
+    }
+)
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 _PARTIAL_CODES: frozenset[str] = frozenset(
     {
         "UNSUPPORTED_COMMAND",
@@ -115,6 +155,58 @@ def _captured_text(chunks: list[bytes], total_bytes: int) -> str:
     if total_bytes > len(data):
         text += f"\n... [truncated, {total_bytes} bytes total]"
     return text
+
+
+class UnsafeOutputError(ValueError):
+    """Raised when helper output is not a bounded regular file in the output directory."""
+
+
+def _read_bounded_output(path: Path, root: Path, max_bytes: int) -> bytes:
+    """Read a regular, non-symlink file inside ``root`` under a hard byte cap.
+
+    The helper is untrusted: it must not be able to exfiltrate host files through
+    links, special files or paths escaping the private output directory, and it
+    must not make the parent allocate unbounded memory through a huge output.
+    """
+    try:
+        link_stat = path.lstat()
+    except OSError as exc:
+        raise UnsafeOutputError(f"is missing or unreadable ({exc.__class__.__name__})") from exc
+    if stat.S_ISLNK(link_stat.st_mode):
+        raise UnsafeOutputError("is a symbolic link")
+    if not stat.S_ISREG(link_stat.st_mode):
+        raise UnsafeOutputError("is not a regular file")
+    try:
+        resolved = path.resolve(strict=True)
+        root_resolved = root.resolve(strict=True)
+    except OSError as exc:
+        raise UnsafeOutputError(f"cannot be resolved ({exc.__class__.__name__})") from exc
+    if not resolved.is_relative_to(root_resolved):
+        raise UnsafeOutputError("is outside the private output directory")
+    if link_stat.st_size > max_bytes:
+        raise UnsafeOutputError(
+            f"is {link_stat.st_size} bytes, over the {max_bytes}-byte limit"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise UnsafeOutputError(f"cannot be opened safely ({exc.__class__.__name__})") from exc
+    try:
+        opened_stat = os.fstat(fd)
+        if not stat.S_ISREG(opened_stat.st_mode):
+            raise UnsafeOutputError("is not a regular file")
+        if opened_stat.st_size > max_bytes:
+            raise UnsafeOutputError(
+                f"is {opened_stat.st_size} bytes, over the {max_bytes}-byte limit"
+            )
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(max_bytes + 1)
+    finally:
+        os.close(fd)
+    if len(data) > max_bytes:
+        raise UnsafeOutputError(f"exceeds the {max_bytes}-byte limit")
+    return data
 
 
 def _run_bounded(
@@ -212,7 +304,8 @@ def _completeness(diagnostics: list[RenderDiagnostic], page_count: int) -> Rende
 
 
 def _clean_subprocess_env() -> dict[str, str]:
-    clean = {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_ENV_KEYS}
+    """Return a minimal child environment (no proxies or unrelated caller state)."""
+    clean = {k: v for k, v in os.environ.items() if k.lower() in _CHILD_ENV_ALLOWLIST}
     clean["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
     clean["DOTNET_NOLOGO"] = "1"
     clean["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1"
@@ -322,7 +415,10 @@ class BinaryKitsZplBackend:
         output_dir: Path,
         media: MediaConfig,
         include_pdf: bool,
+        limits: SecurityLimits,
     ) -> list[str]:
+        page_bytes = limits.max_pixels * 4 + _MAX_PAGE_OVERHEAD_BYTES
+        total_bytes = limits.max_total_pixels_per_job * 4 + _MAX_MANIFEST_BYTES
         helper_args = [
             "--input",
             str(input_path),
@@ -334,6 +430,16 @@ class BinaryKitsZplBackend:
             str(media.effective_height_mm),
             "--dpmm",
             format(media.dots_per_mm, ".6g"),
+            "--max-pages",
+            str(limits.max_pages_per_job),
+            "--max-pixels",
+            str(limits.max_pixels),
+            "--max-total-pixels",
+            str(limits.max_total_pixels_per_job),
+            "--max-output-bytes",
+            str(page_bytes),
+            "--max-total-output-bytes",
+            str(total_bytes),
         ]
         if include_pdf:
             helper_args.append("--pdf")
@@ -425,6 +531,37 @@ class BinaryKitsZplBackend:
                 )
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies
 
+        # Preflight the actual canvas and label count the helper would render:
+        # BinaryKits always draws the full media size, regardless of ^PW/^LL.
+        canvas_w, canvas_h = media.width_dots, media.height_dots
+        canvas_px = canvas_w * canvas_h
+        if canvas_px > sec.max_pixels:
+            diagnostics.append(
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="RASTER_TOO_LARGE",
+                    message=(
+                        f"Requested label canvas {canvas_w}x{canvas_h} exceeds "
+                        f"max_pixels ({sec.max_pixels})."
+                    ),
+                )
+            )
+            return [], diagnostics, RenderCompleteness.FAILED, total_copies
+        if any(d.code == "PAGE_LIMIT_EXCEEDED" for d in diagnostics):
+            return [], diagnostics, RenderCompleteness.FAILED, total_copies
+        if canvas_px * len(parsed.labels) > sec.max_total_pixels_per_job:
+            diagnostics.append(
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="MAX_TOTAL_PIXELS_EXCEEDED",
+                    message=(
+                        f"Cumulative label pixels ({canvas_px * len(parsed.labels)}) "
+                        f"exceed max_total_pixels_per_job ({sec.max_total_pixels_per_job})."
+                    ),
+                )
+            )
+            return [], diagnostics, RenderCompleteness.FAILED, total_copies
+
         unavailability = self._unavailability()
         if unavailability is not None:
             code, message = unavailability
@@ -460,6 +597,7 @@ class BinaryKitsZplBackend:
                 output_dir=output_dir,
                 media=media,
                 include_pdf=include_pdf,
+                limits=sec,
             )
             try:
                 returncode, stdout_text, stderr_text = _run_bounded(
@@ -510,28 +648,23 @@ class BinaryKitsZplBackend:
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies
 
             manifest_path = output_dir / "manifest.json"
-            if not manifest_path.is_file():
-                diagnostics.append(
-                    RenderDiagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        code="BINARYKITS_HELPER_ERROR",
-                        message="BinaryKits helper produced no manifest.json output.",
-                    )
+            try:
+                manifest_raw = _read_bounded_output(
+                    manifest_path, output_dir, _MAX_MANIFEST_BYTES
                 )
-                return [], diagnostics, RenderCompleteness.FAILED, total_copies
-            if manifest_path.stat().st_size > _MAX_MANIFEST_BYTES:
+            except UnsafeOutputError as exc:
                 diagnostics.append(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.ERROR,
                         code="BINARYKITS_HELPER_ERROR",
-                        message="BinaryKits helper manifest exceeded the size limit.",
+                        message=f"BinaryKits helper manifest {exc}.",
                     )
                 )
                 return [], diagnostics, RenderCompleteness.FAILED, total_copies
             try:
                 # utf-8-sig tolerates a BOM from .NET's Encoding.UTF8 writers.
-                manifest: Any = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            except (OSError, ValueError) as exc:
+                manifest: Any = json.loads(manifest_raw.decode("utf-8-sig"))
+            except ValueError as exc:
                 diagnostics.append(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -566,7 +699,9 @@ class BinaryKitsZplBackend:
                 label_entries = label_entries[: sec.max_pages_per_job]
 
             cumulative_pixels = 0
-            max_png_bytes = sec.max_pixels * 4 + 1024 * 1024
+            cumulative_bytes = 0
+            max_page_bytes = sec.max_pixels * 4 + _MAX_PAGE_OVERHEAD_BYTES
+            max_total_bytes = sec.max_total_pixels_per_job * 4 + _MAX_MANIFEST_BYTES
             for index, entry in enumerate(label_entries):
                 if time.monotonic() - t_start > sec.max_render_seconds:
                     diagnostics.append(
@@ -603,19 +738,34 @@ class BinaryKitsZplBackend:
                     )
                     break
                 png_path = output_dir / png_name
-                if not png_path.is_file() or png_path.stat().st_size > max_png_bytes:
+                try:
+                    png_bytes = _read_bounded_output(png_path, output_dir, max_page_bytes)
+                except UnsafeOutputError as exc:
                     diagnostics.append(
                         RenderDiagnostic(
                             severity=DiagnosticSeverity.ERROR,
                             code="RENDER_OUTPUT_TOO_LARGE",
                             message=(
-                                f"BinaryKits output for label {index} is missing or "
-                                f"exceeds the per-page byte limit ({max_png_bytes} B)."
+                                f"BinaryKits output for label {index} {exc} "
+                                f"(per-page byte limit {max_page_bytes} B)."
                             ),
                         )
                     )
                     break
-                png_bytes = png_path.read_bytes()
+                if cumulative_bytes + len(png_bytes) > max_total_bytes:
+                    diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            code="RENDER_OUTPUT_TOO_LARGE",
+                            message=(
+                                f"Cumulative BinaryKits output bytes "
+                                f"({cumulative_bytes + len(png_bytes)}) exceed the "
+                                f"total byte limit ({max_total_bytes} B)."
+                            ),
+                        )
+                    )
+                    break
+                cumulative_bytes += len(png_bytes)
                 dims = _png_dimensions(png_bytes)
                 if dims is None:
                     diagnostics.append(
@@ -681,10 +831,29 @@ class BinaryKitsZplBackend:
                         if isinstance(pdf_name, str) and Path(pdf_name).name == pdf_name
                         else None
                     )
-                    if pdf_path is not None and pdf_path.is_file():
-                        candidate = pdf_path.read_bytes()
-                        if candidate.startswith(b"%PDF"):
+                    if pdf_path is not None:
+                        try:
+                            candidate = _read_bounded_output(
+                                pdf_path, output_dir, max_page_bytes
+                            )
+                        except UnsafeOutputError:
+                            candidate = None
+                        if candidate is not None and candidate.startswith(b"%PDF"):
+                            if cumulative_bytes + len(candidate) > max_total_bytes:
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.ERROR,
+                                        code="RENDER_OUTPUT_TOO_LARGE",
+                                        message=(
+                                            f"Cumulative BinaryKits output bytes "
+                                            f"({cumulative_bytes + len(candidate)}) exceed "
+                                            f"the total byte limit ({max_total_bytes} B)."
+                                        ),
+                                    )
+                                )
+                                break
                             pdf_bytes = candidate
+                            cumulative_bytes += len(candidate)
                     if pdf_bytes is None:
                         diagnostics.append(
                             RenderDiagnostic(
