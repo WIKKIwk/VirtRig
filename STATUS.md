@@ -6,7 +6,38 @@
 
 ---
 
-## 1. Current State: `v0.6.0` Stable Release & Live Public Hardware Hub Portal
+## 1. Current state
+
+### Milestone 25 · Simulation lifecycle and contributor qualification
+
+The published versions are unchanged. The following results cover development
+revision [ecec326](https://github.com/WIKKIwk/VirtRig/tree/ecec326e8378f9abe74340d6fa036aae70bc258c).
+Neither published build contains these changes.
+
+- [Startup and shutdown](docs/ARCHITECTURE.md#4-simulation-lifecycle-and-ownership)
+  now track ownership through cancellation, partial start, retry and concurrent
+  shutdown. The original cancelled startup now allows immediate TCP port reuse.
+- [CI](https://github.com/WIKKIwk/VirtRig/actions/runs/49026603010) passed 16/16
+  jobs. The [reliability report](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md)
+  gives per-platform counts, 1,600 measured cycles per runner, a 33,000-cycle
+  local run, printing stress and the limits of the resource measurements.
+- The [Linux application run](https://github.com/WIKKIwk/VirtRig/actions/runs/49026617999)
+  passed three times per client. Node-RED and FUXA ran as full servers.
+  Home Assistant ran its headless Core and Modbus integration.
+- The [supply-chain audit](docs/audits/SUPPLY_CHAIN_AUDIT.md) covers all 39
+  locked Python package versions, including seven core packages. It also
+  separates workflow pins, license notices and external client findings.
+  The affected pytest version was in development tooling.
+- [PR #26](https://github.com/WIKKIwk/VirtRig/pull/26#pullrequestreview-6314644562)
+  passed [live Linux CAN replay](https://github.com/WIKKIwk/VirtRig/actions/runs/49026621035)
+  and is approved pending a separate merge decision. [#33](https://github.com/WIKKIwk/VirtRig/pull/33#pullrequestreview-6314575288),
+  [#34](https://github.com/WIKKIwk/VirtRig/pull/34#pullrequestreview-6315661302)
+  and [#35](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6315662744)
+  have requested changes. The [issue #30 discussion](https://github.com/WIKKIwk/VirtRig/issues/30#issuecomment-7657237463)
+  offers independent work. All six external PRs remain open. Issue #4 stays
+  assigned to @yousseffaouzi, whose PR #25 is a draft.
+
+### Published versions and earlier milestones
 
 - **Published Latest Stable Release:** **`v0.6.0`** (`virtrig==0.6.0`, install via `pip install virtrig` without `--pre`; supersedes `v0.6.0-rc.1`)
   - **PyPI:** <https://pypi.org/project/virtrig/0.6.0/> (with `Documentation` URL pointing to <https://wikkiwk.github.io/VirtRig/>)
@@ -111,14 +142,33 @@
 
 ---
 
-## 2. Verified Cross-Platform Reliability Summary
+## 2. Cross-platform reliability
+
+For current measurements see the [lifecycle stress results](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#measured-lifecycle-stress)
+and [connection bursts](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#sustained-operation-and-connection-bursts).
+On the local macOS host, one of ten 500-client connection bursts lost 42
+connections during the handshake. The ten trials completed 24,790 of 25,000
+exchanges. Limiting handshakes in flight to 50 gave 25,000 of 25,000 with
+all 500 clients connected during each traffic phase.
+
+The [one-hour run on Linux and Windows](https://github.com/WIKKIwk/VirtRig/actions/runs/49026611186)
+and a separate macOS run each recorded activity from all eleven workers,
+zero unexpected errors and zero lingering tasks. The [measurements](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#one-hour-measurements)
+include raw resource counts and a same-revision comparison with Python
+allocation tracing enabled and disabled.
+
+### Historical benchmark snapshot
+
+The numbers below refer to the earlier runs and dependencies at that time.
+The old soak harness could omit a worker that failed during initial connection.
+The current harness checks progress from each worker and reports failed starts.
 
 - **60-Minute Continuous Multi-Device Soak (`3,600 s` per OS, `0` unexpected errors on all 3 platforms, Run `#47773916633`) + Isolated RSS/Handle Verification (Run `#47791616532`):**
   - **Linux (`ubuntu-latest`, Xeon 8573C, 4 vCPU):** `3,232,995` ops (`60m`, `0` errors, flat Python heap `8.84 -> 8.90 MiB`, `fd_delta=0`); isolated `--no-tracemalloc` 10m soak (`613,491` ops, `1,022.4 ops/s`, `p99=2.25 ms`, `0` errors) confirmed completely flat OS `VmRSS` (`64,160 -> 64,164 KiB`, `+4 KiB` net across min 4–10) and `fd_delta=0`.
   - **Windows (`windows-latest`, Windows Server 2025, 4 vCPU):** `11,370,134` ops (`60m`, `0` errors, flat Python heap `12.65 -> 12.95 MiB`); follow-up stress + 10m soak (`2,439,929` ops, `4,065.2 ops/s`, `0` errors) with fixed 64-bit `ctypes` telemetry confirmed flat Working Set (`33.1–34.2 MiB`) and `0` leaked kernel handles (`handle_delta=0` on 50/100/250/500 ramp and `-1` post-soak).
   - **macOS (`Apple M4`, 10-core arm64):** `3,286,620` ops (`60m`, `912.9 ops/s`, `p99=5.32 ms`, `0` errors), flat RSS (`43.1 MiB`), flat Python heap (`8.66 -> 9.02 MiB`), `fd_delta=0`.
 - **50 / 100 / 250 / 500 Concurrent TCP Clients:** `0` errors and `fd_delta = 0` across all 4 concurrency tiers on Linux, Windows, and macOS.
-- **Dependencies & Security:** `0` new runtime dependencies (6 permissive packages); `0` OSV vulnerabilities; `0` private paths/credentials.
+- **Historical dependency check** covered six packages and reported zero OSV matches at the time. See the current [audit scope](docs/audits/SUPPLY_CHAIN_AUDIT.md#python-dependencies).
 
 ---
 

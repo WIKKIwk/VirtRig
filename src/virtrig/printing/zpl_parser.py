@@ -138,7 +138,7 @@ def _parse_int(value: str, default: int) -> int:
         return default
     try:
         return int(float(s))
-    except ValueError:
+    except (ValueError, OverflowError):
         return default
 
 
@@ -299,29 +299,15 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
         field_barcode = None
         field_data = None
 
-    def _element_limit_reached(cmd: str, offset: int) -> bool:
-        """Guard retained graphic commands before appending an element."""
-        if current_label is not None and len(current_label.elements) >= sec.max_elements_per_page:
-            result.diagnostics.append(
-                RenderDiagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    code="ELEMENT_LIMIT_EXCEEDED",
-                    command=cmd,
-                    offset=offset,
-                    message=(
-                        f"Label exceeded max_elements_per_page ({sec.max_elements_per_page}); "
-                        f"skipped excess {cmd} element."
-                    ),
-                )
-            )
-            return True
-        return False
+    full_label: ZplLabel | None = None
 
-    def _flush_field() -> None:
-        if current_label is None or field_data is None:
-            _reset_field()
-            return
-        if len(current_label.elements) >= sec.max_elements_per_page:
+    def _add_element(element: ZplElement) -> None:
+        nonlocal full_label
+        assert current_label is not None
+        if len(current_label.elements) < sec.max_elements_per_page:
+            current_label.elements.append(element)
+        elif full_label is not current_label:
+            full_label = current_label
             result.diagnostics.append(
                 RenderDiagnostic(
                     severity=DiagnosticSeverity.ERROR,
@@ -329,9 +315,11 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     message=f"Label exceeded max_elements_per_page ({sec.max_elements_per_page}).",
                 )
             )
+
+    def _flush_field() -> None:
+        if current_label is None or field_data is None:
             _reset_field()
             return
-
         payload = _decode_fh(field_data, field_fh) if field_fh else field_data
         ax = current_label.home_x + field_x
         ay = current_label.home_y + field_y
@@ -343,7 +331,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 payload, parsed_ecc = _strip_qr_prefix(payload)
                 if parsed_ecc:
                     ecc = parsed_ecc
-            current_label.elements.append(
+            _add_element(
                 ZplBarcodeElement(
                     x=ax,
                     y=ay,
@@ -362,7 +350,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             )
         else:
             bw, blines, bspace, balign = field_fb if field_fb else (None, 1, 0, "L")
-            current_label.elements.append(
+            _add_element(
                 ZplTextElement(
                     x=ax,
                     y=ay,
@@ -528,7 +516,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             t = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 1))
             col = parts[3][0].upper() if len(parts) > 3 and parts[3] else "B"
             rnd = max(0, min(8, _parse_int(parts[4] if len(parts) > 4 else "", 0)))
-            current_label.elements.append(
+            _add_element(
                 ZplBoxElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,
@@ -544,7 +532,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             diam = max(3, _parse_int(parts[0] if len(parts) > 0 else "", 10))
             t = max(1, _parse_int(parts[1] if len(parts) > 1 else "", 1))
             col = parts[2][0].upper() if len(parts) > 2 and parts[2] else "B"
-            current_label.elements.append(
+            _add_element(
                 ZplCircleElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,
@@ -559,54 +547,52 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             # top-left corner is the ^FO/^LH field origin. o: R (or "/") =
             # right-leaning "/" (bottom-left to top-right, default), L (or "\")
             # = left-leaning "\" (top-left to bottom-right).
-            if not _element_limit_reached(cmd, offset):
-                t = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 1))
-                w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
-                h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
-                w = w_raw if w_raw > 0 else max(t, 3)
-                h = h_raw if h_raw > 0 else max(t, 3)
-                col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
-                orient_raw = parts[4][:1].upper() if len(parts) > 4 and parts[4] else "R"
-                direction = "L" if orient_raw in ("L", "\\") else "R"
-                ox = current_label.home_x + field_x
-                oy = current_label.home_y + field_y
-                if direction == "L":
-                    x1, y1, x2, y2 = ox, oy, ox + w - 1, oy + h - 1
-                else:
-                    x1, y1, x2, y2 = ox, oy + h - 1, ox + w - 1, oy
-                current_label.elements.append(
-                    ZplLineElement(
-                        x1=x1,
-                        y1=y1,
-                        x2=x2,
-                        y2=y2,
-                        thickness=t,
-                        color=col,
-                        reverse=field_reverse,
-                        direction=direction,
-                    )
+            t = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 1))
+            w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            w = w_raw if w_raw > 0 else max(t, 3)
+            h = h_raw if h_raw > 0 else max(t, 3)
+            col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
+            orient_raw = parts[4][:1].upper() if len(parts) > 4 and parts[4] else "R"
+            direction = "L" if orient_raw in ("L", "\\") else "R"
+            ox = current_label.home_x + field_x
+            oy = current_label.home_y + field_y
+            if direction == "L":
+                x1, y1, x2, y2 = ox, oy, ox + w - 1, oy + h - 1
+            else:
+                x1, y1, x2, y2 = ox, oy + h - 1, ox + w - 1, oy
+            _add_element(
+                ZplLineElement(
+                    x1=x1,
+                    y1=y1,
+                    x2=x2,
+                    y2=y2,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
+                    direction=direction,
                 )
+            )
         elif cmd == "^GE":
             # Zebra ^GE<w>,<h>,<t>,<c>: ellipse of width w and height h whose
             # top-left corner is the ^FO/^LH field origin.
-            if not _element_limit_reached(cmd, offset):
-                t = max(1, min(4095, _parse_int(parts[2] if len(parts) > 2 else "", 1)))
-                w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
-                h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
-                w = max(1, min(4095, w_raw if w_raw > 0 else t))
-                h = max(1, min(4095, h_raw if h_raw > 0 else t))
-                col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
-                current_label.elements.append(
-                    ZplEllipseElement(
-                        x=current_label.home_x + field_x,
-                        y=current_label.home_y + field_y,
-                        width=w,
-                        height=h,
-                        thickness=t,
-                        color=col,
-                        reverse=field_reverse,
-                    )
+            t = max(1, min(4095, _parse_int(parts[2] if len(parts) > 2 else "", 1)))
+            w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            w = max(1, min(4095, w_raw if w_raw > 0 else t))
+            h = max(1, min(4095, h_raw if h_raw > 0 else t))
+            col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
+            _add_element(
+                ZplEllipseElement(
+                    x=current_label.home_x + field_x,
+                    y=current_label.home_y + field_y,
+                    width=w,
+                    height=h,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
                 )
+            )
         elif cmd == "^FW":
             # ^FW<r>[,z] — default field orientation for following fields that
             # do not specify an orientation explicitly (e.g. bare ^A0).
@@ -661,7 +647,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
                 continue
             rows = max(1, total_bytes // bpr)
-            current_label.elements.append(
+            _add_element(
                 ZplBitmapElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,

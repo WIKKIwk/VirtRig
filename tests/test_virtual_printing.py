@@ -567,6 +567,20 @@ class TestEscPosRenderingAndStatus:
         assert len(parsed.receipts[0].items) == 10
         assert any(d.code == "ELEMENT_LIMIT_EXCEEDED" for d in parsed.diagnostics)
 
+    def test_escpos_esc_star_stream_scan_skips_control_bytes_in_data(self) -> None:
+        # ESC * data may contain GS V (cut) bytes; the TCP framing scanner
+        # must skip the whole column payload at every fragment boundary.
+        from virtrig.printing.escpos_parser import next_stream_command
+
+        blob = bytes.fromhex("1B2A000300") + bytes([0x1D, 0x56, 0x00])
+        stream = blob + b"\x1dV\x00"
+        for split in range(len(stream)):
+            buf = bytearray(stream[:split])
+            cursor, end = next_stream_command(buf, 0)
+            assert end is None
+            buf.extend(stream[split:])
+            assert next_stream_command(buf, cursor) == (len(blob), len(stream))
+
     def test_escpos_escap_star_clipping(self) -> None:
         # Mode 0, 500 columns (nL=0xF4, nH=0x01), 500 data bytes: wider than
         # the receipt_58mm printable width at native 8 dpmm pitch.

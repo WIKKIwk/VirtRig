@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import os
 import random
+import sys
 import time
+import tracemalloc
+from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from pymodbus.client import AsyncModbusTcpClient
+from scripts import soak_benchmark as bench
 
 from virtrig import (
     DeviceConfig,
@@ -318,20 +325,49 @@ async def test_seeded_framer_fuzz_no_hangs_or_unhandled_exceptions() -> None:
 
 def test_soak_benchmark_cross_platform_telemetry_collectors() -> None:
     """Verify RSS and FD/handle collectors return positive metrics on Linux, macOS, and Windows."""
-    import importlib.util
-    from pathlib import Path
-
-    script_path = Path(__file__).resolve().parents[1] / "scripts" / "soak_benchmark.py"
-    spec = importlib.util.spec_from_file_location("_virtrig_soak_benchmark", script_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    rss = mod._live_rss_kib()
-    fds_or_handles = mod._open_fd_count()
-    specs = mod._collect_hardware_specs()
+    rss = bench._live_rss_kib()
+    fds_or_handles = bench._open_fd_count()
+    specs = bench._collect_hardware_specs()
 
     assert rss > 0, f"Expected positive RSS KiB, got {rss}"
     assert fds_or_handles > 0, f"Expected positive FD/handle count, got {fds_or_handles}"
     assert specs["python_version"]
     assert specs["fd_metric"] in {"open_fds", "windows_handles"}
+
+
+def test_soak_reports_failed_startups_and_closes_each_client(tmp_path: Path) -> None:
+    report = tmp_path / "failed.json"
+    argv = ["soak_benchmark.py", "--mode", "soak", "--duration-seconds", "10", "-o", str(report)]
+    tracing = tracemalloc.is_tracing()
+    with (
+        patch.object(sys, "argv", argv),
+        patch.object(
+            AsyncModbusTcpClient, "connect", side_effect=OSError("unavailable")
+        ) as connect,
+        patch.object(AsyncModbusTcpClient, "close", autospec=True) as close,
+    ):
+        assert bench.main() == 1
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["status"] == "failed"
+    assert len(data["worker_ops"]) == 11
+    assert sum(data["worker_ops"].values()) == data["total_ops"]
+    assert data["unexpected_error_count"] == connect.call_count == close.call_count == 7
+    assert all("unavailable" in err for err in data["sample_errors"])
+    assert not data["runner"]["new_threads_after"] and not data["lingering_tasks"]
+    assert tracemalloc.is_tracing() == tracing
+
+
+async def test_soak_rejects_empty_or_unbounded_sampling() -> None:
+    for duration, interval in [(0, 1), (5, 0), (-1, 2)]:
+        with pytest.raises(ValueError, match="positive"):
+            await bench.run_continuous_soak(
+                duration_seconds=duration, interval_seconds=interval, output_path=None
+            )
+
+
+async def test_handshake_window_preserves_concurrent_client_count() -> None:
+    for window in (None, 2):
+        result = await bench._run_concurrency_level(9, ops_per_client=2, connect_window=window)
+        assert result["connect_window"] == (window or 9)
+        assert result["clients"] == result["connected"] == 9
+        assert result["error_count"] == 0 and result["ok_ops"] == 18

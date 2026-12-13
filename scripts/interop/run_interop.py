@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import suppress
 from typing import Any
 
 from virtrig import (
@@ -24,43 +25,45 @@ from virtrig import (
     SimulationHarness,
     TransportConfig,
 )
+from virtrig._cleanup import finish_cleanup, preserve_error
+from virtrig.transport.base import ClientConnection
+from virtrig.transport.framing import DelimiterFramer
+from virtrig.transport.tcp import AsyncioTcpTransport
 
 
-async def _handle_control(
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    harness: SimulationHarness,
-) -> None:
-    try:
-        while True:
-            raw = await reader.readline()
-            if not raw:
-                break
-            req = json.loads(raw.decode("utf-8"))
-            cmd = req["cmd"]
-            dev = req.get("device")
-            resp: dict[str, Any] = {"ok": True}
-            if cmd == "clear_faults":
-                await harness.clear_faults(device_id=dev)
-            elif cmd == "inject_fault":
-                rule = FaultRuleConfig(**req["rule"])
-                await harness.inject_fault(rule)
-            elif cmd == "refuse":
-                assert isinstance(dev, str)
-                await harness.set_refusing_connections(dev, True)
-            elif cmd == "recover":
-                assert isinstance(dev, str)
-                await harness.set_refusing_connections(dev, False)
-            elif cmd == "reset_state":
-                assert isinstance(dev, str)
-                harness.engine.devices.get(dev).state.reset()
-            else:
-                resp = {"ok": False, "error": f"unknown cmd: {cmd}"}
-            writer.write((json.dumps(resp) + "\n").encode("utf-8"))
-            await writer.drain()
-    finally:
-        writer.close()
-        await writer.wait_closed()
+async def _handle_control(conn: ClientConnection, harness: SimulationHarness) -> None:
+    while True:
+        raw = await conn.read_frame()
+        if not raw:
+            break
+        req = json.loads(raw.decode("utf-8"))
+        cmd = req["cmd"]
+        dev = req.get("device")
+        resp: dict[str, Any] = {"ok": True}
+        if cmd == "clear_faults":
+            await harness.clear_faults(device_id=dev)
+        elif cmd == "inject_fault":
+            rule = FaultRuleConfig(**req["rule"])
+            await harness.inject_fault(rule)
+        elif cmd == "refuse":
+            assert isinstance(dev, str)
+            await harness.set_refusing_connections(dev, True)
+        elif cmd == "recover":
+            assert isinstance(dev, str)
+            await harness.set_refusing_connections(dev, False)
+        elif cmd == "reset_state":
+            assert isinstance(dev, str)
+            harness.engine.devices.get(dev).state.reset()
+        else:
+            resp = {"ok": False, "error": f"unknown cmd: {cmd}"}
+        await conn.send_bytes((json.dumps(resp) + "\n").encode("utf-8"))
+
+
+async def _reap_client(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
+        with suppress(ProcessLookupError):
+            proc.kill()
+    await proc.wait()
 
 
 async def main() -> int:
@@ -134,33 +137,34 @@ async def main() -> int:
     )
 
     async with SimulationHarness(cfg) as harness:
-        ctrl_server = await asyncio.start_server(
-            lambda r, w: _handle_control(r, w, harness),
+        control = AsyncioTcpTransport(
+            device_id="interop-control",
             host="127.0.0.1",
             port=0,
+            framer=DelimiterFramer(include_delimiter=True),
         )
-        ctrl_port = ctrl_server.sockets[0].getsockname()[1]
-        endpoints = {
-            "ctrl_port": ctrl_port,
-            "plc_tcp_port": harness.get_address("plc-tcp")[1],
-            "plc_rtu_port": harness.get_address("plc-rtu")[1],
-            "scale_sics_port": harness.get_address("scale-sics")[1],
-            "sensor_tcp_port": harness.get_address("sensor-tcp")[1],
-        }
-        proc = await asyncio.create_subprocess_exec(
-            *sys.argv[1:],
-            json.dumps(endpoints),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await proc.communicate()
-        ctrl_server.close()
-        await ctrl_server.wait_closed()
-        if stdout:
-            sys.stdout.write(stdout.decode("utf-8", errors="replace"))
-        if stderr:
-            sys.stderr.write(stderr.decode("utf-8", errors="replace"))
-        return int(proc.returncode or 0)
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            address = await control.start(lambda conn: _handle_control(conn, harness))
+            endpoints = {
+                "ctrl_port": address.port,
+                "plc_tcp_port": harness.get_address("plc-tcp")[1],
+                "plc_rtu_port": harness.get_address("plc-rtu")[1],
+                "scale_sics_port": harness.get_address("scale-sics")[1],
+                "sensor_tcp_port": harness.get_address("sensor-tcp")[1],
+            }
+            # Stream client output directly to the invoking terminal or CI log.
+            proc = await asyncio.create_subprocess_exec(*sys.argv[1:], json.dumps(endpoints))
+            status = await proc.wait()
+        except BaseException as exc:
+            if proc is not None:
+                with preserve_error(exc):
+                    await finish_cleanup(_reap_client(proc))
+            with preserve_error(exc):
+                await finish_cleanup(control.stop())
+            raise
+        await finish_cleanup(control.stop())
+        return status
 
 
 if __name__ == "__main__":

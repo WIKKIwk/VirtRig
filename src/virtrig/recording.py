@@ -24,9 +24,12 @@ Scope & honest engineering boundaries (see ``docs/TRAFFIC_RECORDING_AND_REPLAY.m
 
 from __future__ import annotations
 
+import collections.abc
+import contextlib
 import json
 import logging
 import re
+import tempfile
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -36,6 +39,7 @@ from typing import IO, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from virtrig._cleanup import preserve_error
 from virtrig.config import FramingConfig
 from virtrig.events import Event, EventBus
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
@@ -213,6 +217,9 @@ class TrafficRecorder:
 
         self._file: IO[str] | None = None
         self._unsubscribe: Callable[[], None] | None = None
+        self._reset_counts()
+
+    def _reset_counts(self) -> None:
         self._first_ts: float | None = None
         self._seq = 0
         self._bytes_written = 0
@@ -249,17 +256,25 @@ class TrafficRecorder:
             return self
         self._output_path.parent.mkdir(parents=True, exist_ok=True)
         self._file = self._output_path.open("w", encoding="utf-8")
-        self._unsubscribe = self._event_bus.subscribe(self._on_event)
+        try:
+            self._unsubscribe = self._event_bus.subscribe(self._on_event, on_close=self.close)
+        except BaseException as exc:
+            with preserve_error(exc):
+                self.close()
+            raise
+        self._reset_counts()
         return self
 
     def close(self) -> None:
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-            self._unsubscribe = None
-        if self._file is not None:
-            self._file.flush()
-            self._file.close()
-            self._file = None
+        unsubscribe, self._unsubscribe = self._unsubscribe, None
+        handle, self._file = self._file, None
+        with contextlib.ExitStack() as cleanup:
+            if handle is not None:
+                cleanup.callback(handle.close)
+            if unsubscribe is not None:
+                unsubscribe()
+            if handle is not None:
+                handle.flush()
 
     def __enter__(self) -> TrafficRecorder:
         return self.start()
@@ -270,7 +285,8 @@ class TrafficRecorder:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        self.close()
+        with preserve_error(exc):
+            self.close()
 
     def _on_event(self, event: Event) -> None:
         if self._file is None:
@@ -648,6 +664,17 @@ def _extract_tshark_field(layers: dict[str, Any], field: str, nested_section: st
     return None
 
 
+@contextlib.contextmanager
+def _staged_trace(destination: Path) -> collections.abc.Iterator[IO[str]]:
+    """Commit only complete, closed files and never follow destination symlinks."""
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / "trace.jsonl"
+        with staged.open("w", encoding="utf-8") as handle:
+            yield handle
+        staged.chmod(0o600)
+        staged.replace(destination)
+
+
 def import_tshark_json(
     input_path: str | Path,
     output_path: str | Path,
@@ -689,6 +716,8 @@ def import_tshark_json(
         raise ValueError("tshark JSON capture must be a top-level JSON array of packet objects")
 
     dst_path = Path(output_path)
+    if dst_path.exists() and src_path.samefile(dst_path):
+        raise ValueError("Input and output must be different files")
     dst_path.parent.mkdir(parents=True, exist_ok=True)
 
     first_epoch: float | None = None
@@ -698,7 +727,7 @@ def import_tshark_json(
     stream_req_counters: dict[str, int] = defaultdict(int)
     stream_last_req: dict[str, int | None] = defaultdict(lambda: None)
 
-    with dst_path.open("w", encoding="utf-8") as fh:
+    with _staged_trace(dst_path) as fh:
         for pkt in packets:
             if seq >= max_records:
                 skipped += 1
