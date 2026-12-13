@@ -29,6 +29,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -140,6 +141,14 @@ class TestMediaConfiguration:
         m = MediaConfig.preset(preset, dpmm=dpmm)
         assert m.width_dots == expected_w
         assert m.height_dots == expected_h
+
+    def test_new_presets_are_gap_labels(self) -> None:
+        # The four issue-#30 label presets are die-cut gap labels (3 mm gap),
+        # matching the sheet/gap column in the portal media table.
+        for name in ("4x6in", "2x1in", "58x40", "70x100"):
+            media = MediaConfig.preset(name, dpmm=8.0)
+            assert media.media_type == MediaType.GAP
+            assert media.gap_mm == 3.0
 
     def test_invalid_media_rejected(self) -> None:
         with pytest.raises(ValueError, match="black_mark_mm"):
@@ -283,40 +292,169 @@ class TestZplRenderingAndBarcodes:
         assert copies2 == 5
         assert any(d.code == "COPIES_CLAMPED" for d in diags2)
 
-    def test_zpl_graphic_diagonal_line(self) -> None:
-        media = MediaConfig.preset("50x70", dpi=203)
-        zpl = b"^XA^GD50,30,150,100,2,B^FS^XZ"
-        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
-        assert comp == RenderCompleteness.COMPLETE
-        assert len(pages) == 1
-        assert not pages[0].clipped
-        page = pages[0]
-        # Diagonal from (50,30) to (200,130) should produce ink in that region
-        # 50x70mm @ 203 DPI = 400x559 pixels
-        assert page.width_px == 400
-        assert page.height_px == 559
-        # Check ink bbox contains the diagonal line region
-        assert page.clipped is False
+    @staticmethod
+    def _zpl_image(raw: bytes, *, svg: bool = False) -> tuple[Any, Any, list[Any]]:
+        from io import BytesIO
 
-    def test_zpl_graphic_ellipse(self) -> None:
-        media = MediaConfig.preset("50x70", dpi=203)
-        zpl = b"^XA^GE50,30,100,60,2,B^FS^XZ"
-        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
-        assert comp == RenderCompleteness.COMPLETE
-        assert len(pages) == 1
-        assert not pages[0].clipped
-        page = pages[0]
-        # 50x70mm @ 203 DPI = 400x559 pixels
-        assert page.width_px == 400
-        assert page.height_px == 559
+        from PIL import Image
 
-    def test_zpl_field_orientation_default(self) -> None:
-        media = MediaConfig.preset("50x70", dpi=203)
-        zpl = b"^XA^FO10,10^A0N,20,20^FDTest^FS^FW^XZ"
-        pages, _diags, comp, _copies = PillowZplBackend().render(zpl, media)
+        pages, diags, comp, _ = PillowZplBackend().render(
+            raw,
+            MediaConfig.preset("50x70", dpmm=8),
+            include_svg=svg,
+        )
         assert comp == RenderCompleteness.COMPLETE
         assert len(pages) == 1
-        assert not pages[0].clipped
+        image = Image.open(BytesIO(pages[0].png_bytes))
+        image.load()
+        return image.convert("L"), pages[0], list(diags)
+
+    @staticmethod
+    def _ink_at(image: Any, x: int, y: int) -> bool:
+        return bool(image.getpixel((x, y)) < 128)
+
+    def test_zpl_graphic_ellipse_native_pitch_geometry(self) -> None:
+        # Zebra ^GE<w>,<h>,<t>,<c>: 100x50 ellipse whose top-left is ^FO20,30.
+        from PIL import ImageOps
+
+        image, page, _diags = self._zpl_image(b"^XA^FO20,30^GE100,50,3,B^FS^XZ")
+        assert page.width_px == 400
+        assert page.height_px == 560
+        assert ImageOps.invert(image).getbbox() == (20, 30, 120, 80)
+        assert self._ink_at(image, 70, 30)  # top of outline
+        assert self._ink_at(image, 20, 55)  # left of outline
+        assert not self._ink_at(image, 70, 55)  # hollow interior
+
+    def test_zpl_graphic_diagonal_opposite_slopes(self) -> None:
+        from PIL import ImageOps
+
+        img_r, page_r, _ = self._zpl_image(b"^XA^FO20,30^GD100,50,3,B,R^FS^XZ")
+        img_l, page_l, _ = self._zpl_image(b"^XA^FO20,30^GD100,50,3,B,L^FS^XZ")
+        assert ImageOps.invert(img_r).getbbox() == (20, 30, 120, 80)
+        assert ImageOps.invert(img_l).getbbox() == (20, 30, 120, 80)
+        # R ("/", bottom-left->top-right): ink top-right, empty top-left.
+        assert self._ink_at(img_r, 110, 35)
+        assert not self._ink_at(img_r, 30, 35)
+        # L ("\", top-left->bottom-right): the exact opposite.
+        assert self._ink_at(img_l, 30, 35)
+        assert not self._ink_at(img_l, 110, 35)
+        assert page_r.png_bytes != page_l.png_bytes
+        # Omitting <o> defaults to R.
+        _img_d, page_d, _ = self._zpl_image(b"^XA^FO20,30^GD100,50,3,B^FS^XZ")
+        assert page_d.png_bytes == page_r.png_bytes
+
+    def test_zpl_graphics_clipped_visible_portion_survives(self) -> None:
+        from PIL import ImageOps
+
+        for field in (b"^GE100,50,3,B", b"^GD100,50,3,B,R"):
+            image, page, diags = self._zpl_image(b"^XA^FO340,30" + field + b"^FS^XZ")
+            bbox = ImageOps.invert(image).getbbox()
+            assert bbox is not None and bbox[0] == 340 and bbox[2] == 400
+            assert page.clipped is True
+            assert any(d.code == "CONTENT_CLIPPED" for d in diags)
+
+    def test_zpl_white_graphics_erase_black_ink(self) -> None:
+        black_box = b"^XA^FO0,0^GB300,300,150,B^FS"
+        base, _page, _ = self._zpl_image(black_box + b"^XZ")
+        assert self._ink_at(base, 70, 30)
+        img_ge, _p, _ = self._zpl_image(black_box + b"^FO20,30^GE100,50,3,W^FS^XZ")
+        assert not self._ink_at(img_ge, 70, 30)  # white ellipse erased the outline path
+        assert self._ink_at(img_ge, 70, 60)  # surrounding black box untouched
+        img_gd, _p2, _ = self._zpl_image(black_box + b"^FO20,30^GD100,50,3,W,L^FS^XZ")
+        assert not self._ink_at(img_gd, 30, 35)  # white "\" diagonal erased
+        assert self._ink_at(img_gd, 110, 35)  # off-diagonal black remains
+
+    def test_zpl_graphics_svg_shapes_translated_and_clipped(self) -> None:
+        _img, page_ge, _ = self._zpl_image(b"^XA^FO20,30^GE100,50,3,B^FS^XZ", svg=True)
+        svg = page_ge.svg_text or ""
+        assert "<ellipse" in svg and "<oval" not in svg
+        assert 'cx="70.0"' in svg and 'cy="55.0"' in svg
+        assert 'rx="50.0"' in svg and 'ry="25.0"' in svg
+        assert 'stroke="black"' in svg and 'stroke-width="3"' in svg
+        assert "clip-path" in svg
+
+        _img2, page_r, _ = self._zpl_image(b"^XA^FO20,30^GD100,50,3,B,R^FS^XZ", svg=True)
+        assert '<line x1="20" y1="79" x2="119" y2="30"' in (page_r.svg_text or "")
+        _img3, page_l, _ = self._zpl_image(b"^XA^FO20,30^GD100,50,3,B,L^FS^XZ", svg=True)
+        assert '<line x1="20" y1="30" x2="119" y2="79"' in (page_l.svg_text or "")
+
+    def test_zpl_field_orientation_default_and_explicit_override(self) -> None:
+        from PIL import ImageOps
+
+        media = MediaConfig.preset("50x70", dpmm=8)
+
+        def render(raw: bytes) -> tuple[Any, bytes]:
+            pages, _d, comp, _c = PillowZplBackend().render(raw, media)
+            assert comp == RenderCompleteness.COMPLETE
+            from io import BytesIO
+
+            from PIL import Image
+
+            im = Image.open(BytesIO(pages[0].png_bytes))
+            im.load()
+            return ImageOps.invert(im.convert("L")).getbbox(), pages[0].png_bytes
+
+        bbox_n, png_n = render(b"^XA^FWN^FO130,140^A0,24,24^FDSAMPLE^FS^XZ")
+        bbox_r, png_r = render(b"^XA^FWR^FO130,140^A0,24,24^FDSAMPLE^FS^XZ")
+        assert bbox_n != bbox_r
+        assert png_n != png_r
+        # Rotated text is tall/narrow instead of wide/short.
+        assert (bbox_r[2] - bbox_r[0]) < (bbox_n[2] - bbox_n[0])
+        assert (bbox_r[3] - bbox_r[1]) > (bbox_n[3] - bbox_n[1])
+        # Explicit ^A0N overrides ^FWR and matches ^FWN + bare ^A0 exactly.
+        _bbox_o, png_o = render(b"^XA^FWR^FO130,140^A0N,24,24^FDSAMPLE^FS^XZ")
+        assert png_o == png_n
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            b"^FO10,10^GD10,20,1,B,R^FS",
+            b"^FO10,10^GD10,20,100,80,1,B^FS",
+            b"^FO10,10^GE10,20,1,B^FS",
+            b"^FO10,10^GE50,60,60,30,2,B^FS",
+        ],
+    )
+    def test_zpl_graphics_element_limit_first_excess(self, field: bytes) -> None:
+        from virtrig.printing.zpl_parser import parse_zpl
+
+        limits = SecurityLimits(max_elements_per_page=10)
+        raw = b"^XA" + field * 12 + b"^XZ"
+        parsed = parse_zpl(raw, limits=limits)
+        assert len(parsed.labels) == 1
+        assert len(parsed.labels[0].elements) == 10
+        assert any(d.code == "ELEMENT_LIMIT_EXCEEDED" for d in parsed.diagnostics)
+        pages, _diags, _comp, _c = PillowZplBackend().render(
+            raw, MediaConfig.preset("50x70", dpmm=8), limits=limits
+        )
+        assert len(pages) == 1
+        assert len(pages[0].element_boxes) == 10
+
+    def test_zpl_graphics_max_pixels_no_oversized_intermediate(self) -> None:
+        from PIL import Image as PilImage
+
+        recorded: list[Any] = []
+        original_new = PilImage.new
+
+        def counting_new(*args: Any, **kwargs: Any) -> Any:
+            if len(args) > 1:
+                recorded.append(args[1])
+            return original_new(*args, **kwargs)
+
+        limits = SecurityLimits(max_pixels=10_000)
+        media = MediaConfig.preset("50x70", dpmm=8)
+        try:
+            PilImage.new = counting_new
+            for raw in (
+                b"^XA^PW80^LL80^GD0,0,120,120,1,B^FS^XZ",
+                b"^XA^PW80^LL80^FO0,0^GD120,120,1,B,R^FS^XZ",
+                b"^XA^PW80^LL80^FO0,0^GE120,120,1,B^FS^XZ",
+            ):
+                recorded.clear()
+                _pages, diags, _comp, _c = PillowZplBackend().render(raw, media, limits=limits)
+                assert (120, 120) not in recorded
+                assert any(d.code == "RASTER_TOO_LARGE" for d in diags)
+        finally:
+            PilImage.new = original_new
 
 
 class TestEscPosRenderingAndStatus:
@@ -348,33 +486,97 @@ class TestEscPosRenderingAndStatus:
         assert len(pages) == 1
         assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags)
 
-    def test_escpos_escap_star_bitmap(self) -> None:
-        # ESC * 0x00 (normal mode), 4x4 bitmap
-        media = MediaConfig.preset("receipt_58mm", dpi=203)
-        # ESC * <mode> <widthM> <widthL> <heightM> <heightL> <data bytes>
-        # 0x1B 0x2A 0x00 0x04 0x00 0x04 0x00 0xFF 0xFF 0xFF 0xFF
-        raster = bytes([0x1B, 0x2A, 0x00, 0x04, 0x00, 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF])
-        pages, _diags, comp, _copies = PillowEscPosBackend().render(raster, media)
-        assert comp == RenderCompleteness.COMPLETE
+    @staticmethod
+    def _escpos_image(raw: bytes) -> tuple[Any, Any, list[Any], str]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        pages, diags, comp, _c = PillowEscPosBackend().render(
+            raw, MediaConfig.preset("receipt_58mm", dpmm=8)
+        )
         assert len(pages) == 1
-        assert not pages[0].clipped
-        page = pages[0]
+        image = Image.open(BytesIO(pages[0].png_bytes))
+        image.load()
+        return image.convert("L"), pages[0], list(diags), comp.value
+
+    def test_escpos_esc_star_mode0_one_column(self) -> None:
+        # Epson ESC * m nL nH d...: mode 0, 1 column, data 0x80 (MSB = top dot).
+        raster = bytes.fromhex("1B2A00010080")
+        image, page, _diags, comp = self._escpos_image(raster)
+        assert comp == "complete"
         assert page.width_px == 464
-        assert page.height_px == 64
+        assert not page.clipped
+        # receipt_58mm @ 8 dpmm: left margin 40 dots, top margin 16 dots.
+        assert image.getpixel((40, 16)) == 0
+        assert image.getpixel((40, 17)) == 255
+        assert image.getpixel((41, 16)) == 255
+
+    def test_escpos_esc_star_mode0_column_major_pixels(self) -> None:
+        # 4 columns: FF (all 8 dots), 00 (none), 81 (top+bottom), 01 (bottom).
+        raster = bytes.fromhex("1B2A000400") + bytes([0xFF, 0x00, 0x81, 0x01])
+        image, _page, _diags, _comp = self._escpos_image(raster)
+
+        def ink(x: int, y: int) -> bool:
+            return bool(image.getpixel((x, y)) < 128)
+
+        assert ink(40, 20)
+        assert not ink(41, 20)
+        assert ink(42, 16) and ink(42, 23) and not ink(42, 20)
+        assert ink(43, 23) and not ink(43, 16)
+
+    def test_escpos_esc_star_mode32_three_bytes_per_column(self) -> None:
+        # Mode 32 (0x20), 1 column: top byte 0x80, middle 0x00, bottom 0x01.
+        raster = bytes.fromhex("1B2A200100") + bytes([0x80, 0x00, 0x01])
+        image, _page, _diags, comp = self._escpos_image(raster)
+        assert comp == "complete"
+        assert image.getpixel((40, 16)) == 0  # top block MSB
+        assert image.getpixel((40, 39)) == 0  # bottom block LSB (16+23)
+        assert image.getpixel((40, 24)) == 255  # middle block, unset
+
+    def test_escpos_esc_star_data_may_contain_control_bytes(self) -> None:
+        # Column data bytes 0x1B / 0x2A must be consumed as data, not commands.
+        raster = bytes.fromhex("1B2A000300") + bytes([0xFF, 0x1B, 0xFF]) + b"OK\n"
+        image, page, _diags, _comp = self._escpos_image(raster)
+        assert image.getpixel((40, 16)) == 0
+        assert image.getpixel((41, 16)) == 255  # 0x1B MSB clear
+        assert image.getpixel((41, 19)) == 0  # 0x1B bit 3 set
+        assert image.getpixel((41, 23)) == 0  # 0x1B LSB set
+        assert image.getpixel((42, 16)) == 0
+        assert "OK" in page.extracted_texts[0]
+
+    def test_escpos_esc_star_truncated_and_deferred_modes(self) -> None:
+        # Bare ESC * (no header) must diagnose, never raise IndexError.
+        _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A"))
+        assert any(d.code == "MALFORMED_RASTER_IMAGE" for d in diags)
+        # Mode 32 with only 1 of 3 data bytes: truncated-data diagnostic.
+        _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A20010080"))
+        assert any(d.code == "MALFORMED_RASTER_IMAGE" for d in diags)
+        # Mode 33 (double-density, complete 3-byte column) is explicitly
+        # deferred rather than mis-rendered or called malformed.
+        _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A210100800001"))
+        assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags)
+
+    def test_escpos_esc_star_element_limit_first_excess(self) -> None:
+        from virtrig.printing.escpos_parser import parse_escpos
+
+        limits = SecurityLimits(max_elements_per_page=10)
+        raster = bytes.fromhex("1B2A000100FF") * 12
+        parsed = parse_escpos(raster, limits=limits)
+        assert len(parsed.receipts) == 1
+        assert len(parsed.receipts[0].items) == 10
+        assert any(d.code == "ELEMENT_LIMIT_EXCEEDED" for d in parsed.diagnostics)
 
     def test_escpos_escap_star_clipping(self) -> None:
-        # Wide bitmap exceeding printable width should clip
-        media = MediaConfig.preset("receipt_58mm", dpi=203)
-        # 500-dot wide bitmap, 4 rows high
-        # 500 = 0x01F4, so width_l=0xF4, width_h=0x01
-        # width_bytes = (500+7)//8 = 63, data_len = 63*4 = 252 bytes
-        # Header: 1B 2A 00 F4 01 04 00 (7 bytes)
-        # Data: 252 bytes
-        raster = bytes([0x1B, 0x2A, 0x00, 0xF4, 0x01, 0x04, 0x00]) + bytes([0xFF] * 252)
-        pages, diags, _comp, _copies = PillowEscPosBackend().render(raster, media)
+        # Mode 0, 500 columns (nL=0xF4, nH=0x01), 500 data bytes: wider than
+        # the receipt_58mm printable width at native 8 dpmm pitch.
+        raster = bytes.fromhex("1B2A00F401") + bytes([0xFF] * 500)
+        pages, diags, _comp, _copies = PillowEscPosBackend().render(
+            raster, MediaConfig.preset("receipt_58mm", dpmm=8)
+        )
         assert len(pages) == 1
         assert pages[0].clipped is True
-        {d.code for d in diags}
+        assert any(d.code == "CONTENT_CLIPPED" and d.command == "ESC *" for d in diags)
 
 
 class TestRealTransportFaultsInspectorAndStore:

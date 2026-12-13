@@ -398,7 +398,11 @@ class PillowZplBackend:
             svg_parts.append(
                 f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
                 f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
+                f'<defs><clipPath id="virtrig-page-clip">'
+                f'<rect x="0" y="0" width="{width_px}" height="{height_px}"/>'
+                f"</clipPath></defs>"
                 f'<rect width="100%" height="100%" fill="white"/>'
+                f'<g clip-path="url(#virtrig-page-clip)">'
             )
 
         for elem in label.elements:
@@ -492,19 +496,40 @@ class PillowZplBackend:
                     )
 
             elif isinstance(elem, ZplLineElement):
-                x0 = ox + elem.x1
-                y0 = oy + elem.y1
-                x1 = ox + elem.x2
-                y1 = oy + elem.y2
-                w = max(1, abs(x1 - x0))
-                h = max(1, abs(y1 - y0))
+                gx0 = ox + elem.x1
+                gy0 = oy + elem.y1
+                gx1 = ox + elem.x2
+                gy1 = oy + elem.y2
+                x0 = min(gx0, gx1)
+                y0 = min(gy0, gy1)
+                w = max(1, abs(gx1 - gx0) + 1)
+                h = max(1, abs(gy1 - gy0) + 1)
                 t = max(1, elem.thickness)
-                color_val = 0 if elem.color == "B" else 255
-                patch = image_mod.new("L", (max(w, 1), max(h, 1)), 255)
+                box = (x0, y0, x0 + w, y0 + h)
+                if w * h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="^GD",
+                            message=(
+                                f"Graphic diagonal line {w}x{h} skipped due to "
+                                f"max_pixels ({limits.max_pixels})."
+                            ),
+                        )
+                    )
+                    if _is_clipped(box, printable):
+                        clipped_any = True
+                    continue
+                patch = image_mod.new("L", (w, h), 255)
                 draw = image_draw_mod.Draw(patch)
-                end_x = w - 1
-                end_y = h - 1 if w > 1 and h > 1 else 0
-                draw.line([(0, 0), (end_x, end_y)], fill=color_val, width=t)
+                # Always draw the shape mask in black ink; white (^GD...W)
+                # lines erase via _composite_bw's erase_white mask.
+                draw.line(
+                    [(gx0 - x0, gy0 - y0), (gx1 - x0, gy1 - y0)],
+                    fill=0,
+                    width=t,
+                )
                 _composite_bw(
                     canvas,
                     patch,
@@ -513,13 +538,12 @@ class PillowZplBackend:
                     reverse=elem.reverse,
                     erase_white=(elem.color == "W" and not elem.reverse),
                 )
-                box = (x0, y0, x0 + w, y0 + h)
                 element_boxes.append(("line", box))
                 if include_svg:
                     svg_parts.append(
-                        f'<line x1="0" y1="0" x2="{w}" y2="{h}" '
+                        f'<line x1="{gx0}" y1="{gy0}" x2="{gx1}" y2="{gy1}" '
                         f'stroke="{"black" if elem.color == "B" else "white"}" '
-                        f'stroke-width="{t}"/>'
+                        f'stroke-width="{t}" stroke-linecap="square"/>'
                     )
                 if _is_clipped(box, printable):
                     clipped_any = True
@@ -538,10 +562,28 @@ class PillowZplBackend:
                 w = max(1, elem.width)
                 h = max(1, elem.height)
                 t = max(1, elem.thickness)
-                patch = image_mod.new("L", (max(w, 1), max(h, 1)), 255)
+                box = (x0, y0, x0 + w, y0 + h)
+                if w * h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="^GE",
+                            message=(
+                                f"Graphic ellipse {w}x{h} skipped due to "
+                                f"max_pixels ({limits.max_pixels})."
+                            ),
+                        )
+                    )
+                    if _is_clipped(box, printable):
+                        clipped_any = True
+                    continue
+                patch = image_mod.new("L", (w, h), 255)
                 draw = image_draw_mod.Draw(patch)
                 is_white = elem.color == "W"
-                draw.ellipse([0, 0, w - 1, h - 1], outline=0 if not is_white else 255, width=t)
+                # Always draw the outline mask in black ink; white (^GE...W)
+                # ellipses erase via _composite_bw's erase_white mask.
+                draw.ellipse([0, 0, w - 1, h - 1], outline=0, width=t)
                 _composite_bw(
                     canvas,
                     patch,
@@ -550,15 +592,14 @@ class PillowZplBackend:
                     reverse=elem.reverse,
                     erase_white=(is_white and not elem.reverse),
                 )
-                box = (x0, y0, x0 + w, y0 + h)
                 element_boxes.append(("ellipse", box))
                 if include_svg:
                     r_x = w / 2.0
                     r_y = h / 2.0
                     svg_parts.append(
-                        f'<oval cx="{x0 + r_x:.1f}" cy="{y0 + r_y:.1f}" '
+                        f'<ellipse cx="{x0 + r_x:.1f}" cy="{y0 + r_y:.1f}" '
                         f'rx="{r_x:.1f}" ry="{r_y:.1f}" '
-                        f'fill="{"none" if not is_white else "black"}" '
+                        f'fill="none" '
                         f'stroke="{"black" if not is_white else "white"}" '
                         f'stroke-width="{t}"/>'
                     )
@@ -766,7 +807,7 @@ class PillowZplBackend:
 
         svg_text: str | None = None
         if include_svg:
-            svg_parts.append("</svg>")
+            svg_parts.append("</g></svg>")
             svg_text = "\n".join(svg_parts)
 
         dpi = media.effective_dpi
@@ -1021,17 +1062,64 @@ class PillowEscPosBackend:
                     cursor_y += qr_img.height + 10
 
                 elif isinstance(item, EscPosBitmapItem):
-                    bw = item.width_bytes * 8
-                    bh = item.height_dots
-                    bmp_img = image_mod.new("L", (bw, bh), 255)
-                    px = bmp_img.load()
-                    for row in range(bh):
-                        row_off = row * item.width_bytes
-                        for bi in range(item.width_bytes):
-                            val = item.bitmap_bytes[row_off + bi]
-                            for bit in range(8):
-                                if val & (0x80 >> bit):
-                                    px[bi * 8 + bit, row] = 0
+                    if item.column_major:
+                        # ESC * column-major: one byte per 8-dot vertical block
+                        # per column, MSB at the top of each block.
+                        bw = item.width_dots or item.width_bytes * 8
+                        bh = item.height_dots
+                        if bw <= 0 or bh <= 0 or bw * bh > sec.max_pixels:
+                            diagnostics.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="RASTER_TOO_LARGE",
+                                    command="ESC *",
+                                    message=(
+                                        f"ESC * bitmap {bw}x{bh} skipped due to "
+                                        f"max_pixels ({sec.max_pixels})."
+                                    ),
+                                )
+                            )
+                            continue
+                        bmp_img = image_mod.new("L", (bw, bh), 255)
+                        px = bmp_img.load()
+                        bpc = max(1, item.bytes_per_column)
+                        for col in range(bw):
+                            for block in range(bpc):
+                                idx = col * bpc + block
+                                if idx >= len(item.bitmap_bytes):
+                                    break
+                                val = item.bitmap_bytes[idx]
+                                for bit in range(8):
+                                    row = block * 8 + bit
+                                    if row < bh and (val & (0x80 >> bit)):
+                                        px[col, row] = 0
+                    else:
+                        bw = item.width_bytes * 8
+                        bh = item.height_dots
+                        if bw <= 0 or bh <= 0 or bw * bh > sec.max_pixels:
+                            diagnostics.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="RASTER_TOO_LARGE",
+                                    command="GS v 0",
+                                    message=(
+                                        f"Bitmap {bw}x{bh} skipped due to "
+                                        f"max_pixels ({sec.max_pixels})."
+                                    ),
+                                )
+                            )
+                            continue
+                        bmp_img = image_mod.new("L", (bw, bh), 255)
+                        px = bmp_img.load()
+                        for row in range(bh):
+                            row_off = row * item.width_bytes
+                            for bi in range(item.width_bytes):
+                                if row_off + bi >= len(item.bitmap_bytes):
+                                    break
+                                val = item.bitmap_bytes[row_off + bi]
+                                for bit in range(8):
+                                    if val & (0x80 >> bit):
+                                        px[bi * 8 + bit, row] = 0
                     bx = (
                         m_left + max(0, (printable_w - bw) // 2)
                         if item.align == "center"
@@ -1045,7 +1133,7 @@ class PillowEscPosBackend:
                             RenderDiagnostic(
                                 severity=DiagnosticSeverity.WARNING,
                                 code="CONTENT_CLIPPED",
-                                command="GS v 0",
+                                command="ESC *" if item.column_major else "GS v 0",
                                 message=(
                                     f"Receipt bitmap ({bw}px) exceeds "
                                     f"printable width ({printable_w}px)."
