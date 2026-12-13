@@ -257,6 +257,38 @@ class TestTsplRendering:
         assert bb_n is not None and bb_r is not None
         assert bb_n != bb_r  # DIRECTION 0 adds a 90-degree field rotation
 
+    def test_direction_mirror_aligns_png_svg_and_element_boxes(self) -> None:
+        media = MediaConfig(
+            width_mm=10.0,
+            height_mm=6.0,
+            dpmm=8.0,
+            margin_left_mm=0.0,
+            margin_right_mm=0.0,
+            margin_top_mm=0.0,
+            margin_bottom_mm=0.0,
+            origin_x_dots=0,
+            origin_y_dots=0,
+        )
+        raw_norm = b"SIZE 80 dot,48 dot\nDIRECTION 1,0\nCLS\nBOX 5,7,16,16,1\nPRINT 1,1\n"
+        raw_mirr = b"SIZE 80 dot,48 dot\nDIRECTION 1,1\nCLS\nBOX 5,7,16,16,1\nPRINT 1,1\n"
+
+        p_norm, _, comp_n, _ = PillowTsplBackend().render(raw_norm, media, include_svg=True)
+        p_mirr, _, comp_m, _ = PillowTsplBackend().render(raw_mirr, media, include_svg=True)
+        assert comp_n == RenderCompleteness.COMPLETE
+        assert comp_m == RenderCompleteness.COMPLETE
+
+        norm_page = p_norm[0]
+        mirr_page = p_mirr[0]
+        assert norm_page.element_boxes[0] == ("box", (5, 7, 16, 16))
+        assert _scan_ink_bbox(norm_page.png_bytes) == norm_page.element_boxes[0][1]
+        assert norm_page.svg_text is not None
+        assert 'transform="translate(80, 0) scale(-1, 1)"' not in norm_page.svg_text
+
+        assert mirr_page.element_boxes[0] == ("box", (64, 7, 75, 16))
+        assert _scan_ink_bbox(mirr_page.png_bytes) == mirr_page.element_boxes[0][1]
+        assert mirr_page.svg_text is not None
+        assert 'transform="translate(80, 0) scale(-1, 1)"' in mirr_page.svg_text
+
     def test_clipping_detection(self) -> None:
         media = MediaConfig.preset("30x20", dpmm=8.0)  # 240 x 160 dots
         raw = (

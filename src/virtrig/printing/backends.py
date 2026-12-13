@@ -1282,6 +1282,8 @@ class PillowTsplBackend:
                 f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
                 f'<rect width="100%" height="100%" fill="white"/>'
             )
+            if label.mirror:
+                svg_parts.append(f'<g transform="translate({width_px}, 0) scale(-1, 1)">')
 
         direction_offset = _DIRECTION_OFFSET.get(int(label.direction) % 4, 0)
 
@@ -1342,10 +1344,17 @@ class PillowTsplBackend:
                 box = (x1, y1, x1 + w, y1 + h)
                 element_boxes.append(("box", box))
                 if include_svg:
-                    svg_parts.append(
-                        f'<rect x="{x1}" y="{y1}" width="{w}" height="{h}" '
-                        f'fill="none" stroke="black" stroke-width="{t}"/>'
-                    )
+                    if 2 * t >= min(w, h):
+                        svg_parts.append(
+                            f'<rect x="{x1}" y="{y1}" width="{w}" height="{h}" fill="black"/>'
+                        )
+                    else:
+                        half = t / 2.0
+                        svg_parts.append(
+                            f'<rect x="{x1 + half:g}" y="{y1 + half:g}" '
+                            f'width="{w - t:g}" height="{h - t:g}" '
+                            f'fill="none" stroke="black" stroke-width="{t}"/>'
+                        )
                 if _is_clipped(box, printable):
                     clipped_any = True
                     diags.append(
@@ -1517,9 +1526,15 @@ class PillowTsplBackend:
 
         if label.mirror:
             canvas = image_ops_mod.mirror(canvas)
+            element_boxes = [
+                (kind, (width_px - x1, y0, width_px - x0, y1))
+                for kind, (x0, y0, x1, y1) in element_boxes
+            ]
 
         svg_text: str | None = None
         if include_svg:
+            if label.mirror:
+                svg_parts.append("</g>")
             svg_parts.append("</svg>")
             svg_text = "\n".join(svg_parts)
 
