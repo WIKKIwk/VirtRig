@@ -407,16 +407,13 @@ class PillowZplBackend:
         clipped_any = False
         extracted_texts: list[str] = []
         element_boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+        svg_defs: list[str] = []
         svg_parts: list[str] = []
         if include_svg:
-            svg_parts.append(
-                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
-                f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
-                f'<defs><clipPath id="virtrig-page-clip">'
+            svg_defs.append(
+                f'<clipPath id="virtrig-page-clip">'
                 f'<rect x="0" y="0" width="{width_px}" height="{height_px}"/>'
-                f"</clipPath></defs>"
-                f'<rect width="100%" height="100%" fill="white"/>'
-                f'<g clip-path="url(#virtrig-page-clip)">'
+                f"</clipPath>"
             )
 
         for elem in label.elements:
@@ -558,10 +555,17 @@ class PillowZplBackend:
                 )
                 element_boxes.append(("line", box))
                 if include_svg:
+                    clip_id = f"virtrig-gd-clip-{len(svg_defs)}"
+                    svg_defs.append(
+                        f'<clipPath id="{clip_id}">'
+                        f'<rect x="{x0}" y="{y0}" width="{w}" height="{h}"/>'
+                        f"</clipPath>"
+                    )
                     svg_parts.append(
                         f'<line x1="{gx0}" y1="{gy0}" x2="{gx1}" y2="{gy1}" '
                         f'stroke="{"black" if elem.color == "B" else "white"}" '
-                        f'stroke-width="{t}" stroke-linecap="square"/>'
+                        f'stroke-width="{t}" stroke-linecap="square" '
+                        f'clip-path="url(#{clip_id})"/>'
                     )
                 if _is_clipped(box, printable):
                     clipped_any = True
@@ -614,13 +618,25 @@ class PillowZplBackend:
                 if include_svg:
                     r_x = w / 2.0
                     r_y = h / 2.0
-                    svg_parts.append(
-                        f'<ellipse cx="{x0 + r_x:.1f}" cy="{y0 + r_y:.1f}" '
-                        f'rx="{r_x:.1f}" ry="{r_y:.1f}" '
-                        f'fill="none" '
-                        f'stroke="{"black" if not is_white else "white"}" '
-                        f'stroke-width="{t}"/>'
-                    )
+                    cx = x0 + r_x
+                    cy = y0 + r_y
+                    stroke_color = "black" if not is_white else "white"
+                    inset_rx = r_x - (t / 2.0)
+                    inset_ry = r_y - (t / 2.0)
+                    if 2 * t >= min(w, h) or inset_rx <= 0.0 or inset_ry <= 0.0:
+                        svg_parts.append(
+                            f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" '
+                            f'rx="{r_x:.1f}" ry="{r_y:.1f}" '
+                            f'fill="{stroke_color}" stroke="none"/>'
+                        )
+                    else:
+                        svg_parts.append(
+                            f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" '
+                            f'rx="{inset_rx:.1f}" ry="{inset_ry:.1f}" '
+                            f'fill="none" '
+                            f'stroke="{stroke_color}" '
+                            f'stroke-width="{t}"/>'
+                        )
                 if _is_clipped(box, printable):
                     clipped_any = True
                     diags.append(
@@ -837,8 +853,14 @@ class PillowZplBackend:
 
         svg_text: str | None = None
         if include_svg:
-            svg_parts.append("</g></svg>")
-            svg_text = "\n".join(svg_parts)
+            svg_header = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
+                f'height="{height_px}" viewBox="0 0 {width_px} {height_px}">'
+                f"<defs>{''.join(svg_defs)}</defs>"
+                f'<rect width="100%" height="100%" fill="white"/>'
+                f'<g clip-path="url(#virtrig-page-clip)">'
+            )
+            svg_text = "\n".join([svg_header, *svg_parts, "</g></svg>"])
 
         dpi = media.effective_dpi
         exact_dpi = media.effective_dpi_exact

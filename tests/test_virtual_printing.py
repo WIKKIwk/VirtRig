@@ -369,7 +369,7 @@ class TestZplRenderingAndBarcodes:
         svg = page_ge.svg_text or ""
         assert "<ellipse" in svg and "<oval" not in svg
         assert 'cx="70.0"' in svg and 'cy="55.0"' in svg
-        assert 'rx="50.0"' in svg and 'ry="25.0"' in svg
+        assert 'rx="48.5"' in svg and 'ry="23.5"' in svg
         assert 'stroke="black"' in svg and 'stroke-width="3"' in svg
         assert "clip-path" in svg
 
@@ -845,3 +845,115 @@ class TestIndustrialDemosAndVisualRegression:
             sample_job, tmp_golden, max_mae=0.0, max_diff_ratio=0.0
         )
         assert diff_res.matches and diff_res.mean_abs_error == 0.0
+
+
+class TestZplSvgFieldBounds:
+    """Regression checks ensuring SVG ^GE and ^GD stay within PNG field bounds."""
+
+    def test_zpl_ellipse_svg_insets_stroke_and_handles_collapsed_radii(self) -> None:
+        import io
+        import xml.etree.ElementTree as ET
+
+        from PIL import Image
+
+        media = MediaConfig.preset("50x70", dpmm=8)
+        backend = PillowZplBackend()
+
+        # Standard hollow ellipse: ^FO20,30^GE100,50,10,B^FS -> field box (20, 30, 120, 80)
+        pages, _, _, _ = backend.render(b"^XA^FO20,30^GE100,50,10,B^FS^XZ", media, include_svg=True)
+        page = pages[0]
+        assert page.svg_text is not None
+
+        png_gray = Image.open(io.BytesIO(page.png_bytes)).convert("L")
+        png_bbox = png_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
+        assert png_bbox == (20, 30, 120, 80)
+        assert png_gray.getpixel((70, 27)) >= 128
+        assert png_gray.getpixel((70, 37)) < 128
+
+        root = ET.fromstring(page.svg_text)
+        ns = {"svg": "http://www.w3.org/2000/svg"}
+        ellipses = root.findall(".//svg:ellipse", ns)
+        assert len(ellipses) == 1
+        el = ellipses[0]
+        assert float(el.attrib["cx"]) == 70.0
+        assert float(el.attrib["cy"]) == 55.0
+        assert float(el.attrib["rx"]) == 45.0
+        assert float(el.attrib["ry"]) == 20.0
+        assert el.attrib["stroke-width"] == "10"
+        assert el.attrib["fill"] == "none"
+
+        # Collapsed radii (2 * thickness >= min(w, h)) render as a filled ellipse
+        pages_solid, _, _, _ = backend.render(
+            b"^XA^FO20,30^GE20,20,15,B^FS^XZ", media, include_svg=True
+        )
+        assert pages_solid[0].svg_text is not None
+        solid_root = ET.fromstring(pages_solid[0].svg_text)
+        solid_el = solid_root.find(".//svg:ellipse", ns)
+        assert solid_el is not None
+        assert float(solid_el.attrib["cx"]) == 30.0
+        assert float(solid_el.attrib["cy"]) == 40.0
+        assert float(solid_el.attrib["rx"]) == 10.0
+        assert float(solid_el.attrib["ry"]) == 10.0
+        assert solid_el.attrib["fill"] == "black"
+        assert solid_el.attrib["stroke"] == "none"
+
+        try:
+            import resvg_py  # type: ignore[import-not-found]
+        except ImportError:
+            return
+
+        svg_png = resvg_py.svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
+        svg_gray = Image.open(io.BytesIO(svg_png)).convert("L")
+        svg_bbox = svg_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
+        assert svg_bbox == (20, 30, 120, 80)
+        assert svg_gray.getpixel((70, 27)) >= 128
+        assert svg_gray.getpixel((70, 37)) < 128
+
+        solid_png = resvg_py.svg_to_bytes(svg_string=pages_solid[0].svg_text, width=400, height=560)
+        solid_gray = Image.open(io.BytesIO(solid_png)).convert("L")
+        assert solid_gray.point(lambda v: 255 if v < 128 else 0).getbbox() == (20, 30, 40, 50)
+
+    def test_zpl_diagonal_svg_clips_to_field_rectangle(self) -> None:
+        import io
+        import xml.etree.ElementTree as ET
+
+        from PIL import Image
+
+        media = MediaConfig.preset("50x70", dpmm=8)
+        backend = PillowZplBackend()
+        ns = {"svg": "http://www.w3.org/2000/svg"}
+
+        for orientation in (b"R", b"L"):
+            zpl = b"^XA^FO20,30^GD100,50,10,B," + orientation + b"^FS^XZ"
+            pages, _, _, _ = backend.render(zpl, media, include_svg=True)
+            page = pages[0]
+            assert page.svg_text is not None
+
+            png_gray = Image.open(io.BytesIO(page.png_bytes)).convert("L")
+            png_bbox = png_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
+            assert png_bbox == (20, 30, 120, 80)
+
+            root = ET.fromstring(page.svg_text)
+            line = root.find(".//svg:line", ns)
+            assert line is not None
+            clip_attr = line.attrib.get("clip-path", "")
+            assert clip_attr.startswith("url(#virtrig-gd-clip-") and clip_attr.endswith(")")
+            clip_id = clip_attr[len("url(#") : -1]
+            clip_rect = root.find(f".//svg:clipPath[@id='{clip_id}']/svg:rect", ns)
+            assert clip_rect is not None
+            assert (
+                clip_rect.attrib["x"],
+                clip_rect.attrib["y"],
+                clip_rect.attrib["width"],
+                clip_rect.attrib["height"],
+            ) == ("20", "30", "100", "50")
+
+            try:
+                import resvg_py  # type: ignore[import-not-found]
+            except ImportError:
+                continue
+
+            svg_png = resvg_py.svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
+            svg_gray = Image.open(io.BytesIO(svg_png)).convert("L")
+            svg_bbox = svg_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
+            assert svg_bbox == (20, 30, 120, 80)
