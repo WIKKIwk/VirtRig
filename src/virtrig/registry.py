@@ -8,7 +8,7 @@ from typing import Any
 
 from virtrig.clock import Clock
 from virtrig.config import DeviceConfig, FaultRuleConfig, FramingConfig, TransportConfig
-from virtrig.devices.base import VirtualDevice
+from virtrig.devices.base import VirtualDevice, _DeviceAccess
 from virtrig.events import EventBus
 from virtrig.faults import FaultInjectionEngine, FaultModel
 from virtrig.protocols.base import ProtocolAdapter
@@ -252,13 +252,28 @@ class DeviceRegistry:
 
     def __init__(self) -> None:
         self._devices: dict[str, VirtualDevice] = {}
+        self._access = _DeviceAccess()
+
+    def check_mutable(self) -> None:
+        if self._access.busy:
+            raise RuntimeError("Cannot change device registration during a lifecycle operation")
 
     def register(self, device: VirtualDevice) -> None:
+        self.check_mutable()
         if device.device_id in self._devices:
             raise ValueError(f"Device {device.device_id!r} is already registered")
+        if device._access is not None:
+            raise ValueError(f"Device {device.device_id!r} already belongs to a registry")
+        device._access = self._access
         self._devices[device.device_id] = device
 
     def unregister(self, device_id: str) -> VirtualDevice | None:
+        self.check_mutable()
+        device = self._devices.get(device_id)
+        if device is not None and device.needs_cleanup:
+            raise RuntimeError(f"Stop device {device_id!r} before unregistering it")
+        if device is not None:
+            device._access = None
         return self._devices.pop(device_id, None)
 
     def get(self, device_id: str) -> VirtualDevice:

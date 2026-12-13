@@ -9,11 +9,13 @@ import json
 import signal
 import sys
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from virtrig import __version__
+from virtrig._cleanup import cleanup_on_exit
 from virtrig.config import EngineConfig
 from virtrig.engine import SimulationEngine
 from virtrig.hardware import diagnose_host_hardware, load_hardware_catalog
@@ -505,6 +507,15 @@ def _cmd_hardware_show(solution_id: str, *, as_json: bool) -> int:
     return 0
 
 
+def _finish_recording(recorder: TrafficRecorder) -> None:
+    recorder.close()
+    print(
+        f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
+        f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})",
+        flush=True,
+    )
+
+
 async def _run_engine_async(
     config_path: str,
     *,
@@ -528,28 +539,30 @@ async def _run_engine_async(
         cfg.seed = seed
 
     engine = SimulationEngine(cfg)
-    attach_event_logger(engine.events)
-
-    recorder: TrafficRecorder | None = None
-    if record_path is not None:
-        rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
-        recorder = TrafficRecorder(
-            engine.events,
-            record_path,
-            redaction_rules=rules,
-            max_records=record_max_records,
-            max_file_bytes=record_max_bytes,
-        ).start()
-
-    stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig_name in ("SIGINT", "SIGTERM"):
-        sig = getattr(signal, sig_name, None)
-        if sig is not None:
-            with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(sig, stop_event.set)
+    with contextlib.ExitStack() as cleanup:
+        cleanup.enter_context(cleanup_on_exit(attach_event_logger(engine.events)))
+        if record_path is not None:
+            rules = [RedactionRule(pattern=pat) for pat in redact_patterns]
+            recorder = TrafficRecorder(
+                engine.events,
+                record_path,
+                redaction_rules=rules,
+                max_records=record_max_records,
+                max_file_bytes=record_max_bytes,
+            ).start()
+            cleanup.enter_context(cleanup_on_exit(partial(_finish_recording, recorder)))
 
-    try:
+        stop_event = asyncio.Event()
+        for sig_name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    loop.add_signal_handler(sig, stop_event.set)
+                except (NotImplementedError, RuntimeError):
+                    continue
+                cleanup.enter_context(cleanup_on_exit(partial(loop.remove_signal_handler, sig)))
+
         async with engine:
             for dev in engine.devices.all():
                 print(
@@ -573,14 +586,6 @@ async def _run_engine_async(
                     await asyncio.wait_for(stop_event.wait(), timeout=duration)
             else:
                 await stop_event.wait()
-    finally:
-        if recorder is not None:
-            recorder.close()
-            print(
-                f"RECORDED {recorder.record_count} event(s) to {recorder.output_path} "
-                f"(redacted={recorder.redacted_count}, dropped={recorder.dropped_count})",
-                flush=True,
-            )
 
     return 0
 

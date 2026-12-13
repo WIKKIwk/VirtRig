@@ -138,4 +138,4 @@ class SimulationHarness:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        await self.stop()
+        await self.engine.__aexit__(exc_type, exc_val, exc_tb)

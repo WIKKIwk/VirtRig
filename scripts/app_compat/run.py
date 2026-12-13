@@ -34,6 +34,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPAT_DIR = Path(__file__).resolve().parent
 EXPECTED_VIRTRIG_VERSION = "0.6.0"
+PYTEST_REQUIREMENT = "pytest>=9.0.3,<10"
 SUITES: tuple[str, ...] = ("nodered", "homeassistant", "fuxa")
 
 SUITE_TEST_FILES: dict[str, Path] = {
@@ -114,13 +115,13 @@ def provision_virtrig(
         wheel_sha = _sha256_file(wheel_path)
         venv_dir = cache_root / f"virtrig-wheel-{wheel_sha[:12]}-venv"
         py_bin = venv_dir / "bin" / "python"
-        fingerprint = f"wheel:{wheel_sha}|pytest>=8.2,<9|py3.12"
+        fingerprint = f"wheel:{wheel_sha}|{PYTEST_REQUIREMENT}|py3.12"
         install_spec = str(wheel_path)
         expected_ver: str | None = None
     else:
         venv_dir = cache_root / f"virtrig-{EXPECTED_VIRTRIG_VERSION}-venv"
         py_bin = venv_dir / "bin" / "python"
-        fingerprint = f"virtrig=={EXPECTED_VIRTRIG_VERSION}|pytest>=8.2,<9|py3.12"
+        fingerprint = f"virtrig=={EXPECTED_VIRTRIG_VERSION}|{PYTEST_REQUIREMENT}|py3.12"
         install_spec = f"virtrig=={EXPECTED_VIRTRIG_VERSION}"
         expected_ver = EXPECTED_VIRTRIG_VERSION
 
@@ -138,7 +139,7 @@ def provision_virtrig(
                 "--python",
                 str(py_bin),
                 install_spec,
-                "pytest>=8.2,<9",
+                PYTEST_REQUIREMENT,
             ]
         )
         ver_out = _run_checked(

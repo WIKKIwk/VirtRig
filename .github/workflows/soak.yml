@@ -37,36 +37,45 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
 
       - name: Set up Python 3.12
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --dev --python 3.12
+        run: uv sync --locked --dev --python 3.12
 
       - name: Run full stress suite (50/100/250/500 clients + fault/fuzz/isolation)
         if: ${{ inputs.run_stress != false }}
-        run: uv run python scripts/soak_benchmark.py --mode stress -o artifacts/stress_${{ matrix.os }}.json
+        run: uv run --no-sync python scripts/soak_benchmark.py --mode stress -o artifacts/stress_${{ matrix.os }}.json
 
       - name: Run continuous soak test
         shell: bash
+        env:
+          DURATION: ${{ inputs.duration_seconds }}
+          INTERVAL: ${{ inputs.interval_seconds }}
+          TRACE_MALLOC: ${{ inputs.enable_tracemalloc }}
         run: |
           EXTRA_ARGS=""
-          if [ "${{ inputs.enable_tracemalloc }}" = "false" ]; then
+          if [ "$TRACE_MALLOC" = "false" ]; then
             EXTRA_ARGS="--no-tracemalloc"
           fi
-          uv run python scripts/soak_benchmark.py --mode soak \
-            --duration-seconds "${{ inputs.duration_seconds }}" \
-            --interval-seconds "${{ inputs.interval_seconds }}" \
+          uv run --no-sync python scripts/soak_benchmark.py --mode soak \
+            --duration-seconds "$DURATION" \
+            --interval-seconds "$INTERVAL" \
             $EXTRA_ARGS \
             -o "artifacts/soak_${{ matrix.os }}.json"
 
       - name: Upload benchmark telemetry
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soak-telemetry-${{ matrix.os }}
           path: artifacts/

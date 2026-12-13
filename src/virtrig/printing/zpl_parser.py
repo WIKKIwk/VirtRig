@@ -106,7 +106,7 @@ def _parse_int(value: str, default: int) -> int:
         return default
     try:
         return int(float(s))
-    except ValueError:
+    except (ValueError, OverflowError):
         return default
 
 
@@ -265,11 +265,15 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
         field_barcode = None
         field_data = None
 
-    def _flush_field() -> None:
-        if current_label is None or field_data is None:
-            _reset_field()
-            return
-        if len(current_label.elements) >= sec.max_elements_per_page:
+    full_label: ZplLabel | None = None
+
+    def _add_element(element: ZplElement) -> None:
+        nonlocal full_label
+        assert current_label is not None
+        if len(current_label.elements) < sec.max_elements_per_page:
+            current_label.elements.append(element)
+        elif full_label is not current_label:
+            full_label = current_label
             result.diagnostics.append(
                 RenderDiagnostic(
                     severity=DiagnosticSeverity.ERROR,
@@ -277,9 +281,11 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     message=f"Label exceeded max_elements_per_page ({sec.max_elements_per_page}).",
                 )
             )
+
+    def _flush_field() -> None:
+        if current_label is None or field_data is None:
             _reset_field()
             return
-
         payload = _decode_fh(field_data, field_fh) if field_fh else field_data
         ax = current_label.home_x + field_x
         ay = current_label.home_y + field_y
@@ -291,7 +297,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 payload, parsed_ecc = _strip_qr_prefix(payload)
                 if parsed_ecc:
                     ecc = parsed_ecc
-            current_label.elements.append(
+            _add_element(
                 ZplBarcodeElement(
                     x=ax,
                     y=ay,
@@ -310,7 +316,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             )
         else:
             bw, blines, bspace, balign = field_fb if field_fb else (None, 1, 0, "L")
-            current_label.elements.append(
+            _add_element(
                 ZplTextElement(
                     x=ax,
                     y=ay,
@@ -476,7 +482,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             t = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 1))
             col = parts[3][0].upper() if len(parts) > 3 and parts[3] else "B"
             rnd = max(0, min(8, _parse_int(parts[4] if len(parts) > 4 else "", 0)))
-            current_label.elements.append(
+            _add_element(
                 ZplBoxElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,
@@ -492,7 +498,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             diam = max(3, _parse_int(parts[0] if len(parts) > 0 else "", 10))
             t = max(1, _parse_int(parts[1] if len(parts) > 1 else "", 1))
             col = parts[2][0].upper() if len(parts) > 2 and parts[2] else "B"
-            current_label.elements.append(
+            _add_element(
                 ZplCircleElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,
@@ -550,7 +556,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
                 continue
             rows = max(1, total_bytes // bpr)
-            current_label.elements.append(
+            _add_element(
                 ZplBitmapElement(
                     x=current_label.home_x + field_x,
                     y=current_label.home_y + field_y,

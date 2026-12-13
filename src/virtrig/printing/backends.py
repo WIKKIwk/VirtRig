@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 import time
 from io import BytesIO
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from virtrig.printing.barcodes import (
+    RasterLimitError,
+    check_raster,
     render_1d_barcode,
     render_datamatrix,
     render_qr_code,
@@ -101,6 +104,17 @@ _MONO_BOLD_FONT_CANDIDATES: tuple[str, ...] = (
     "/System/Library/Fonts/Menlo.ttc",
     "C:/Windows/Fonts/consolab.ttf",
 )
+
+
+def _fits_raster(
+    width: int, height: int, limit: int, diagnostics: list[RenderDiagnostic], command: str
+) -> bool:
+    try:
+        check_raster(width, height, limit)
+    except RasterLimitError as exc:
+        diagnostics.append(exc.diagnostic(command))
+        return False
+    return True
 
 
 def _load_font(
@@ -417,6 +431,8 @@ class PillowZplBackend:
                 w = max(1, elem.width)
                 h = max(1, elem.height)
                 t = max(1, min(elem.thickness, min(w, h)))
+                if not _fits_raster(w, h, limits.max_pixels, diags, "^GB"):
+                    continue
                 patch = image_mod.new("L", (w, h), 255)
                 draw = image_draw_mod.Draw(patch)
                 is_white = elem.color == "W"
@@ -469,6 +485,8 @@ class PillowZplBackend:
                 y0 = oy + elem.y
                 d = max(3, elem.diameter)
                 t = max(1, min(elem.thickness, d // 2))
+                if not _fits_raster(d, d, limits.max_pixels, diags, "^GC"):
+                    continue
                 patch = image_mod.new("L", (d, d), 255)
                 draw = image_draw_mod.Draw(patch)
                 is_white = elem.color == "W"
@@ -505,15 +523,7 @@ class PillowZplBackend:
                 y0 = oy + elem.y
                 bw = elem.bytes_per_row * 8
                 bh = elem.total_rows
-                if bw * bh > limits.max_pixels:
-                    diags.append(
-                        RenderDiagnostic(
-                            severity=DiagnosticSeverity.WARNING,
-                            code="RASTER_TOO_LARGE",
-                            command="^GF",
-                            message=f"Bitmap {bw}x{bh} skipped due to pixel limit.",
-                        )
-                    )
+                if not _fits_raster(bw, bh, limits.max_pixels, diags, "^GF"):
                     continue
                 patch = image_mod.new("L", (bw, bh), 255)
                 px = patch.load()
@@ -542,6 +552,14 @@ class PillowZplBackend:
                     )
 
             elif isinstance(elem, ZplTextElement):
+                if not _fits_raster(
+                    max(1, elem.block_width or 1),
+                    elem.font_height + 4,
+                    limits.max_pixels,
+                    diags,
+                    "text",
+                ):
+                    continue
                 extracted_texts.append(elem.text)
                 needs_uni = any(ord(c) > 127 for c in elem.text)
                 font = _load_font(
@@ -574,6 +592,8 @@ class PillowZplBackend:
                     unscaled_w = max(widths, default=1) + 4
                 patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
 
+                if not _fits_raster(unscaled_w, patch_h, limits.max_pixels, diags, "text"):
+                    continue
                 patch = image_mod.new("L", (unscaled_w, patch_h), 255)
                 draw = image_draw_mod.Draw(patch)
                 for l_idx, ln in enumerate(lines):
@@ -590,6 +610,8 @@ class PillowZplBackend:
                     scaled_w = max(1, round(unscaled_w * scale_x))
                     if elem.block_width is not None:
                         scaled_w = max(elem.block_width, scaled_w)
+                    if not _fits_raster(scaled_w, patch_h, limits.max_pixels, diags, "text"):
+                        continue
                     patch = patch.resize(
                         (scaled_w, patch_h), resample=image_mod.Resampling.BILINEAR
                     )
@@ -624,9 +646,12 @@ class PillowZplBackend:
                             elem.data,
                             scale=elem.magnification,
                             error_correction=elem.error_correction,
+                            max_pixels=limits.max_pixels,
                         )
                     elif elem.symbology == "datamatrix":
-                        bc_img = render_datamatrix(elem.data, scale=elem.magnification)
+                        bc_img = render_datamatrix(
+                            elem.data, scale=elem.magnification, max_pixels=limits.max_pixels
+                        )
                     else:
                         bars = render_1d_barcode(
                             elem.symbology,
@@ -634,6 +659,7 @@ class PillowZplBackend:
                             module_width=elem.module_width,
                             height_px=elem.height,
                             quiet_zone_px=0,
+                            max_pixels=limits.max_pixels,
                         )
                         if elem.print_interpretation:
                             hri_font = _load_font(max(12, min(22, elem.height // 3)))
@@ -642,6 +668,7 @@ class PillowZplBackend:
                             tw, th = tb[2] - tb[0], tb[3] + 4
                             total_w = max(bars.width, tw + 8)
                             total_h = bars.height + th + 6
+                            check_raster(total_w, total_h, limits.max_pixels)
                             bc_img = image_mod.new("L", (total_w, total_h), 255)
                             d = image_draw_mod.Draw(bc_img)
                             bx = (total_w - bars.width) // 2
@@ -654,6 +681,9 @@ class PillowZplBackend:
                                 d.text((tx, bars.height + 2), elem.data, fill=0, font=hri_font)
                         else:
                             bc_img = bars
+                except RasterLimitError as exc:
+                    diags.append(exc.diagnostic(f"barcode:{elem.symbology}"))
+                    continue
                 except Exception as exc:
                     diags.append(
                         RenderDiagnostic(
@@ -742,7 +772,8 @@ class PillowEscPosBackend:
             return [], diagnostics, RenderCompleteness.FAILED, 1
 
         width_px = media.width_dots
-        max_h_px = min(media.max_height_dots, max(100, sec.max_pixels // max(1, width_px)))
+        remaining_pixels = sec.max_total_pixels_per_job
+        t_start = time.monotonic()
         m_left = media.mm_to_dots(media.margin_left_mm)
         m_right = media.mm_to_dots(media.margin_right_mm)
         m_top = media.mm_to_dots(media.margin_top_mm)
@@ -753,7 +784,19 @@ class PillowEscPosBackend:
         pages: list[RenderedPage] = []
 
         for receipt in parsed.receipts:
-            # Render onto a bounded tall scratch buffer, then crop to exact content height
+            # The scratch buffer must fit even when the page limit is very small.
+            if not _fits_raster(width_px, 64, sec.max_pixels, diagnostics, "receipt"):
+                break
+            if remaining_pixels < width_px * 64:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="MAX_TOTAL_PIXELS_EXCEEDED",
+                        message="Insufficient pixel budget for another receipt.",
+                    )
+                )
+                break
+            max_h_px = min(media.max_height_dots, min(remaining_pixels, sec.max_pixels) // width_px)
             scratch = image_mod.new("L", (width_px, max_h_px), 255)
             draw = ImageDraw.Draw(scratch)
             cursor_y = m_top
@@ -762,6 +805,15 @@ class PillowEscPosBackend:
             boxes: list[tuple[str, tuple[int, int, int, int]]] = []
 
             for item in receipt.items:
+                if time.monotonic() - t_start > sec.max_render_seconds:
+                    diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            code="RENDER_TIMEOUT",
+                            message=f"Receipt render exceeded {sec.max_render_seconds}s.",
+                        )
+                    )
+                    return pages, diagnostics, RenderCompleteness.FAILED, 1
                 if cursor_y >= max_h_px - m_bottom:
                     clipped_any = True
                     diagnostics.append(
@@ -783,6 +835,7 @@ class PillowEscPosBackend:
                     span_patches: list[tuple[Any, bool]] = []
                     total_w = 0
                     max_h = base_font_px + 4
+                    line_pixels = 0
                     for span in item.spans:
                         fsize = int(base_font_px * (0.8 if span.font_b else 1.0))
                         needs_uni = any(ord(c) > 127 for c in span.text)
@@ -793,8 +846,12 @@ class PillowEscPosBackend:
                             monospace=True,
                         )
                         tb = draw.textbbox((0, 0), span.text or " ", font=font)
-                        sw = max(1, tb[2] - tb[0] + 2)
-                        sh = max(fsize + 4, tb[3] + 4)
+                        sw = max(1, math.ceil(tb[2] - tb[0]) + 2)
+                        sh = max(fsize + 4, math.ceil(tb[3]) + 4)
+                        # Scaled patches for a single line are held simultaneously.
+                        line_pixels += sw * span.width_scale * sh * span.height_scale
+                        if not _fits_raster(line_pixels, 1, sec.max_pixels, diagnostics, "text"):
+                            break
                         sp = image_mod.new("L", (sw, sh), 0 if span.invert else 255)
                         sd = ImageDraw.Draw(sp)
                         fg = 255 if span.invert else 0
@@ -850,7 +907,11 @@ class PillowEscPosBackend:
                             item.data,
                             module_width=item.module_width,
                             height_px=item.height_dots,
+                            max_pixels=sec.max_pixels,
                         )
+                    except RasterLimitError as exc:
+                        diagnostics.append(exc.diagnostic("GS k"))
+                        continue
                     except Exception as exc:
                         diagnostics.append(
                             RenderDiagnostic(
@@ -908,7 +969,11 @@ class PillowEscPosBackend:
                             item.data,
                             scale=item.module_size,
                             error_correction=item.error_correction,
+                            max_pixels=sec.max_pixels,
                         )
+                    except RasterLimitError as exc:
+                        diagnostics.append(exc.diagnostic("GS ( k"))
+                        continue
                     except Exception as exc:
                         diagnostics.append(
                             RenderDiagnostic(
@@ -950,6 +1015,8 @@ class PillowEscPosBackend:
                 elif isinstance(item, EscPosBitmapItem):
                     bw = item.width_bytes * 8
                     bh = item.height_dots
+                    if not _fits_raster(bw, bh, sec.max_pixels, diagnostics, "GS v 0"):
+                        continue
                     bmp_img = image_mod.new("L", (bw, bh), 255)
                     px = bmp_img.load()
                     for row in range(bh):
@@ -982,6 +1049,7 @@ class PillowEscPosBackend:
                     cursor_y += bh + 6
 
             final_h = min(max_h_px, max(64, cursor_y + m_bottom))
+            remaining_pixels -= width_px * final_h
             final_img = scratch.crop((0, 0, width_px, final_h))
             if receipt.cut_performed:
                 # Draw subtle dashed paper-cut line at the bottom edge of the receipt
@@ -1091,7 +1159,7 @@ class PillowTsplBackend:
                 )
                 break
 
-            if label.width_dots is not None:
+            if label.width_dots is not None and label.height_dots is not None:
                 width_px = label.width_dots
                 height_px = label.height_dots
             elif label.width_mm is not None and label.height_mm is not None:
@@ -1176,10 +1244,18 @@ class PillowTsplBackend:
     ) -> tuple[RenderedPage | None, list[RenderDiagnostic]]:
         diags: list[RenderDiagnostic] = []
         width_px = (
-            label.width_dots if label.width_dots is not None else media.mm_to_dots(label.width_mm) if label.width_mm is not None else media.width_dots
+            label.width_dots
+            if label.width_dots is not None
+            else media.mm_to_dots(label.width_mm)
+            if label.width_mm is not None
+            else media.width_dots
         )
         height_px = (
-            label.height_dots if label.height_dots is not None else media.mm_to_dots(label.height_mm) if label.height_mm is not None else media.height_dots
+            label.height_dots
+            if label.height_dots is not None
+            else media.mm_to_dots(label.height_mm)
+            if label.height_mm is not None
+            else media.height_dots
         )
         width_px = max(1, width_px)
         height_px = max(1, height_px)

@@ -425,3 +425,124 @@ class TestTsplAdapterOverTcp:
         assert store.count() == 2
         assert store.evicted_count == 2
         assert [j.job_id for j in store.list_jobs()] == ["job-2", "job-3"]
+
+
+@pytest.mark.parametrize("dpmm", [8.0, 12.0])
+def test_tspl_size_dot_units_stay_exact_pixels_at_both_pitches(dpmm: float) -> None:
+    """SIZE in dot units must keep exact pixel dimensions without scaling by dpmm."""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    from virtrig.printing.backends import PillowTsplBackend
+    from virtrig.printing.models import MediaConfig
+
+    raw = b"SIZE 80 dot,48 dot\nCLS\nPRINT 1,1\n"
+    parsed = parse_tspl(raw)
+    assert not parsed.diagnostics
+    assert len(parsed.labels) == 1
+    lbl = parsed.labels[0]
+    assert lbl.width_dots == 80
+    assert lbl.height_dots == 48
+    assert lbl.width_mm is None
+    assert lbl.height_mm is None
+
+    pages, diags, _, _ = PillowTsplBackend().render(raw, MediaConfig.preset("50x70", dpmm=dpmm))
+    assert not diags
+    assert len(pages) == 1
+    assert (pages[0].width_px, pages[0].height_px) == (80, 48)
+    img = Image.open(BytesIO(pages[0].png_bytes)).convert("L")
+    assert img.size == (80, 48)
+    assert ImageOps.invert(img).getbbox() is None
+
+
+@pytest.mark.parametrize("dpmm", [8.0, 12.0])
+def test_tspl_gap_english_and_dot_operands_at_both_pitches(dpmm: float) -> None:
+    """GAP bare operands are inches; GAP dot operands stay in dots and resolve by pitch."""
+    from virtrig.printing.backends import PillowTsplBackend
+    from virtrig.printing.models import MediaConfig
+
+    raw_in = b"SIZE 50 mm,30 mm\nCLS\nGAP 0.12,0.05\nPRINT 1,1\n"
+    parsed_in = parse_tspl(raw_in)
+    assert not parsed_in.diagnostics
+    lbl_in = parsed_in.labels[0]
+    assert lbl_in.gap_mm == pytest.approx(3.048, abs=1e-4)
+    assert lbl_in.gap_offset_mm == pytest.approx(1.27, abs=1e-4)
+    assert lbl_in.gap_dots is None and lbl_in.gap_offset_dots is None
+    assert lbl_in.resolved_gap_mm(dpmm) == pytest.approx((3.048, 1.27), abs=1e-4)
+
+    raw_dot = b"SIZE 50 mm,30 mm\nCLS\nGAP 24 dot,8 dot\nPRINT 1,1\n"
+    parsed_dot = parse_tspl(raw_dot)
+    assert not parsed_dot.diagnostics
+    lbl_dot = parsed_dot.labels[0]
+    assert lbl_dot.gap_dots == 24
+    assert lbl_dot.gap_offset_dots == 8
+    assert lbl_dot.gap_mm is None and lbl_dot.gap_offset_mm is None
+    assert lbl_dot.resolved_gap_mm(dpmm) == pytest.approx(
+        (round(24 / dpmm, 4), round(8 / dpmm, 4)), abs=1e-4
+    )
+
+    pages, diags, _, _ = PillowTsplBackend().render(raw_dot, MediaConfig.preset("50x70", dpmm=dpmm))
+    assert not diags
+    assert len(pages) == 1
+    assert (pages[0].width_px, pages[0].height_px) == (round(50 * dpmm), round(30 * dpmm))
+
+
+@pytest.mark.parametrize("dpmm", [8.0, 12.0])
+def test_tspl_bline_records_sensing_metadata_without_drawing_ink(dpmm: float) -> None:
+    """BLINE records black-mark height and extra feed without creating drawable elements or ink."""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    from virtrig.printing.backends import PillowTsplBackend
+    from virtrig.printing.models import MediaConfig
+
+    raw_mm = b"SIZE 50 mm,30 mm\nCLS\nBLINE 3 mm,2 mm\nPRINT 1,1\n"
+    parsed_mm = parse_tspl(raw_mm)
+    assert not parsed_mm.diagnostics
+    lbl = parsed_mm.labels[0]
+    assert lbl.bline_mm == pytest.approx(3.0)
+    assert lbl.bline_offset_mm == pytest.approx(2.0)
+    assert lbl.bline_dots is None and lbl.bline_offset_dots is None
+    assert lbl.gap_offset_mm == pytest.approx(0.0)
+    assert lbl.elements == []
+    assert lbl.resolved_bline_mm(dpmm) == pytest.approx((3.0, 2.0))
+
+    pages, diags, _, _ = PillowTsplBackend().render(raw_mm, MediaConfig.preset("50x70", dpmm=dpmm))
+    assert not diags
+    assert len(pages) == 1
+    img = Image.open(BytesIO(pages[0].png_bytes)).convert("L")
+    assert ImageOps.invert(img).getbbox() is None
+
+    raw_dot = b"SIZE 50 mm,30 mm\nCLS\nBLINE 24 dot,16 dot\nPRINT 1,1\n"
+    lbl_dot = parse_tspl(raw_dot).labels[0]
+    assert lbl_dot.bline_dots == 24 and lbl_dot.bline_offset_dots == 16
+    assert lbl_dot.bline_mm is None and lbl_dot.bline_offset_mm is None
+    assert lbl_dot.elements == []
+    assert lbl_dot.resolved_bline_mm(dpmm) == pytest.approx(
+        (round(24 / dpmm, 4), round(16 / dpmm, 4)), abs=1e-4
+    )
+
+    raw_in = b"SIZE 50 mm,30 mm\nCLS\nBLINE 0.12,0.08\nPRINT 1,1\n"
+    lbl_in = parse_tspl(raw_in).labels[0]
+    assert lbl_in.bline_mm == pytest.approx(3.048, abs=1e-4)
+    assert lbl_in.bline_offset_mm == pytest.approx(2.032, abs=1e-4)
+    assert lbl_in.elements == []
+
+
+@pytest.mark.parametrize(
+    "bad_cmd",
+    [
+        b"SIZE 80 dot,30 mm\nCLS\nPRINT 1,1\n",
+        b"SIZE 5 cm,3 cm\nCLS\nPRINT 1,1\n",
+        b"SIZE 0 dot,48 dot\nCLS\nPRINT 1,1\n",
+        b"GAP 24 dot,2 mm\nCLS\nPRINT 1,1\n",
+        b"GAP 0.12\nCLS\nPRINT 1,1\n",
+        b"BLINE 3 mm\nCLS\nPRINT 1,1\n",
+        b"BLINE 3 cm,2 cm\nCLS\nPRINT 1,1\n",
+    ],
+)
+def test_tspl_media_commands_diagnose_unsupported_or_malformed_forms(bad_cmd: bytes) -> None:
+    parsed = parse_tspl(bad_cmd)
+    assert any(d.code == "UNSUPPORTED_COMMAND" for d in parsed.diagnostics), parsed.diagnostics

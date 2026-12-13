@@ -8,9 +8,17 @@ line-level ``UNSUPPORTED_COMMAND`` diagnostics; storage/filesystem commands
 ``SECURITY_BLOCKED_COMMAND`` without touching the host filesystem.
 
 TSPL field coordinates are expressed in printer dots at the label's native
-resolution. The parser keeps physical units (``SIZE`` in mm/inch) and raw dot
-coordinates; :mod:`virtrig.printing.backends.PillowTsplBackend` converts to the
-rendering canvas using the media ``dpmm``.
+resolution. The parser keeps physical units (``SIZE``, ``GAP``, ``BLINE`` in
+inches by default, ``mm``, or ``dot``) and raw dot coordinates separately;
+:mod:`virtrig.printing.backends.PillowTsplBackend` converts physical units to
+the rendering canvas using the media ``dpmm`` while preserving ``dot`` sizes
+as exact pixel dimensions.
+
+Simulated sensor limits: ``GAP`` and ``BLINE`` are parsed as media-sensing
+metadata on :class:`TsplLabel` (kept strictly separate from drawable elements
+so sensing commands never draw ink), and unsupported/mixed unit forms produce
+explicit diagnostics. Physical gap/black-mark optical feed detection and media
+out-of-sync hardware faults are not simulated by the offline rasterizer.
 """
 
 from __future__ import annotations
@@ -168,14 +176,37 @@ class TsplLabel:
     height_mm: float | None = None
     width_dots: int | None = None
     height_dots: int | None = None
-    gap_mm: float = 2.0
-    gap_offset_mm: float = 0.0
+    gap_mm: float | None = 2.0
+    gap_offset_mm: float | None = 0.0
+    gap_dots: int | None = None
+    gap_offset_dots: int | None = None
+    bline_mm: float | None = None
+    bline_offset_mm: float | None = None
+    bline_dots: int | None = None
+    bline_offset_dots: int | None = None
     direction: int = 1  # 1 = normal direction
     mirror: bool = False
     reference_x: int = 0
     reference_y: int = 0
     copies: int = 1
     elements: list[TsplElement] = field(default_factory=list)
+
+    def resolved_gap_mm(self, dpmm: float) -> tuple[float, float]:
+        """Return (gap_mm, gap_offset_mm) converted at the active printhead pitch."""
+        if self.gap_dots is not None and self.gap_offset_dots is not None:
+            return (round(self.gap_dots / dpmm, 4), round(self.gap_offset_dots / dpmm, 4))
+        return (
+            float(self.gap_mm) if self.gap_mm is not None else 2.0,
+            float(self.gap_offset_mm) if self.gap_offset_mm is not None else 0.0,
+        )
+
+    def resolved_bline_mm(self, dpmm: float) -> tuple[float, float] | None:
+        """Return (bline_height_mm, bline_extra_feed_mm) at the active pitch, or None if unset."""
+        if self.bline_dots is not None and self.bline_offset_dots is not None:
+            return (round(self.bline_dots / dpmm, 4), round(self.bline_offset_dots / dpmm, 4))
+        if self.bline_mm is not None and self.bline_offset_mm is not None:
+            return (float(self.bline_mm), float(self.bline_offset_mm))
+        return None
 
 
 @dataclass
@@ -192,6 +223,53 @@ def _unsupported(offset: int, cmd: str, message: str) -> RenderDiagnostic:
         offset=offset,
         message=message,
     )
+
+
+_DIM_OPERAND_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([a-zA-Z]*)\s*$")
+
+
+def _parse_dimension_pair(args: str, *, allow_zero: bool) -> tuple[str, float, float] | str:
+    """Parse a TSPL two-operand dimension argument (`m [unit], n [unit]`).
+
+    Per TSC TSPL/TSPL2 manual:
+    - Bare numbers default to English units (inches -> multiplied by 25.4 to mm).
+    - ``mm`` specifies millimetres.
+    - ``dot`` specifies raw printer dots (pitch-independent pixel counts for SIZE,
+      pitch-dependent distances for GAP/BLINE).
+
+    Returns ``(unit_kind, first, second)`` where ``unit_kind`` is ``"mm"`` or
+    ``"dot"``, or an error message string when malformed or unsupported.
+    """
+    parts = [p.strip() for p in args.split(",")]
+    if len(parts) != 2:
+        return "expected exactly two comma-separated operands"
+
+    parsed_vals: list[tuple[float, str]] = []
+    for raw in parts:
+        m = _DIM_OPERAND_RE.match(raw)
+        if not m:
+            return f"invalid dimension operand {raw!r}"
+        val = float(m.group(1))
+        unit = m.group(2).lower()
+        if unit not in ("", "mm", "dot", "dots", "in", "inch", "inches"):
+            return f"unsupported dimension unit {m.group(2)!r}"
+        if allow_zero:
+            if val < 0:
+                return f"negative dimension {val} is not allowed"
+        else:
+            if val <= 0:
+                return f"non-positive dimension {val} is not allowed"
+        norm_unit = "dot" if unit in ("dot", "dots") else ("mm" if unit == "mm" else "inch")
+        parsed_vals.append((val, norm_unit))
+
+    (v1, u1), (v2, u2) = parsed_vals
+    if u1 != u2:
+        return f"mixed dimension units ({u1} vs {u2}) are not supported"
+    if u1 == "dot":
+        return ("dot", v1, v2)
+    if u1 == "mm":
+        return ("mm", round(v1, 4), round(v2, 4))
+    return ("mm", round(v1 * 25.4, 4), round(v2 * 25.4, 4))
 
 
 def _security_blocked(offset: int, cmd: str) -> RenderDiagnostic:
@@ -250,7 +328,9 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
         if current_label is None:
             return
         has_size_mm = current_label.width_mm is not None and current_label.height_mm is not None
-        has_size_dots = current_label.width_dots is not None and current_label.height_dots is not None
+        has_size_dots = (
+            current_label.width_dots is not None and current_label.height_dots is not None
+        )
         if not has_size_mm and not has_size_dots and not current_label.elements:
             current_label = None
             return
@@ -283,89 +363,67 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
             continue
 
         if cmd == "SIZE":
-            nums = _NUMBER_RE.findall(args)
-            if len(nums) >= 2:
-                width = float(nums[0])
-                height = float(nums[1])
-                args_lower = args.lower().strip()
-                if " dot" in args_lower:
-                    # dot unit: keep raw values as printer dots
-                    label = _ensure_label()
-                    label.width_dots = int(round(width))
-                    label.height_dots = int(round(height))
+            parsed_dim = _parse_dimension_pair(args, allow_zero=False)
+            if isinstance(parsed_dim, str):
+                result.diagnostics.append(
+                    _unsupported(line_no, "SIZE", f"Unsupported or malformed SIZE: {parsed_dim}.")
+                )
+            else:
+                unit_kind, width, height = parsed_dim
+                label = _ensure_label()
+                if unit_kind == "dot":
+                    label.width_dots = round(width)
+                    label.height_dots = round(height)
                     label.width_mm = None
                     label.height_mm = None
-                elif "mm" in args_lower:
-                    # mm unit: keep as millimetres (no conversion needed)
-                    label = _ensure_label()
-                    label.width_mm = round(width, 4)
-                    label.height_mm = round(height, 4)
-                    label.width_dots = None
-                    label.height_dots = None
                 else:
-                    # No unit specified: default to inches per TSPL2 manual review
-                    width *= 25.4
-                    height *= 25.4
-                    label = _ensure_label()
-                    label.width_mm = round(width, 4)
-                    label.height_mm = round(height, 4)
+                    label.width_mm = width
+                    label.height_mm = height
                     label.width_dots = None
                     label.height_dots = None
-            else:
-                result.diagnostics.append(
-                    _unsupported(line_no, "SIZE", "Malformed SIZE (expected width and height).")
-                )
             continue
 
         if cmd == "GAP":
-            nums = _NUMBER_RE.findall(args)
-            if len(nums) >= 1:
-                label = _ensure_label()
-                args_lower = args.lower().strip()
-                if " dot" in args_lower:
-                    # dot unit: keep raw values as printer dots; do not store in mm fields
-                    pass
-                elif "mm" in args_lower:
-                    # mm unit: keep as millimetres
-                    label.gap_mm = float(nums[0])
-                    label.gap_offset_mm = float(nums[1])
-                elif "inch" in args_lower:
-                    # inch unit: convert to millimetres
-                    label.gap_mm = float(nums[0]) * 25.4
-                    label.gap_offset_mm = float(nums[1]) * 25.4
-                else:
-                    # No unit specified: default to inches per TSPL2 manual review
-                    label.gap_mm = float(nums[0]) * 25.4
-                    label.gap_offset_mm = float(nums[1]) * 25.4
-            else:
+            parsed_dim = _parse_dimension_pair(args, allow_zero=True)
+            if isinstance(parsed_dim, str):
                 result.diagnostics.append(
-                    _unsupported(line_no, "GAP", "Malformed GAP (expected gap and offset).")
+                    _unsupported(line_no, "GAP", f"Unsupported or malformed GAP: {parsed_dim}.")
                 )
+            else:
+                unit_kind, gap_dist, gap_off = parsed_dim
+                label = _ensure_label()
+                if unit_kind == "dot":
+                    label.gap_dots = round(gap_dist)
+                    label.gap_offset_dots = round(gap_off)
+                    label.gap_mm = None
+                    label.gap_offset_mm = None
+                else:
+                    label.gap_mm = gap_dist
+                    label.gap_offset_mm = gap_off
+                    label.gap_dots = None
+                    label.gap_offset_dots = None
             continue
 
         if cmd == "BLINE":
-            # Black-mark sensing line position (dots); accepted and recorded.
-            m = _NUMBER_RE.findall(args)
-            if len(m) >= 1:
+            # Black-mark sensing height & extra feed; sensing metadata only (never draws ink).
+            parsed_dim = _parse_dimension_pair(args, allow_zero=True)
+            if isinstance(parsed_dim, str):
+                result.diagnostics.append(
+                    _unsupported(line_no, "BLINE", f"Unsupported or malformed BLINE: {parsed_dim}.")
+                )
+            else:
+                unit_kind, mark_height, extra_feed = parsed_dim
                 label = _ensure_label()
-                args_lower = args.lower().strip()
-                if " dot" in args_lower:
-                    # dot unit: keep raw values as printer dots; do not store in mm fields
-                    pass
-                elif "mm" in args_lower:
-                    # mm unit: keep as millimetres
-                    label.gap_offset_mm = float(m[0])
-                elif "inch" in args_lower:
-                    # inch unit: convert to millimetres
-                    label.gap_offset_mm = float(m[0]) * 25.4
+                if unit_kind == "dot":
+                    label.bline_dots = round(mark_height)
+                    label.bline_offset_dots = round(extra_feed)
+                    label.bline_mm = None
+                    label.bline_offset_mm = None
                 else:
-                    # No unit specified: default to inches per TSPL2 manual review
-                    label.gap_offset_mm = float(m[0]) * 25.4
-                # Preserve black-line length/height separately and document sensor limitations
-                if len(m) >= 2:
-                    label.elements.append(
-                        TsplBarElement(x=0, y=0, width=int(float(m[1])), height=int(float(m[1])))
-                    )
+                    label.bline_mm = mark_height
+                    label.bline_offset_mm = extra_feed
+                    label.bline_dots = None
+                    label.bline_offset_dots = None
             continue
 
         if cmd == "DIRECTION":

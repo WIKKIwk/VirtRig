@@ -13,6 +13,12 @@ on:
           - nodered
           - homeassistant
           - fuxa
+      package:
+        description: "Published stable release or a wheel built from this checkout"
+        required: true
+        type: choice
+        default: stable
+        options: [stable, checkout]
       repeats:
         description: "Number of consecutive runs per suite (1-3)"
         required: true
@@ -35,34 +41,56 @@ jobs:
     name: App Compat (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      SUITE: ${{ matrix.suite }}
+      REPEATS: ${{ inputs.repeats }}
     strategy:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(inputs.suite == 'all' && '["nodered","homeassistant","fuxa"]' || format('["{0}"]', inputs.suite)) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
 
       - name: Set up Python runtimes
         run: |
           uv python install 3.12
-          if [ "${{ matrix.suite }}" = "homeassistant" ]; then
+          if [ "$SUITE" = "homeassistant" ]; then
             uv python install 3.14
           fi
 
       - name: Set up Node.js 22
         if: matrix.suite == 'nodered' || matrix.suite == 'fuxa'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+          package-manager-cache: false
+
+      - name: Build the exact checkout with locked build tools
+        if: inputs.package == 'checkout'
+        run: |
+          uv sync --locked --only-group build --python 3.12
+          uv build --no-build-isolation --python .venv/bin/python --out-dir "$RUNNER_TEMP/wheel"
+          wheel=("$RUNNER_TEMP"/wheel/*.whl)
+          test "${#wheel[@]}" = 1
+          test -f "${wheel[0]}"
+          sha256sum "${wheel[0]}"
+          echo "VIRTRIG_WHEEL=${wheel[0]}" >> "$GITHUB_ENV"
 
       - name: Provision isolated environment (${{ matrix.suite }})
         run: |
+          package=()
+          if [[ -n "${VIRTRIG_WHEEL:-}" ]]; then package=(--virtrig-wheel "$VIRTRIG_WHEEL"); fi
           START_TS=$(date +%s)
-          python3 scripts/app_compat/run.py "${{ matrix.suite }}" \
+          python3 scripts/app_compat/run.py "$SUITE" "${package[@]}" \
             --cache-dir "${RUNNER_TEMP}/virtrig-app-compat-cache" \
             --provision-only
           END_TS=$(date +%s)
@@ -71,21 +99,23 @@ jobs:
 
       - name: Execute compatibility suite (${{ matrix.suite }})
         run: |
-          mkdir -p "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}"
-          /usr/bin/time -v -o "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}/resource-usage.txt" \
-            python3 scripts/app_compat/run.py "${{ matrix.suite }}" \
+          package=()
+          if [[ -n "${VIRTRIG_WHEEL:-}" ]]; then package=(--virtrig-wheel "$VIRTRIG_WHEEL"); fi
+          mkdir -p "${RUNNER_TEMP}/artifacts/$SUITE"
+          /usr/bin/time -v -o "${RUNNER_TEMP}/artifacts/$SUITE/resource-usage.txt" \
+            python3 scripts/app_compat/run.py "$SUITE" "${package[@]}" \
               --cache-dir "${RUNNER_TEMP}/virtrig-app-compat-cache" \
-              --artifacts-dir "${RUNNER_TEMP}/artifacts/${{ matrix.suite }}" \
-              --repeats "${{ inputs.repeats }}" \
+              --artifacts-dir "${RUNNER_TEMP}/artifacts/$SUITE" \
+              --repeats "$REPEATS" \
               --timeout-seconds 120
 
       - name: Sanitize and summarize artifacts (${{ matrix.suite }})
         if: always()
         run: |
-          ART_DIR="${RUNNER_TEMP}/artifacts/${{ matrix.suite }}"
+          ART_DIR="${RUNNER_TEMP}/artifacts/$SUITE"
           if [ -d "$ART_DIR" ]; then
             python3 -c 'import re, sys; from pathlib import Path; root = Path(sys.argv[1]); pats = [(re.compile(r"/home/[A-Za-z0-9._-]+/"), "<HOME>/"), (re.compile(r"/Users/[A-Za-z0-9._-]+/"), "<HOME>/")]; [p.write_text(re.sub(pats[1][0], pats[1][1], re.sub(pats[0][0], pats[0][1], p.read_text(encoding="utf-8", errors="replace"))), encoding="utf-8") for p in root.rglob("*") if p.is_file() and p.suffix in (".log", ".txt", ".xml", ".json")]' "$ART_DIR"
-            echo "### ${{ matrix.suite }} Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo "### $SUITE Summary" >> "$GITHUB_STEP_SUMMARY"
             echo "- Provision time: \`${PROVISION_SECONDS:-?}s\`" >> "$GITHUB_STEP_SUMMARY"
             if [ -f "${RUNNER_TEMP}/cache-sizes.txt" ]; then
               echo "- Cache disk footprint:" >> "$GITHUB_STEP_SUMMARY"
@@ -108,7 +138,7 @@ jobs:
 
       - name: Upload sanitized test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-compat-${{ matrix.suite }}
           path: ${{ runner.temp }}/artifacts/${{ matrix.suite }}

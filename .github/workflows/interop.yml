@@ -12,14 +12,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
 
       - name: Set up Python 3.12 & VirtRig
         run: |
           uv python install 3.12
-          uv sync --dev --python 3.12
+          uv sync --locked --dev --python 3.12
 
       - name: Install libmodbus-dev (C)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libmodbus-dev pkg-config
@@ -28,7 +33,7 @@ jobs:
         run: |
           gcc -std=c11 -Wall -Wextra -Werror scripts/interop/c_libmodbus/interop.c \
             $(pkg-config --cflags --libs libmodbus) -o /tmp/virtrig_libmodbus_interop
-          uv run python scripts/interop/run_interop.py /tmp/virtrig_libmodbus_interop
+          uv run --no-sync python scripts/interop/run_interop.py /tmp/virtrig_libmodbus_interop
 
       - name: Run Node.js (yaacov/node-modbus-serial) interoperability suite
         run: |
@@ -39,7 +44,7 @@ jobs:
           npm install --no-audit --no-fund modbus-serial >/dev/null
           node -p "'modbus-serial ' + require('./node_modules/modbus-serial/package.json').version + ' (' + require('./node_modules/modbus-serial/package.json').license + ')'"
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/run_interop.py node /tmp/virtrig_node_interop/test_interop.mjs
+          uv run --no-sync python scripts/interop/run_interop.py node /tmp/virtrig_node_interop/test_interop.mjs
 
       - name: Run Go (simonvetter/modbus) interoperability suite
         run: |
@@ -51,7 +56,7 @@ jobs:
           go list -m github.com/simonvetter/modbus
           go build -o /tmp/virtrig_go_interop_bin .
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/run_interop.py /tmp/virtrig_go_interop_bin
+          uv run --no-sync python scripts/interop/run_interop.py /tmp/virtrig_go_interop_bin
 
       - name: Run Rust (slowtec/tokio-modbus) interoperability suite
         run: |
@@ -62,21 +67,26 @@ jobs:
           cargo build --quiet
           grep -A2 'name = "tokio-modbus"' Cargo.lock | head -n 3
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/run_interop.py /tmp/virtrig_rust_interop/target/debug/virtrig-interop-rust
+          uv run --no-sync python scripts/interop/run_interop.py /tmp/virtrig_rust_interop/target/debug/virtrig-interop-rust
 
   transparent-serial-and-socketcan:
     name: Transparent Virtual Serial (7 Languages) & SocketCAN (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
 
       - name: Set up Python 3.12 & VirtRig
         run: |
           uv python install 3.12
-          uv sync --dev --python 3.12
+          uv sync --locked --dev --python 3.12
 
       - name: Install system prerequisites (libudev-dev, can-utils)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev pkg-config can-utils
@@ -85,12 +95,12 @@ jobs:
         run: |
           uv venv /tmp/virtrig-pyserial-venv --python 3.12
           uv pip install --python /tmp/virtrig-pyserial-venv/bin/python pyserial
-          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-pyserial-venv/bin/python scripts/interop/serial/python_pyserial/client.py
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-pyserial-venv/bin/python scripts/interop/serial/python_pyserial/client.py
 
       - name: Run C11 POSIX termios transparent serial interop
         run: |
           gcc -std=c11 -Wall -Wextra -Werror scripts/interop/c_posix_serial/termios_client.c -o /tmp/virtrig_termios_client
-          uv run pytest tests/test_transparent_serial.py -v
+          uv run --no-sync pytest tests/test_transparent_serial.py -v
 
       - name: Run Rust (serialport-rs) transparent serial interop
         run: |
@@ -101,7 +111,7 @@ jobs:
           cargo build --quiet
           grep -A2 'name = "serialport"' Cargo.lock | head -n 3
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-rust-serial/target/debug/virtrig-interop-serial-rust
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py /tmp/virtrig-rust-serial/target/debug/virtrig-interop-serial-rust
 
       - name: Run Go (go.bug.st/serial) transparent serial interop
         run: |
@@ -113,7 +123,7 @@ jobs:
           go list -m go.bug.st/serial
           go build -o /tmp/virtrig_go_serial_bin .
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/serial/run_serial_interop.py /tmp/virtrig_go_serial_bin
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py /tmp/virtrig_go_serial_bin
 
       - name: Run Node.js (serialport) transparent serial interop
         run: |
@@ -124,7 +134,7 @@ jobs:
           npm install --no-audit --no-fund serialport @serialport/parser-readline >/dev/null
           node -p "'serialport ' + require('./node_modules/serialport/package.json').version"
           cd "$GITHUB_WORKSPACE"
-          uv run python scripts/interop/serial/run_serial_interop.py node /tmp/virtrig-node-serial/client.mjs
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py node /tmp/virtrig-node-serial/client.mjs
 
       - name: Run C# (.NET System.IO.Ports) transparent serial interop
         run: |
@@ -133,7 +143,7 @@ jobs:
           cp scripts/interop/serial/csharp_serial/Program.cs /tmp/virtrig-csharp-serial/
           dotnet --version
           dotnet build /tmp/virtrig-csharp-serial/CSharpSerialInterop.csproj -c Release -o /tmp/virtrig-csharp-serial/out --nologo
-          uv run python scripts/interop/serial/run_serial_interop.py dotnet /tmp/virtrig-csharp-serial/out/CSharpSerialInterop.dll
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py dotnet /tmp/virtrig-csharp-serial/out/CSharpSerialInterop.dll
 
       - name: Run Java (Fazecast/jSerialComm) transparent serial interop
         run: |
@@ -141,7 +151,7 @@ jobs:
           curl -sSL "https://repo1.maven.org/maven2/com/fazecast/jSerialComm/2.11.0/jSerialComm-2.11.0.jar" -o /tmp/virtrig-java-serial/jSerialComm.jar
           javac -cp /tmp/virtrig-java-serial/jSerialComm.jar scripts/interop/serial/java_jserialcomm/SerialInterop.java -d /tmp/virtrig-java-serial
           java -version
-          uv run python scripts/interop/serial/run_serial_interop.py java -cp /tmp/virtrig-java-serial:/tmp/virtrig-java-serial/jSerialComm.jar SerialInterop
+          uv run --no-sync python scripts/interop/serial/run_serial_interop.py java -cp /tmp/virtrig-java-serial:/tmp/virtrig-java-serial/jSerialComm.jar SerialInterop
 
       - name: Check Linux SocketCAN vcan0 availability and verify can-utils + python-can
         run: |
@@ -154,13 +164,13 @@ jobs:
             sudo ip link add dev vcan0 type vcan || true
             sudo ip link set up vcan0
             ip -details link show vcan0
-            uv run virtrig hardware doctor
-            uv run pytest tests/test_socketcan_transport.py tests/test_tutorials.py -v
-            uv run python scripts/interop/socketcan/verify_vcan.py vcan0
+            uv run --no-sync virtrig hardware doctor
+            uv run --no-sync pytest tests/test_socketcan_transport.py tests/test_tutorials.py -v
+            uv run --no-sync python scripts/interop/socketcan/verify_vcan.py vcan0
             uv venv /tmp/virtrig-python-can-venv --python 3.12
             uv pip install --python /tmp/virtrig-python-can-venv/bin/python python-can
             /tmp/virtrig-python-can-venv/bin/python -c "import can; print('python-can', can.__version__); b = can.Bus(interface='socketcan', channel='vcan0'); b.shutdown(); print('PYTHON_CAN_VCAN_BIND_OK')"
           else
             echo "VCAN_KERNEL_MODULE_UNAVAILABLE_ON_RUNNER kernel=$(uname -r)"
-            uv run virtrig hardware doctor
+            uv run --no-sync virtrig hardware doctor
           fi

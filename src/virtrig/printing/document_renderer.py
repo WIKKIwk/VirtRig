@@ -962,8 +962,11 @@ def render_document_bytes(
                     str(req_path),
                     str(resp_path),
                 ],
-                capture_output=True,
-                text=True,
+                # The bounded response file is the worker protocol. Native library
+                # output is untrusted and must not be accumulated in the parent.
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 env=clean_env,
                 timeout=lim.max_render_seconds,
                 check=False,
@@ -992,7 +995,6 @@ def render_document_bytes(
             )
 
         if proc.returncode != 0 or not resp_path.exists():
-            err_excerpt = (proc.stderr or proc.stdout or "").strip()[:300]
             return PrintJob(
                 job_id=job_id,
                 device_id=device_id,
@@ -1006,7 +1008,7 @@ def render_document_bytes(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.ERROR,
                         code="RENDER_WORKER_ERROR",
-                        message=f"Isolated render worker exited ({proc.returncode}): {err_excerpt}",
+                        message=f"Isolated render worker failed (exit code {proc.returncode}).",
                     )
                 ],
                 render_duration_ms=(time.perf_counter() - t0) * 1000.0,
