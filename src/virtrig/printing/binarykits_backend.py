@@ -32,6 +32,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -65,6 +66,7 @@ _HELPER_PROJECT_NAME = "VirtrigBinaryKitsHelper.csproj"
 _MAX_CAPTURE_CHARS = 8192
 _MAX_CAPTURE_BYTES = _MAX_CAPTURE_CHARS * 4
 _READ_CHUNK_BYTES = 65536
+_DRAIN_JOIN_GRACE_SECONDS = 1.0
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_PAGE_OVERHEAD_BYTES = 1024 * 1024
 #: Minimal child environment: only variables needed to locate and run the
@@ -184,9 +186,7 @@ def _read_bounded_output(path: Path, root: Path, max_bytes: int) -> bytes:
     if not resolved.is_relative_to(root_resolved):
         raise UnsafeOutputError("is outside the private output directory")
     if link_stat.st_size > max_bytes:
-        raise UnsafeOutputError(
-            f"is {link_stat.st_size} bytes, over the {max_bytes}-byte limit"
-        )
+        raise UnsafeOutputError(f"is {link_stat.st_size} bytes, over the {max_bytes}-byte limit")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
@@ -207,6 +207,27 @@ def _read_bounded_output(path: Path, root: Path, max_bytes: int) -> bytes:
     if len(data) > max_bytes:
         raise UnsafeOutputError(f"exceeds the {max_bytes}-byte limit")
     return data
+
+
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the helper and descendants sharing its process group, then reap it."""
+    if os.name == "nt":
+        proc.kill()
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+
+
+def _join_drainers(threads: list[threading.Thread], deadline: float) -> None:
+    """Join drain threads within ``deadline``; abandon daemons holding escaped pipes.
+
+    A descendant that left the process group can keep a pipe open after the
+    helper is gone. The drainers are daemon threads with bounded buffers, so
+    abandoning them at the deadline is safer than blocking the caller forever.
+    """
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def _run_bounded(
@@ -230,6 +251,7 @@ def _run_bounded(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
+        start_new_session=os.name != "nt",
     )
     assert proc.stdout is not None and proc.stderr is not None
     stdout_chunks: list[bytes] = []
@@ -248,13 +270,10 @@ def _run_bounded(
     try:
         returncode = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        for thread in threads:
-            thread.join()
+        _terminate_process_tree(proc)
+        _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
         raise
-    for thread in threads:
-        thread.join()
+    _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
     return (
         returncode,
         _captured_text(stdout_chunks, totals["stdout"]),
@@ -649,9 +668,7 @@ class BinaryKitsZplBackend:
 
             manifest_path = output_dir / "manifest.json"
             try:
-                manifest_raw = _read_bounded_output(
-                    manifest_path, output_dir, _MAX_MANIFEST_BYTES
-                )
+                manifest_raw = _read_bounded_output(manifest_path, output_dir, _MAX_MANIFEST_BYTES)
             except UnsafeOutputError as exc:
                 diagnostics.append(
                     RenderDiagnostic(
@@ -833,9 +850,7 @@ class BinaryKitsZplBackend:
                     )
                     if pdf_path is not None:
                         try:
-                            candidate = _read_bounded_output(
-                                pdf_path, output_dir, max_page_bytes
-                            )
+                            candidate = _read_bounded_output(pdf_path, output_dir, max_page_bytes)
                         except UnsafeOutputError:
                             candidate = None
                         if candidate is not None and candidate.startswith(b"%PDF"):

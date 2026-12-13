@@ -413,15 +413,11 @@ def test_output_byte_caps_enforced_before_loading(
     assert len(pages) == 2
     assert comp == RenderCompleteness.COMPLETE
 
-    monkeypatch.setattr(
-        bk_mod, "_run_bounded", run_with([total_limit // 2 + 1, total_limit // 2])
-    )
+    monkeypatch.setattr(bk_mod, "_run_bounded", run_with([total_limit // 2 + 1, total_limit // 2]))
     pages, diags, comp, _ = backend.render(two_labels, media, limits=limits)
     assert len(pages) == 1
     assert comp == RenderCompleteness.FAILED
-    assert any(
-        d.code == "RENDER_OUTPUT_TOO_LARGE" and "Cumulative" in d.message for d in diags
-    )
+    assert any(d.code == "RENDER_OUTPUT_TOO_LARGE" and "Cumulative" in d.message for d in diags)
 
     monkeypatch.setattr(bk_mod, "_run_bounded", run_with([40_001]))
     pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media, limits=limits)
@@ -493,9 +489,7 @@ def test_budget_arguments_are_passed_to_helper(
     calls = _install_fake_run(monkeypatch)
     backend = _fake_backend(tmp_path)
     media = MediaConfig(name="tiny", width_mm=10.0, height_mm=10.0, dpmm=8.0)
-    limits = SecurityLimits(
-        max_pages_per_job=2, max_pixels=10_000, max_total_pixels_per_job=20_000
-    )
+    limits = SecurityLimits(max_pages_per_job=2, max_pixels=10_000, max_total_pixels_per_job=20_000)
 
     backend.render(SIMPLE_ZPL, media, limits=limits)
 
@@ -514,11 +508,7 @@ def test_budget_arguments_are_passed_to_helper(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX subprocess semantics")
 def test_run_bounded_keeps_exact_limit_and_truncates_one_over() -> None:
     limit = bk_mod._MAX_CAPTURE_BYTES
-    code = (
-        "import sys; "
-        f"sys.stdout.write('a' * {limit}); "
-        f"sys.stderr.write('b' * {limit + 1})"
-    )
+    code = f"import sys; sys.stdout.write('a' * {limit}); sys.stderr.write('b' * {limit + 1})"
 
     returncode, stdout, stderr = bk_mod._run_bounded(
         [sys.executable, "-c", code], env=dict(os.environ), timeout=60
@@ -542,6 +532,43 @@ def test_run_bounded_terminates_and_reaps_on_timeout() -> None:
         )
 
     assert time.monotonic() - started < 10
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_run_bounded_kills_descendants_holding_pipes_on_timeout() -> None:
+    code = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        "time.sleep(30)"
+    )
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        bk_mod._run_bounded(
+            [sys.executable, "-c", code],
+            env=dict(os.environ),
+            timeout=0.2,
+        )
+
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_run_bounded_does_not_wait_for_descendants_after_exit() -> None:
+    code = (
+        "import subprocess, sys; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)'])"
+    )
+    started = time.monotonic()
+
+    returncode, _, _ = bk_mod._run_bounded(
+        [sys.executable, "-c", code],
+        env=dict(os.environ),
+        timeout=60,
+    )
+
+    assert returncode == 0
+    assert time.monotonic() - started < 5
 
 
 def test_dimension_mismatch_is_honest_partial(
