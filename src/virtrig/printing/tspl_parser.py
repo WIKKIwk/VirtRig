@@ -323,9 +323,8 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
                 label = _ensure_label()
                 args_lower = args.lower().strip()
                 if " dot" in args_lower:
-                    # dot unit: keep raw value as printer dots
-                    label.gap_mm = float(nums[0])
-                    label.gap_offset_mm = float(nums[1])
+                    # dot unit: keep raw values as printer dots; do not store in mm fields
+                    pass
                 elif "mm" in args_lower:
                     # mm unit: keep as millimetres
                     label.gap_mm = float(nums[0])
@@ -351,8 +350,8 @@ def parse_tspl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> Tsp
                 label = _ensure_label()
                 args_lower = args.lower().strip()
                 if " dot" in args_lower:
-                    # dot unit: keep raw values as printer dots
-                    label.gap_offset_mm = float(m[0])
+                    # dot unit: keep raw values as printer dots; do not store in mm fields
+                    pass
                 elif "mm" in args_lower:
                     # mm unit: keep as millimetres
                     label.gap_offset_mm = float(m[0])
