@@ -1,0 +1,42 @@
+name: Optional renderer process measurements
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  measure:
+    if: github.repository == 'WIKKIwk/VirtRig' && github.ref == 'refs/heads/main'
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
+      - name: Prepare the locked maintainer environment
+        run: uv sync --locked --dev --python 3.12 --no-install-project --no-build
+      - name: Measure the reviewed wrapper with synthetic children only
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No PR checkout, .NET installation, helper project or workflow input.
+          ref=b033951ad11b5632be7f565ff530f24d4e7a4e44
+          file=src/virtrig/printing/binarykits_backend.py
+          curl -fsSL --retry 2 "https://raw.githubusercontent.com/WIKKIwk/VirtRig/$ref/$file" -o candidate.py
+          # The probe verifies SHA-256 before importing the module.
+          uv run --no-sync python -I -c '
+          import os, subprocess, sys
+          keys = {"SYSTEMROOT", "WINDIR", "TMPDIR", "TMP", "TEMP", "PATH", "LANG"}
+          env = {k:v for k,v in os.environ.items() if k.upper() in keys}
+          env["PYTHONPATH"] = os.path.abspath("src")
+          subprocess.run([sys.executable, "-B", "scripts/interop/printing/probe_processes.py",
+                          "candidate.py"], check=True, env=env, timeout=60)
+          '
