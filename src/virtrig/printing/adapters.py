@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import threading
 import time
@@ -9,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from virtrig._cleanup import finish_cleanup
 from virtrig.config import FramingConfig
 from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
 from virtrig.printing.barcodes import require_printing_extras
@@ -21,12 +23,15 @@ from virtrig.printing.models import (
     PrintJob,
     RenderCompleteness,
     RenderDiagnostic,
+    RenderedPage,
     SecurityLimits,
 )
 from virtrig.printing.store import PrintJobStore
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
+
+_RenderResult = tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]
 
 # Registration belongs to a running adapter. IDs can be reused by separate harnesses.
 _STORES_LOCK = threading.RLock()
@@ -113,6 +118,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
             media_remaining_labels=int(media_labels) if media_labels is not None else None,
             ribbon_remaining_pct=int(ribbon_pct) if ribbon_pct is not None else None,
         )
+        self._render_lock = asyncio.Lock()
         self._buffers: dict[str, bytearray] = {}
 
     def bind_device_id(self, device_id: str) -> None:
@@ -163,27 +169,58 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         if last_job_id is not None:
             state.set("last_job_id", last_job_id, source=self.protocol_name)
 
-    def _ingest_and_render_job(
-        self,
-        raw_bytes: bytes,
-        state: DeviceStateStore,
-        *,
-        interrupted: bool = False,
-    ) -> PrintJob:
-        self._sync_state_from_store(state)
-        self.printer_state.jobs_received += 1
-        job_id = (
-            f"{self.protocol_name}-{self.printer_state.jobs_received:04d}-{uuid.uuid4().hex[:6]}"
+    def _render(self, raw_bytes: bytes) -> tuple[_RenderResult, float]:
+        started = time.monotonic()
+        output = self.backend.render(
+            raw_bytes,
+            self.media,
+            limits=self.limits,
+            include_pdf=self.include_pdf,
+            include_svg=self.include_svg,
         )
-        status_at_ingest = self.printer_state.status
+        return output, (time.monotonic() - started) * 1000.0
 
+    def _refresh_status(self, state: DeviceStateStore) -> None:
+        self._sync_state_from_store(state)
         if (
             self.printer_state.status == PrinterStatus.READY
             and self.printer_state.media_remaining_labels is not None
             and self.printer_state.media_remaining_labels <= 0
         ):
             self.printer_state.status = PrinterStatus.MEDIA_OUT
-            status_at_ingest = PrinterStatus.MEDIA_OUT
+
+    async def _render_job(
+        self, raw_bytes: bytes, state: DeviceStateStore, *, interrupted: bool
+    ) -> None:
+        # Once a job leaves the receive buffer, join it even on disconnect.
+        # Only the renderer runs off-loop. State, events and stock stay on the owner loop.
+        async def process() -> None:
+            async with self._render_lock:
+                self._refresh_status(state)
+                result = None
+                if not self.printer_state.is_blocked:
+                    result = await asyncio.to_thread(self._render, raw_bytes)
+                self._ingest_and_render_job(
+                    raw_bytes, state, interrupted=interrupted, rendered=result
+                )
+
+        await finish_cleanup(process(), prefer_failure=True)
+
+    def _ingest_and_render_job(
+        self,
+        raw_bytes: bytes,
+        state: DeviceStateStore,
+        *,
+        interrupted: bool = False,
+        rendered: tuple[_RenderResult, float] | None = None,
+    ) -> PrintJob:
+        # Recheck faults and media changes made while the renderer was busy.
+        self._refresh_status(state)
+        self.printer_state.jobs_received += 1
+        job_id = (
+            f"{self.protocol_name}-{self.printer_state.jobs_received:04d}-{uuid.uuid4().hex[:6]}"
+        )
+        status_at_ingest = self.printer_state.status
 
         if self.printer_state.is_blocked:
             self.printer_state.jobs_failed += 1
@@ -211,16 +248,8 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
             self.store.add(job)
             return job
 
-        self.printer_state.status = PrinterStatus.PRINTING
-        t0 = time.monotonic()
-        pages, diagnostics, completeness, copies = self.backend.render(
-            raw_bytes,
-            self.media,
-            limits=self.limits,
-            include_pdf=self.include_pdf,
-            include_svg=self.include_svg,
-        )
-        duration_ms = (time.monotonic() - t0) * 1000.0
+        output, duration_ms = rendered if rendered is not None else self._render(raw_bytes)
+        pages, diagnostics, completeness, copies = output
 
         if interrupted:
             diagnostics.append(
@@ -302,7 +331,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         buf = self._buffers.pop(context.connection_id, None)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and bytes(buf).strip():
-            self._ingest_and_render_job(bytes(buf), state, interrupted=True)
+            await self._render_job(bytes(buf), state, interrupted=True)
         else:
             self._publish_state(state)
 
@@ -334,7 +363,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
 
         if len(buf) + len(frame) > self.limits.max_job_bytes:
             buf.clear()
-            self.printer_state.buffer_used_bytes = 0
+            self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             self.printer_state.status = PrinterStatus.BUFFER_FULL
             self.printer_state.jobs_failed += 1
             self.printer_state.last_error = (
@@ -357,7 +386,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
             while buf and buf[0] in (0x0A, 0x0D, 0x20, 0x09):
                 del buf[0]
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
-            self._ingest_and_render_job(raw_job, state, interrupted=False)
+            await self._render_job(raw_job, state, interrupted=False)
 
         return ProtocolResponse()
 
@@ -452,7 +481,7 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
             del buf[:end]
             cursor = 0
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
-            self._ingest_and_render_job(raw_job, state, interrupted=False)
+            await self._render_job(raw_job, state, interrupted=False)
 
         self._scan_offsets[context.connection_id] = cursor
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
@@ -470,6 +499,6 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
         buf = self._buffers.pop(context.connection_id, None)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and len(buf) > 0:
-            self._ingest_and_render_job(bytes(buf), state, interrupted=False)
+            await self._render_job(bytes(buf), state, interrupted=False)
         else:
             self._publish_state(state)

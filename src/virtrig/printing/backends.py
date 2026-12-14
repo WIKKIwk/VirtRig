@@ -793,6 +793,7 @@ class PillowEscPosBackend:
             extracted: list[str] = []
             boxes: list[tuple[str, tuple[int, int, int, int]]] = []
 
+            height_exceeded = False
             for item in receipt.items:
                 if time.monotonic() - t_start > sec.max_render_seconds:
                     diagnostics.append(
@@ -804,14 +805,7 @@ class PillowEscPosBackend:
                     )
                     return pages, diagnostics, RenderCompleteness.FAILED, 1
                 if cursor_y >= max_h_px - m_bottom:
-                    clipped_any = True
-                    diagnostics.append(
-                        RenderDiagnostic(
-                            severity=DiagnosticSeverity.WARNING,
-                            code="CONTENT_CLIPPED",
-                            message=f"Receipt content exceeded max height ({max_h_px} px).",
-                        )
-                    )
+                    height_exceeded = True
                     break
 
                 if isinstance(item, EscPosFeedItem):
@@ -1037,6 +1031,21 @@ class PillowEscPosBackend:
                         )
                     cursor_y += bh + 6
 
+                # A final item can cross the bottom edge without another iteration.
+                # Test the content bounds, excluding the trailing feed and spacing.
+                if boxes and boxes[-1][1][3] > max_h_px - m_bottom:
+                    height_exceeded = True
+                    break
+
+            if height_exceeded:
+                clipped_any = True
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="CONTENT_CLIPPED",
+                        message=f"Receipt content exceeded max height ({max_h_px} px).",
+                    )
+                )
             final_h = min(max_h_px, max(64, cursor_y + m_bottom))
             remaining_pixels -= width_px * final_h
             final_img = scratch.crop((0, 0, width_px, final_h))
