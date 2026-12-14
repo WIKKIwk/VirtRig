@@ -29,17 +29,24 @@ dotnet build -c Release --no-restore scripts/app_compat/binarykits_zpl/VirtrigBi
 dotnet list scripts/app_compat/binarykits_zpl/VirtrigBinaryKitsHelper package --vulnerable --include-transitive
 ```
 
-Rendering itself is offline: the backend invokes the pre-built helper with
-`subprocess.Popen(..., shell=False)` under `timeout=limits.max_render_seconds`,
-a minimal allowlisted child environment (no proxy or unrelated caller
-variables), concurrently drained and byte-capped stdout/stderr, and page /
-pixel / output-byte budgets passed to and independently enforced by the helper
-(`--max-pages`, `--max-pixels`, `--max-total-pixels`, `--max-output-bytes`,
-`--max-total-output-bytes`). The helper's manifest, PNG and PDF outputs must be
-regular, non-symlink files inside the private output directory and are read
-under hard byte caps. Subprocess separation bounds crashes/timeouts; it is not
-an OS kernel sandbox, and results are not claimed to be physically identical
-to Zebra hardware output.
+Rendering itself is offline on POSIX (Linux/macOS, where process-group
+containment is verified; Windows reports the optional backend unavailable): the
+backend invokes the pre-built helper with `subprocess.Popen(..., shell=False,
+start_new_session=True)` under `timeout=limits.max_render_seconds`, owns and
+reaps the entire process group on all exits (normal return, early parent exit,
+timeout, and cancellation), closes/joins stream reader threads, runs with a
+minimal allowlisted child environment (no proxies, dynamic-loader overrides
+such as `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`, or unrelated caller variables)
+plus a CoreCLR `DOTNET_GCHeapHardLimit` heap cap, drains stdout/stderr
+concurrently under hard byte caps, and enforces input-size, media-dimension,
+per-axis pixel, page, element, total-pixel, and output-byte budgets inside the
+helper (`--max-input-bytes`, `--max-pages`, `--max-pixels`,
+`--max-total-pixels`, `--max-width-px`, `--max-height-px`, `--max-elements`,
+`--max-output-bytes`, `--max-total-output-bytes`). The helper's manifest, PNG
+and PDF outputs must be regular, non-symlink files inside the private output
+directory and are read under hard byte caps. Subprocess separation bounds
+crashes/timeouts; it is not an OS kernel sandbox, and results are not claimed
+to be physically identical to Zebra hardware output.
 
 ### How offline rendering is verified
 

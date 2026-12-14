@@ -8,14 +8,17 @@ helper (see ``scripts/app_compat/binarykits_zpl/README.md``).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -108,6 +111,7 @@ def _install_fake_run(
         return 0, "", ""
 
     monkeypatch.setattr("virtrig.printing.binarykits_backend._run_bounded", fake_run)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     return calls
 
 
@@ -120,6 +124,7 @@ def test_mocked_render_success_shell_false_timeout_and_cleanup(
     monkeypatch.setenv("http_proxy", "https://proxy.invalid")
     monkeypatch.setenv("HTTPS_PROXY", "https://proxy.invalid")
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     limits = SecurityLimits(max_render_seconds=3.5)
 
@@ -194,9 +199,10 @@ def test_missing_dotnet_is_actionable_and_never_calls_subprocess(
     assert calls == []
 
 
-def test_missing_helper_is_actionable(tmp_path: Path) -> None:
+def test_missing_helper_is_actionable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from virtrig.printing import MediaConfig
 
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     backend = BinaryKitsZplBackend(
         helper_path=tmp_path / "no-such-helper.dll",
         dotnet_executable="/fake/dotnet",
@@ -213,6 +219,54 @@ def test_missing_helper_is_actionable(tmp_path: Path) -> None:
     assert any(d.code == "BINARYKITS_HELPER_MISSING" for d in diags)
 
 
+def test_unrestored_project_is_not_discovered_or_marked_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
+    project_dir = tmp_path / "VirtrigBinaryKitsHelper"
+    project_dir.mkdir()
+    csproj = project_dir / "VirtrigBinaryKitsHelper.csproj"
+    csproj.write_text("<Project />", encoding="utf-8")
+
+    # Default discovery must only accept built DLLs, never an unbuilt .csproj.
+    monkeypatch.setattr(bk_mod, "_repo_helper_dir", lambda: project_dir)
+    default_backend = BinaryKitsZplBackend(dotnet_executable="/fake/dotnet")
+    assert default_backend._resolve_helper() is None
+    assert not default_backend.is_available()
+
+    # Even an explicit .csproj path must require obj/project.assets.json so
+    # dotnet run --no-restore cannot fail with NETSDK1004 on a fresh checkout.
+    explicit_backend = BinaryKitsZplBackend(helper_path=csproj, dotnet_executable="/fake/dotnet")
+    assert not explicit_backend.is_available()
+    reason = explicit_backend.unavailable_reason()
+    assert reason is not None and "project.assets.json" in reason
+
+    assets = project_dir / "obj" / "project.assets.json"
+    assets.parent.mkdir(parents=True)
+    assets.write_text("{}", encoding="utf-8")
+    assert explicit_backend.is_available()
+
+
+def test_unsupported_platform_reports_unavailable_and_blocks_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from virtrig.printing import MediaConfig
+
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: False)
+    backend = _fake_backend(tmp_path)
+    assert not backend.is_available()
+    reason = backend.unavailable_reason()
+    assert reason is not None and "posix" in reason.lower()
+
+    pages, diags, comp, _ = backend.render(SIMPLE_ZPL, MediaConfig.preset("50x70", dpmm=8.0))
+    assert pages == []
+    assert comp == RenderCompleteness.FAILED
+    assert any(d.code == "BINARYKITS_UNSUPPORTED_PLATFORM" for d in diags)
+
+    with pytest.raises(BinaryKitsUnavailableError, match="POSIX"):
+        bk_mod._run_bounded([sys.executable, "-c", "pass"], env=dict(os.environ), timeout=5.0)
+
+
 def test_max_job_bytes_precheck_never_calls_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -220,6 +274,7 @@ def test_max_job_bytes_precheck_never_calls_subprocess(
 
     calls = _install_fake_run(monkeypatch)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     limits = SecurityLimits(max_job_bytes=2048)
     oversized = b"^XA" + b"A" * 4096 + b"^XZ"
@@ -238,6 +293,7 @@ def test_max_pixels_enforced_after_subprocess(
 
     _install_fake_run(monkeypatch, huge=True)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
 
     pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media)
@@ -253,6 +309,7 @@ def test_helper_timeout_uses_limits_max_render_seconds(
 
     calls = _install_fake_run(monkeypatch, raise_timeout=True)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     limits = SecurityLimits(max_render_seconds=2.5)
 
@@ -270,6 +327,7 @@ def test_helper_nonzero_exit_bounds_stderr_excerpt(
 
     _install_fake_run(monkeypatch, fail_rc=3, stderr="E" * 50_000)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
 
     pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media)
@@ -281,14 +339,18 @@ def test_helper_nonzero_exit_bounds_stderr_excerpt(
     assert "truncated" in helper_diags[0].message
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shell helper")
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess containment")
 def test_pipe_capture_bounded_while_draining_both_streams(tmp_path: Path) -> None:
-    """The maintainer's repro: 65,536 chars on each stream then exit 1."""
+    """The maintainer's repro: 65,536 chars on each stream then exit 1 (no coreutils dependency)."""
     from virtrig.printing import MediaConfig
 
     helper = tmp_path / "noisy-helper"
     helper.write_text(
-        "#!/bin/sh\n/usr/bin/printf '%065536d' 1\n/usr/bin/printf '%065536d' 2 >&2\nexit 1\n",
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "sys.stdout.write('1' * 65536)\n"
+        "sys.stderr.write('2' * 65536)\n"
+        "sys.exit(1)\n",
         encoding="utf-8",
     )
     helper.chmod(0o755)
@@ -357,6 +419,7 @@ def test_output_symlinks_are_rejected(tmp_path: Path, monkeypatch: pytest.Monkey
         return fake_run
 
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     for kind in ("manifest", "png", "pdf"):
         monkeypatch.setattr(bk_mod, "_run_bounded", run_with(kind))
@@ -385,6 +448,7 @@ def test_output_byte_caps_enforced_before_loading(
     media = MediaConfig(name="tiny", width_mm=10.0, height_mm=10.0, dpmm=8.0)
     limits = SecurityLimits(max_pixels=10_000, max_total_pixels_per_job=12_800)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
 
     def run_with(png_sizes: list[int], pdf_size: int = 0) -> Any:
         def fake_run(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
@@ -435,12 +499,26 @@ def test_child_environment_is_minimal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VIRTRIG_SYNTHETIC_SECRET", "must-not-leak")
     monkeypatch.setenv("http_proxy", "http://proxy.invalid")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/evil-libs")
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/tmp/evil-libs")
+    monkeypatch.setenv("DYLD_FALLBACK_LIBRARY_PATH", "/tmp/evil-libs")
 
     env = bk_mod._clean_subprocess_env()
 
     assert "VIRTRIG_SYNTHETIC_SECRET" not in env
-    assert not any(k.lower() in ("http_proxy", "https_proxy") for k in env)
+    assert not any(
+        k.lower()
+        in (
+            "http_proxy",
+            "https_proxy",
+            "ld_library_path",
+            "dyld_library_path",
+            "dyld_fallback_library_path",
+        )
+        for k in env
+    )
     assert env["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"
+    assert int(env["DOTNET_GCHeapHardLimit"], 16) >= 64 * 1024 * 1024
 
 
 def test_preflight_rejects_canvas_before_subprocess(
@@ -450,6 +528,7 @@ def test_preflight_rejects_canvas_before_subprocess(
 
     calls = _install_fake_run(monkeypatch)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     limits = SecurityLimits(max_pixels=10_000)
 
@@ -470,6 +549,7 @@ def test_preflight_rejects_page_limit_before_subprocess(
 
     calls = _install_fake_run(monkeypatch)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
     limits = SecurityLimits(max_pages_per_job=1)
 
@@ -494,9 +574,13 @@ def test_budget_arguments_are_passed_to_helper(
     backend.render(SIMPLE_ZPL, media, limits=limits)
 
     cmd = calls[0][0]
+    assert cmd[cmd.index("--max-input-bytes") + 1] == str(limits.max_job_bytes)
     assert cmd[cmd.index("--max-pages") + 1] == "2"
     assert cmd[cmd.index("--max-pixels") + 1] == "10000"
     assert cmd[cmd.index("--max-total-pixels") + 1] == "20000"
+    assert cmd[cmd.index("--max-width-px") + 1] == "80"
+    assert cmd[cmd.index("--max-height-px") + 1] == "80"
+    assert cmd[cmd.index("--max-elements") + 1] == str(limits.max_elements_per_page)
     assert cmd[cmd.index("--max-output-bytes") + 1] == str(
         10_000 * 4 + bk_mod._MAX_PAGE_OVERHEAD_BYTES
     )
@@ -521,6 +605,7 @@ def test_run_bounded_keeps_exact_limit_and_truncates_one_over() -> None:
     assert "truncated" in stderr
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess containment")
 def test_run_bounded_terminates_and_reaps_on_timeout() -> None:
     started = time.monotonic()
 
@@ -534,41 +619,88 @@ def test_run_bounded_terminates_and_reaps_on_timeout() -> None:
     assert time.monotonic() - started < 10
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
-def test_run_bounded_kills_descendants_holding_pipes_on_timeout() -> None:
-    code = (
-        "import subprocess, sys, time; "
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
-        "time.sleep(30)"
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_pid_dead(pid: int, timeout: float = 2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while _pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return not _pid_alive(pid)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+@pytest.mark.parametrize("mode", ["timeout", "early_exit", "cancel"])
+def test_run_bounded_owns_and_reaps_process_tree_and_readers_on_all_exits(
+    tmp_path: Path, mode: str
+) -> None:
+    marker = tmp_path / f"child-{mode}.pid"
+    helper_code = (
+        "from pathlib import Path\n"
+        "import subprocess, sys, time\n"
+        "marker = Path(sys.argv[1])\n"
+        "child = 'import os, pathlib, time, sys; "
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(9)'\n"
+        "subprocess.Popen([sys.executable, '-I', '-c', child, str(marker)], "
+        "stdout=sys.stdout, stderr=sys.stderr)\n"
+        "if sys.argv[2] != 'early_exit':\n"
+        "    time.sleep(10)\n"
     )
+    threads_before = set(threading.enumerate())
+    parents: list[subprocess.Popen[bytes]] = []
+    real_wait = subprocess.Popen.wait
+
+    def barrier(proc: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        if not parents:
+            parents.append(proc)
+            deadline = time.monotonic() + 5.0
+            while not marker.exists() or not marker.stat().st_size:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("grandchild did not signal readiness")
+                time.sleep(0.01)
+            if mode == "cancel":
+                raise asyncio.CancelledError
+        return real_wait(proc, timeout=timeout)
+
     started = time.monotonic()
+    with patch.object(subprocess.Popen, "wait", barrier):
+        if mode == "early_exit":
+            rc, _, _ = bk_mod._run_bounded(
+                [sys.executable, "-I", "-c", helper_code, str(marker), mode],
+                env=bk_mod._clean_subprocess_env(),
+                timeout=5.0,
+            )
+            assert rc == 0
+        elif mode == "timeout":
+            with pytest.raises(subprocess.TimeoutExpired):
+                bk_mod._run_bounded(
+                    [sys.executable, "-I", "-c", helper_code, str(marker), mode],
+                    env=bk_mod._clean_subprocess_env(),
+                    timeout=0.3,
+                )
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                bk_mod._run_bounded(
+                    [sys.executable, "-I", "-c", helper_code, str(marker), mode],
+                    env=bk_mod._clean_subprocess_env(),
+                    timeout=5.0,
+                )
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        bk_mod._run_bounded(
-            [sys.executable, "-c", code],
-            env=dict(os.environ),
-            timeout=0.2,
-        )
-
-    assert time.monotonic() - started < 10
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
-def test_run_bounded_does_not_wait_for_descendants_after_exit() -> None:
-    code = (
-        "import subprocess, sys; "
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)'])"
-    )
-    started = time.monotonic()
-
-    returncode, _, _ = bk_mod._run_bounded(
-        [sys.executable, "-c", code],
-        env=dict(os.environ),
-        timeout=60,
-    )
-
-    assert returncode == 0
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 5.0
+    assert parents and parents[0].poll() is not None
+    child_pid = int(marker.read_text(encoding="utf-8"))
+    assert _wait_pid_dead(child_pid), f"grandchild {child_pid} survived {mode}"
+    extra_threads = set(threading.enumerate()) - threads_before
+    assert not extra_threads, f"reader threads leaked on {mode}: {extra_threads}"
+    assert parents[0].stdout is not None and parents[0].stdout.closed
+    assert parents[0].stderr is not None and parents[0].stderr.closed
 
 
 def test_dimension_mismatch_is_honest_partial(
@@ -578,6 +710,7 @@ def test_dimension_mismatch_is_honest_partial(
 
     _install_fake_run(monkeypatch, width_delta=2)
     backend = _fake_backend(tmp_path)
+    monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     media = MediaConfig.preset("50x70", dpmm=8.0)
 
     pages, diags, comp, _ = backend.render(SIMPLE_ZPL, media)
@@ -633,6 +766,14 @@ def test_synthetic_labels_decode_on_pillow_at_8_and_12_dpmm() -> None:
         assert not res.errors
 
 
+_LIVE = os.environ.get("VIRTRIG_BINARYKITS_LIVE") == "1"
+
+
+@pytest.mark.skipif(
+    not _LIVE,
+    reason="live BinaryKits helper test is opt-in: set VIRTRIG_BINARYKITS_LIVE=1 after "
+    "provisioning the pinned .NET helper",
+)
 def test_helper_enforces_budget_arguments_directly(tmp_path: Path) -> None:
     from virtrig.printing import MediaConfig
 
@@ -644,15 +785,14 @@ def test_helper_enforces_budget_arguments_directly(tmp_path: Path) -> None:
     dotnet = backend._resolve_dotnet() if backend._helper_requires_dotnet(helper) else None
 
     input_path = tmp_path / "input.zpl"
-    input_path.write_bytes(SIMPLE_ZPL * 2)
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
+    input_path.write_bytes(b"^XA^FO10,10^GB50,40,2^FS^XZ" * 2)
 
+    out_pages = tmp_path / "out-pages"
     command = backend._build_command(
         dotnet=dotnet,
         helper=helper,
         input_path=input_path,
-        output_dir=output_dir,
+        output_dir=out_pages,
         media=MediaConfig.preset("50x70", dpmm=8.0),
         include_pdf=False,
         limits=SecurityLimits(max_pages_per_job=1),
@@ -660,12 +800,14 @@ def test_helper_enforces_budget_arguments_directly(tmp_path: Path) -> None:
     proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 3
     assert "--max-pages" in proc.stderr
+    assert not (out_pages / "label-000.png").exists()
 
+    out_pixels = tmp_path / "out-pixels"
     command = backend._build_command(
         dotnet=dotnet,
         helper=helper,
         input_path=input_path,
-        output_dir=output_dir,
+        output_dir=out_pixels,
         media=MediaConfig.preset("50x70", dpmm=8.0),
         include_pdf=False,
         limits=SecurityLimits(max_pixels=10_000),
@@ -673,9 +815,47 @@ def test_helper_enforces_budget_arguments_directly(tmp_path: Path) -> None:
     proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 3
     assert "--max-pixels" in proc.stderr
+    assert not (out_pixels / "label-000.png").exists()
 
+    # Maintainer repro: 2 labels x 400x560 = 448,000 px > 447,999 must fail
+    # BEFORE drawing label-000.png.
+    out_total = tmp_path / "out-total"
+    command = backend._build_command(
+        dotnet=dotnet,
+        helper=helper,
+        input_path=input_path,
+        output_dir=out_total,
+        media=MediaConfig.preset("50x70", dpmm=8.0),
+        include_pdf=False,
+        limits=SecurityLimits(max_total_pixels_per_job=447_999),
+    )
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3
+    assert "--max-total-pixels" in proc.stderr
+    assert not (out_total / "label-000.png").exists()
 
-_LIVE = os.environ.get("VIRTRIG_BINARYKITS_LIVE") == "1"
+    # Maintainer repro: direct CLI invocation with 500x5 mm must be rejected
+    # even when total area (4000*40 = 160,000) fits --max-pixels 160000.
+    out_dims = tmp_path / "out-dims"
+    base_cmd = [dotnet or "", str(helper)] if helper.suffix == ".dll" else [str(helper)]
+    direct_cmd = [
+        *base_cmd,
+        "--input",
+        str(input_path),
+        "--output-dir",
+        str(out_dims),
+        "--width-mm",
+        "500",
+        "--height-mm",
+        "5",
+        "--dpmm",
+        "8",
+        "--max-pixels",
+        "160000",
+    ]
+    proc = subprocess.run(direct_cmd, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3
+    assert not (out_dims / "label-000.png").exists()
 
 
 @pytest.mark.skipif(

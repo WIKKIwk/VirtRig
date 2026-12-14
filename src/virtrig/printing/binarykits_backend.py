@@ -69,8 +69,11 @@ _READ_CHUNK_BYTES = 65536
 _DRAIN_JOIN_GRACE_SECONDS = 1.0
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_PAGE_OVERHEAD_BYTES = 1024 * 1024
+_DEFAULT_GC_HEAP_HARD_LIMIT_BYTES = 256 * 1024 * 1024
+_MAX_DIMENSION_PX = 16_384
 #: Minimal child environment: only variables needed to locate and run the
-#: helper. Everything else (proxies, tokens, unrelated caller state) is dropped.
+#: helper. Everything else (proxies, tokens, dynamic loader overrides, and
+#: unrelated caller state) is dropped.
 _CHILD_ENV_ALLOWLIST: frozenset[str] = frozenset(
     {
         "path",
@@ -98,9 +101,6 @@ _CHILD_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "dotnet_root(x86)",
         "dotnet_cli_home",
         "dotnet_bundle_extract_base_dir",
-        "ld_library_path",
-        "dyld_library_path",
-        "dyld_fallback_library_path",
         "nuget_packages",
         "xdg_cache_home",
         "xdg_config_home",
@@ -139,15 +139,16 @@ def _drain_stream(stream: Any, limit_bytes: int, sink: list[bytes]) -> int:
     """Drain ``stream`` to EOF keeping at most ``limit_bytes``; return total bytes read."""
     kept = 0
     total = 0
-    while True:
-        chunk = stream.read(_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        total += len(chunk)
-        if kept < limit_bytes:
-            take = chunk[: limit_bytes - kept]
-            sink.append(take)
-            kept += len(take)
+    with contextlib.suppress(OSError, ValueError):
+        while True:
+            chunk = stream.read(_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if kept < limit_bytes:
+                take = chunk[: limit_bytes - kept]
+                sink.append(take)
+                kept += len(take)
     return total
 
 
@@ -209,25 +210,35 @@ def _read_bounded_output(path: Path, root: Path, max_bytes: int) -> bytes:
     return data
 
 
-def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Kill the helper and descendants sharing its process group, then reap it."""
-    if os.name == "nt":
-        proc.kill()
-    else:
+def _platform_supported() -> bool:
+    """Return True on platforms with verified process-tree containment (POSIX)."""
+    return os.name == "posix"
+
+
+def _terminate_process_tree(proc: subprocess.Popen[bytes], pgid: int | None = None) -> None:
+    """Kill the helper and every descendant in its process group, then reap it."""
+    target_pgid = proc.pid if pgid is None else pgid
+    if os.name == "posix":
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
+            os.killpg(target_pgid, signal.SIGKILL)
+    if proc.poll() is None:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError):
+            proc.wait()
 
 
 def _join_drainers(threads: list[threading.Thread], deadline: float) -> None:
-    """Join drain threads within ``deadline``; abandon daemons holding escaped pipes.
-
-    A descendant that left the process group can keep a pipe open after the
-    helper is gone. The drainers are daemon threads with bounded buffers, so
-    abandoning them at the deadline is safer than blocking the caller forever.
-    """
+    """Join drain threads within ``deadline``."""
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
+
+
+def _close_pipes(proc: subprocess.Popen[bytes]) -> None:
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _run_bounded(
@@ -244,15 +255,26 @@ def _run_bounded(
     the first ``limit_bytes`` are retained while the rest is discarded. Both
     streams are drained concurrently so the child can never block on a full
     pipe, and the retained memory is bounded regardless of child output.
+
+    On all exits (normal return, early parent exit while descendants hold pipes,
+    timeout, or ``BaseException`` such as ``CancelledError``), the entire POSIX
+    process group is killed and reaped, reader threads are joined, and both
+    pipes are closed.
     """
+    if not _platform_supported():
+        raise BinaryKitsUnavailableError(
+            "BinaryKits.Zpl subprocess process-tree containment is currently verified on "
+            "POSIX (Linux/macOS) only."
+        )
     proc = subprocess.Popen(
         command,
         shell=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
-        start_new_session=os.name != "nt",
+        start_new_session=True,
     )
+    pgid = proc.pid
     assert proc.stdout is not None and proc.stderr is not None
     stdout_chunks: list[bytes] = []
     stderr_chunks: list[bytes] = []
@@ -269,11 +291,13 @@ def _run_bounded(
         thread.start()
     try:
         returncode = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _terminate_process_tree(proc)
-        _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
-        raise
-    _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
+    finally:
+        try:
+            _terminate_process_tree(proc, pgid)
+            _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
+        finally:
+            _close_pipes(proc)
+            _join_drainers(threads, time.monotonic() + _DRAIN_JOIN_GRACE_SECONDS)
     return (
         returncode,
         _captured_text(stdout_chunks, totals["stdout"]),
@@ -299,9 +323,13 @@ def _default_helper_candidates() -> tuple[Path, ...]:
     return (
         helper_dir / "bin" / "Release" / "net8.0" / f"{_HELPER_ASSEMBLY_NAME}.dll",
         helper_dir / "bin" / "Debug" / "net8.0" / f"{_HELPER_ASSEMBLY_NAME}.dll",
-        helper_dir / _HELPER_PROJECT_NAME,
-        helper_dir,
     )
+
+
+def _project_assets_ready(helper: Path) -> bool:
+    """Return True when a ``.csproj`` or project directory has restored NuGet assets."""
+    project_dir = helper if helper.is_dir() else helper.parent
+    return (project_dir / "obj" / "project.assets.json").is_file()
 
 
 def _png_dimensions(png_bytes: bytes) -> tuple[int, int] | None:
@@ -322,12 +350,17 @@ def _completeness(diagnostics: list[RenderDiagnostic], page_count: int) -> Rende
     return RenderCompleteness.COMPLETE
 
 
-def _clean_subprocess_env() -> dict[str, str]:
-    """Return a minimal child environment (no proxies or unrelated caller state)."""
+def _clean_subprocess_env(
+    *, gc_heap_hard_limit_bytes: int = _DEFAULT_GC_HEAP_HARD_LIMIT_BYTES
+) -> dict[str, str]:
+    """Return a minimal child environment with a CoreCLR GC heap ceiling."""
     clean = {k: v for k, v in os.environ.items() if k.lower() in _CHILD_ENV_ALLOWLIST}
     clean["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
     clean["DOTNET_NOLOGO"] = "1"
     clean["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1"
+    # CoreCLR parses DOTNET_GCHeapHardLimit as hexadecimal bytes; this puts a
+    # runtime-enforced ceiling on managed allocations inside Draw()/DrawPdf().
+    clean["DOTNET_GCHeapHardLimit"] = format(max(64 * 1024 * 1024, gc_heap_hard_limit_bytes), "x")
     return clean
 
 
@@ -381,6 +414,13 @@ class BinaryKitsZplBackend:
 
     def _unavailability(self) -> tuple[str, str] | None:
         """Return ``(diagnostic_code, actionable_message)`` or ``None`` when usable."""
+        if not _platform_supported():
+            return (
+                "BINARYKITS_UNSUPPORTED_PLATFORM",
+                "BinaryKits.Zpl subprocess process-tree containment is currently verified on "
+                "POSIX (Linux/macOS) only; the optional BinaryKits backend is unavailable on "
+                "this platform. The built-in PillowZplBackend works on all platforms.",
+            )
         helper = self._resolve_helper()
         if helper is None:
             configured = self._helper_path or os.environ.get(BINARYKITS_HELPER_ENV_VAR)
@@ -397,6 +437,14 @@ class BinaryKitsZplBackend:
                 f"BinaryKits.Zpl.Viewer {BINARYKITS_VIEWER_VERSION} may use the "
                 f"network once), or set {BINARYKITS_HELPER_ENV_VAR} to a built "
                 f"{_HELPER_ASSEMBLY_NAME}.dll / executable.",
+            )
+        if (helper.suffix == ".csproj" or helper.is_dir()) and not _project_assets_ready(helper):
+            return (
+                "BINARYKITS_HELPER_MISSING",
+                f"BinaryKits.Zpl project {helper!r} has not been restored/built yet "
+                "(missing obj/project.assets.json). Provision it explicitly with "
+                f"`dotnet build -c Release scripts/app_compat/binarykits_zpl/"
+                f"{_HELPER_ASSEMBLY_NAME}` before rendering.",
             )
         if self._helper_requires_dotnet(helper) and self._resolve_dotnet() is None:
             return (
@@ -438,6 +486,15 @@ class BinaryKitsZplBackend:
     ) -> list[str]:
         page_bytes = limits.max_pixels * 4 + _MAX_PAGE_OVERHEAD_BYTES
         total_bytes = limits.max_total_pixels_per_job * 4 + _MAX_MANIFEST_BYTES
+        rounded_dpmm = max(1, round(media.dots_per_mm))
+        max_width_px = min(
+            _MAX_DIMENSION_PX,
+            max(media.width_dots, round(media.effective_width_mm * rounded_dpmm)),
+        )
+        max_height_px = min(
+            _MAX_DIMENSION_PX,
+            max(media.height_dots, round(media.effective_height_mm * rounded_dpmm)),
+        )
         helper_args = [
             "--input",
             str(input_path),
@@ -449,12 +506,20 @@ class BinaryKitsZplBackend:
             str(media.effective_height_mm),
             "--dpmm",
             format(media.dots_per_mm, ".6g"),
+            "--max-input-bytes",
+            str(limits.max_job_bytes),
             "--max-pages",
             str(limits.max_pages_per_job),
             "--max-pixels",
             str(limits.max_pixels),
             "--max-total-pixels",
             str(limits.max_total_pixels_per_job),
+            "--max-width-px",
+            str(max_width_px),
+            "--max-height-px",
+            str(max_height_px),
+            "--max-elements",
+            str(limits.max_elements_per_page),
             "--max-output-bytes",
             str(page_bytes),
             "--max-total-output-bytes",
