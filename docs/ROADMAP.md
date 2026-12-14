@@ -225,16 +225,28 @@
 
 ---
 
-## 24. Next recommended steps
+## 24. Milestone 26 · Contributor integration and protocol fidelity
+
+- [x] Integrate [#26](https://github.com/WIKKIwk/VirtRig/pull/26) after live
+  Linux qualification and document how replay keys treat interface identity.
+- [x] Measure ZPL and ESC/POS responsiveness, correct final-item clipping and
+  pending byte accounting, and verify standard QR symbols independently.
+- [x] Qualify the printing proposals separately and together, reproduce the
+  community SVG findings and compare TCP bursts with plain socket controls.
+  See the [Milestone 26 audit](audits/M26_CONTRIBUTOR_INTEGRATION_AND_PROTOCOL_FIDELITY.md).
+
+## 25. Next recommended steps
 
 - [ ] **Make the third-party application tests reproducible.** Capture
   platform-specific dependency locks, review upstream advisory fixes and
   verify the same protocol scenarios in isolated, disposable environments.
   Keep the headless Home Assistant coverage distinct from full server tests.
-- [ ] **Decide whether to merge PR #26 at `c237b9d`.** Recheck any changed head.
-  Review revisions to [#33](https://github.com/WIKKIwk/VirtRig/pull/33),
-  [#34](https://github.com/WIKKIwk/VirtRig/pull/34) and
-  [#35](https://github.com/WIKKIwk/VirtRig/pull/35) when available.
+- [ ] **Decide on [#33](https://github.com/WIKKIwk/VirtRig/pull/33) independently.**
+  Recheck [#35](https://github.com/WIKKIwk/VirtRig/pull/35) after its protocol
+  and budget fixes. Keep [#34](https://github.com/WIKKIwk/VirtRig/pull/34)
+  separate until containment, licensing and dependency checks pass.
+- [ ] **Qualify the selected stable scope.** Test uniquely versioned wheel and
+  sdist artifacts, upgrades from 0.6.0, compatibility and release provenance.
 - [ ] **Preserve Modbus ownership.** Keep [issue #4](https://github.com/WIKKIwk/VirtRig/issues/4)
   with @yousseffaouzi and allow [draft #25](https://github.com/WIKKIwk/VirtRig/pull/25)
   to mature. The independent follow-up proposed to @kartikbhai23 on

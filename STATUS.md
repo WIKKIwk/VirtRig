@@ -2,11 +2,32 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-12
+> **Last updated:** 2026-12-14
 
 ---
 
 ## 1. Current state
+
+### Milestone 26 · Contributor integration and protocol fidelity
+
+[Qualification report](docs/audits/M26_CONTRIBUTOR_INTEGRATION_AND_PROTOCOL_FIDELITY.md)
+for [2d4c452](https://github.com/WIKKIwk/VirtRig/tree/2d4c4529f2e6139e3e7d1d7ba843e1475895a55b).
+
+- [#26](https://github.com/WIKKIwk/VirtRig/pull/26) is merged. Bounded candump
+  import and live Classical CAN and CAN FD replay passed on Linux.
+  [#16](https://github.com/WIKKIwk/VirtRig/issues/16) is complete.
+- ZPL and ESC/POS rendering now leaves the event loop available. Regression
+  tests cover cancellation, stock, buffer accounting and final receipt clipping.
+  [CI](https://github.com/WIKKIwk/VirtRig/actions/runs/49221891684) passed all
+  16 jobs. [Three external clients](https://github.com/WIKKIwk/VirtRig/actions/runs/49221932113)
+  passed three times each against the checkout wheel.
+- [#33](https://github.com/WIKKIwk/VirtRig/pull/33#pullrequestreview-6325516961)
+  is approved and awaits a merge decision.
+  [#34](https://github.com/WIKKIwk/VirtRig/pull/34) and
+  [#35](https://github.com/WIKKIwk/VirtRig/pull/35) still need changes.
+  The optional reference renderer is independent of the other proposals.
+- Stable remains 0.6.0. The checkout shares its version string with the
+  published RC2 but contains subsequent work. Stable 0.7.0 is pending.
 
 ### Milestone 25 · Simulation lifecycle and contributor qualification
 
@@ -28,14 +49,9 @@ Neither published build contains these changes.
   locked Python package versions, including seven core packages. It also
   separates workflow pins, license notices and external client findings.
   The affected pytest version was in development tooling.
-- [PR #26](https://github.com/WIKKIwk/VirtRig/pull/26#pullrequestreview-6314644562)
-  passed [live Linux CAN replay](https://github.com/WIKKIwk/VirtRig/actions/runs/49026621035)
-  and is approved pending a separate merge decision. [#33](https://github.com/WIKKIwk/VirtRig/pull/33#pullrequestreview-6314575288),
-  [#34](https://github.com/WIKKIwk/VirtRig/pull/34#pullrequestreview-6315661302)
-  and [#35](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6315662744)
-  have requested changes. The [issue #30 discussion](https://github.com/WIKKIwk/VirtRig/issues/30#issuecomment-7657237463)
-  offers independent work. All six external PRs remain open. Issue #4 stays
-  assigned to @yousseffaouzi, whose PR #25 is a draft.
+- The initial contributor reviews and the [issue #30 discussion](https://github.com/WIKKIwk/VirtRig/issues/30#issuecomment-7657237463)
+  established the scope of the follow-up. Issue #4 remains assigned to
+  @yousseffaouzi, whose PR #25 is a draft.
 
 ### Published versions and earlier milestones
 
