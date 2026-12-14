@@ -99,6 +99,11 @@ both ID lists (repeat each option as needed). IDs are hexadecimal, with or witho
   must match the byte length of `hex_pattern`. Masking can invalidate checksums or
   collapse requests differing only in masked bytes into one `exact_hex` key. Replay
   matches the masked bytes, not the original secret.
+- The importer pairs requests and replies separately on each interface.
+  During replay, `exact_hex` uses the packed request bytes alone. Identical
+  requests on `vcan0` and `vcan1` therefore share a key, even if masking
+  made them identical. Use separate traces when the reply depends on the
+  interface. [Clarification suggested by @exitliqllm](https://github.com/WIKKIwk/VirtRig/pull/26#issuecomment-7657482149).
 
 ---
 
