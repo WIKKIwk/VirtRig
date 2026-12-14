@@ -94,13 +94,7 @@ Reference the [TSC programming manual](https://fs.tscprinters.com/en/dl/1/2541),
 [Community finding](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6320451250) by @exitliqllm. Render with zero margins and origin, enable SVG and threshold independent resvg output at 128 on white.
 
 ```python
-data = (
-    b"SIZE 80 dot,48 dot\n"
-    b"DIRECTION 1,1\n"
-    b"CLS\n"
-    b"BOX 5,7,16,16,1\n"
-    b"PRINT 1,1\n"
-)
+data = b"SIZE 80 dot,48 dot\nDIRECTION 1,1\nCLS\nBOX 5,7,16,16,1\nPRINT 1,1\n"
 ```
 
 | Revision and mirror | PNG | SVG ink | Element |
