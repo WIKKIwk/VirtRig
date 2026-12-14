@@ -255,7 +255,7 @@ class TestTsplRendering:
         bb_n = _scan_ink_bbox(p_norm[0].png_bytes)
         bb_r = _scan_ink_bbox(p_rot[0].png_bytes)
         assert bb_n is not None and bb_r is not None
-        assert bb_n != bb_r  # DIRECTION 0 adds a 90-degree field rotation
+        assert bb_n != bb_r  # DIRECTION 0 rotates the label origin by 180 degrees
 
     def test_direction_mirror_aligns_png_svg_and_element_boxes(self) -> None:
         media = MediaConfig(
@@ -466,8 +466,8 @@ def test_tspl_size_dot_units_stay_exact_pixels_at_both_pitches(dpmm: float) -> N
 
     from PIL import Image, ImageOps
 
+    from virtrig.printing import MediaConfig
     from virtrig.printing.backends import PillowTsplBackend
-    from virtrig.printing.models import MediaConfig
 
     raw = b"SIZE 80 dot,48 dot\nCLS\nPRINT 1,1\n"
     parsed = parse_tspl(raw)
@@ -491,8 +491,8 @@ def test_tspl_size_dot_units_stay_exact_pixels_at_both_pitches(dpmm: float) -> N
 @pytest.mark.parametrize("dpmm", [8.0, 12.0])
 def test_tspl_gap_english_and_dot_operands_at_both_pitches(dpmm: float) -> None:
     """GAP bare operands are inches; GAP dot operands stay in dots and resolve by pitch."""
+    from virtrig.printing import MediaConfig
     from virtrig.printing.backends import PillowTsplBackend
-    from virtrig.printing.models import MediaConfig
 
     raw_in = b"SIZE 50 mm,30 mm\nCLS\nGAP 0.12,0.05\nPRINT 1,1\n"
     parsed_in = parse_tspl(raw_in)
@@ -527,8 +527,8 @@ def test_tspl_bline_records_sensing_metadata_without_drawing_ink(dpmm: float) ->
 
     from PIL import Image, ImageOps
 
+    from virtrig.printing import MediaConfig
     from virtrig.printing.backends import PillowTsplBackend
-    from virtrig.printing.models import MediaConfig
 
     raw_mm = b"SIZE 50 mm,30 mm\nCLS\nBLINE 3 mm,2 mm\nPRINT 1,1\n"
     parsed_mm = parse_tspl(raw_mm)
@@ -578,3 +578,303 @@ def test_tspl_bline_records_sensing_metadata_without_drawing_ink(dpmm: float) ->
 def test_tspl_media_commands_diagnose_unsupported_or_malformed_forms(bad_cmd: bytes) -> None:
     parsed = parse_tspl(bad_cmd)
     assert any(d.code == "UNSUPPORTED_COMMAND" for d in parsed.diagnostics), parsed.diagnostics
+
+
+class TestTsplMaintainerRequirements:
+    """Regression suite covering persistent media, orientation, framing, quantities, and bounds."""
+
+    def test_direction_0_rotates_origin_180_and_invalid_direction_diagnosed(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image, ImageOps
+
+        from virtrig.printing import MediaConfig
+        from virtrig.printing.backends import PillowTsplBackend
+
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+        backend = PillowTsplBackend()
+
+        raw_d1 = b"DIRECTION 1\nREFERENCE 10,20\nCLS\nBAR 5,7,11,9\nPRINT 1,1\n"
+        raw_d0 = b"DIRECTION 0\nREFERENCE 10,20\nCLS\nBAR 5,7,11,9\nPRINT 1,1\n"
+
+        p1, d1, _, _ = backend.render(raw_d1, media, include_svg=True)
+        p0, d0, _, _ = backend.render(raw_d0, media, include_svg=True)
+        assert not d1 and not d0
+
+        bb1 = ImageOps.invert(Image.open(BytesIO(p1[0].png_bytes)).convert("L")).getbbox()
+        bb0 = ImageOps.invert(Image.open(BytesIO(p0[0].png_bytes)).convert("L")).getbbox()
+        assert bb1 == (15, 27, 26, 36)
+        assert p1[0].element_boxes == (("bar", (15, 27, 26, 36)),)
+        assert bb0 == (400 - 26, 560 - 36, 400 - 15, 560 - 27)
+        assert p0[0].element_boxes == (("bar", (374, 524, 385, 533)),)
+
+        for bad in (b"DIRECTION 3\nCLS\nPRINT 1,1\n", b"DIRECTION 1.5\nCLS\nPRINT 1,1\n"):
+            parsed = parse_tspl(bad)
+            assert any(d.command == "DIRECTION" for d in parsed.diagnostics)
+
+    def test_text_rotation_and_independent_xy_multipliers(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image, ImageOps
+
+        from virtrig.printing import MediaConfig
+        from virtrig.printing.backends import PillowTsplBackend
+
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+        backend = PillowTsplBackend()
+
+        p_rot, d_rot, _, _ = backend.render(
+            b'CLS\nTEXT 160,240,"3",90,1,1,"WIDE"\nPRINT 1,1\n', media
+        )
+        assert not d_rot
+        bb_rot = ImageOps.invert(Image.open(BytesIO(p_rot[0].png_bytes)).convert("L")).getbbox()
+        assert bb_rot is not None
+        assert (bb_rot[3] - bb_rot[1]) > (bb_rot[2] - bb_rot[0])
+
+        p_12, d_12, _, _ = backend.render(b'CLS\nTEXT 20,20,"3",0,1,2,"WIDE"\nPRINT 1,1\n', media)
+        p_21, d_21, _, _ = backend.render(b'CLS\nTEXT 20,20,"3",0,2,1,"WIDE"\nPRINT 1,1\n', media)
+        assert not d_12 and not d_21
+        bb_12 = ImageOps.invert(Image.open(BytesIO(p_12[0].png_bytes)).convert("L")).getbbox()
+        bb_21 = ImageOps.invert(Image.open(BytesIO(p_21[0].png_bytes)).convert("L")).getbbox()
+        assert bb_12 is not None and bb_21 is not None
+        assert bb_12 != bb_21
+        assert (bb_21[2] - bb_21[0]) > (bb_12[2] - bb_12[0])
+        assert (bb_12[3] - bb_12[1]) > (bb_21[3] - bb_21[1])
+
+    def test_barcode_and_qr_degree_rotations_and_hri_zero(self) -> None:
+        from io import BytesIO
+
+        import zxingcpp
+        from PIL import Image, ImageOps
+
+        from virtrig.printing import MediaConfig
+        from virtrig.printing.backends import PillowTsplBackend
+
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+        backend = PillowTsplBackend()
+
+        for deg in (0, 90, 180, 270):
+            bc_raw = f'CLS\nBARCODE 160,240,"128",40,0,{deg},2,2,"ABC"\nPRINT 1,1\n'.encode()
+            p_bc, d_bc, _, _ = backend.render(bc_raw, media)
+            assert not d_bc
+            bc_img = Image.open(BytesIO(p_bc[0].png_bytes)).convert("L")
+            res_bc = zxingcpp.read_barcodes(bc_img)
+            assert len(res_bc) == 1
+            assert res_bc[0].text == "ABC"
+            assert (res_bc[0].rotation % 360) == deg
+
+            qr_raw = f'CLS\nQRCODE 160,240,M,3,A,{deg},"A"\nPRINT 1,1\n'.encode()
+            p_qr, d_qr, _, _ = backend.render(qr_raw, media)
+            assert not d_qr
+            qr_img = Image.open(BytesIO(p_qr[0].png_bytes)).convert("L")
+            res_qr = zxingcpp.read_barcodes(qr_img)
+            assert len(res_qr) == 1
+            assert res_qr[0].text == "A"
+            assert (res_qr[0].rotation % 360) == deg
+
+        p_h0, _, _, _ = backend.render(
+            b'CLS\nBARCODE 40,40,"128",40,0,0,2,2,"ABC"\nPRINT 1,1\n', media
+        )
+        p_h1, _, _, _ = backend.render(
+            b'CLS\nBARCODE 40,40,"128",40,1,0,2,2,"ABC"\nPRINT 1,1\n', media
+        )
+        bb0 = ImageOps.invert(Image.open(BytesIO(p_h0[0].png_bytes)).convert("L")).getbbox()
+        bb1 = ImageOps.invert(Image.open(BytesIO(p_h1[0].png_bytes)).convert("L")).getbbox()
+        assert bb0 is not None and bb1 is not None
+        assert (bb0[3] - bb0[1]) == 40
+        assert (bb1[3] - bb1[1]) > 40
+
+    def test_binary_bitmap_one_byte_chunks_embedded_newlines_and_short_data(self) -> None:
+        import asyncio
+        from io import BytesIO
+
+        from PIL import Image, ImageOps
+
+        from virtrig.printing.adapters import TsplPrinterAdapter
+        from virtrig.state import DeviceStateStore
+        from virtrig.transport.base import ConnectionContext
+
+        for payload in (b"\x80\x01", b"\n\x01", b"\r\n"):
+            stream = b"CLS\nBITMAP 4,6,1,2,0," + payload + b"\r\nPRINT 1,1\r\n"
+            adapter = TsplPrinterAdapter({"media_preset": "50x70", "dpmm": 8.0})
+            store = DeviceStateStore("tspl-bmp")
+            ctx = ConnectionContext(
+                device_id="tspl-test", peer_address="127.0.0.1:9100", connection_id="c1"
+            )
+
+            async def _feed(
+                raw: bytes, ad: TsplPrinterAdapter, st: DeviceStateStore, c: ConnectionContext
+            ) -> None:
+                for i in range(len(raw)):
+                    await ad.handle_frame(raw[i : i + 1], st, c)
+
+            asyncio.run(_feed(stream, adapter, store, ctx))
+            jobs = adapter.store.list_jobs()
+            assert len(jobs) == 1
+            assert not jobs[0].diagnostics
+            assert len(jobs[0].pages) == 1
+            bb = ImageOps.invert(
+                Image.open(BytesIO(jobs[0].pages[0].png_bytes)).convert("L")
+            ).getbbox()
+            assert bb is not None
+
+        short_parsed = parse_tspl(b"BITMAP 4,6,1,2,0,\x80")
+        assert any(d.code == "MALFORMED_BITMAP" for d in short_parsed.diagnostics)
+
+        adapter2 = TsplPrinterAdapter({"media_preset": "50x70", "dpmm": 8.0})
+        store2 = DeviceStateStore("tspl-term")
+        ctx2 = ConnectionContext(
+            device_id="tspl-test", peer_address="127.0.0.1:9101", connection_id="c2"
+        )
+        asyncio.run(adapter2.handle_frame(b"BAR 1,1,3,3\nPRINTER\nENDLESS\n", store2, ctx2))
+        assert adapter2.store.list_jobs() == []
+
+    def test_print_quantities_validation_and_label_decrement(self) -> None:
+        import asyncio
+
+        from virtrig.printing import MediaConfig, SecurityLimits
+        from virtrig.printing.adapters import TsplPrinterAdapter
+        from virtrig.printing.backends import PillowTsplBackend
+        from virtrig.state import DeviceStateStore
+        from virtrig.transport.base import ConnectionContext
+
+        adapter = TsplPrinterAdapter(
+            {"media_preset": "50x70", "dpmm": 8.0, "media_remaining_labels": 10}
+        )
+        store = DeviceStateStore("tspl-qty")
+        ctx = ConnectionContext(
+            device_id="tspl-test", peer_address="127.0.0.1:9100", connection_id="c1"
+        )
+        asyncio.run(adapter.handle_frame(b"CLS\nBAR 5,5,10,10\nPRINT 2,3\n", store, ctx))
+        jobs = adapter.store.list_jobs()
+        assert len(jobs) == 1
+        assert jobs[0].copies == 6
+        assert adapter.printer_state.media_remaining_labels == 4
+
+        limits = SecurityLimits(max_copies_per_job=6)
+        backend = PillowTsplBackend()
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+
+        p7, d7, _, c7 = backend.render(b"CLS\nBAR 5,5,10,10\nPRINT 7,1\n", media, limits=limits)
+        assert len(p7) == 1 and c7 == 6
+        assert any(d.code == "COPIES_CLAMPED" for d in d7)
+
+        for bad_print in (b"PRINT 0\n", b"PRINT 1,0\n", b"PRINT a,b\n"):
+            p_bad, d_bad, _, _ = backend.render(
+                b"CLS\nBAR 5,5,10,10\n" + bad_print, media, limits=limits
+            )
+            assert p_bad == []
+            assert any(d.code == "INVALID_PRINT_QUANTITY" for d in d_bad)
+
+    def test_tcp_persistent_size_and_media_alignment(self) -> None:
+        import asyncio
+
+        from virtrig.printing.adapters import TsplPrinterAdapter
+        from virtrig.state import DeviceStateStore
+        from virtrig.transport.base import ConnectionContext
+
+        adapter = TsplPrinterAdapter({"media_preset": "50x70", "dpmm": 8.0})
+        store = DeviceStateStore("tspl-persist")
+        ctx = ConnectionContext(
+            device_id="tspl-test", peer_address="127.0.0.1:9100", connection_id="c1"
+        )
+
+        async def _run() -> None:
+            await adapter.handle_frame(
+                b"SIZE 40 mm,30 mm\nCLS\nBAR 5,5,10,10\nPRINT 1,1\n", store, ctx
+            )
+            await adapter.handle_frame(b"CLS\nBAR 5,5,10,10\nPRINT 1,1\n", store, ctx)
+
+        asyncio.run(_run())
+        jobs = adapter.store.list_jobs()
+        assert len(jobs) == 2
+        assert (jobs[0].pages[0].width_px, jobs[0].pages[0].height_px) == (320, 240)
+        assert (jobs[0].media.width_mm, jobs[0].media.height_mm) == (40.0, 30.0)
+        assert (jobs[1].pages[0].width_px, jobs[1].pages[0].height_px) == (320, 240)
+        assert (jobs[1].media.width_mm, jobs[1].media.height_mm) == (40.0, 30.0)
+
+    def test_pending_bytes_overflow_recovery_caps_and_prealloc_check(self) -> None:
+        import asyncio
+        from unittest.mock import patch
+
+        from PIL import Image
+
+        from virtrig.printing import MediaConfig, SecurityLimits
+        from virtrig.printing.adapters import TsplPrinterAdapter
+        from virtrig.printing.backends import PillowTsplBackend
+        from virtrig.state import DeviceStateStore
+        from virtrig.transport.base import ConnectionContext
+
+        adapter = TsplPrinterAdapter(
+            {"media_preset": "50x70", "dpmm": 8.0, "limits": SecurityLimits(max_job_bytes=1024)}
+        )
+        store = DeviceStateStore("tspl-buf")
+        ctx = ConnectionContext(
+            device_id="tspl-test", peer_address="127.0.0.1:9100", connection_id="c1"
+        )
+
+        async def _flood_cls() -> None:
+            await adapter.handle_frame(b"CLS\n", store, ctx)
+            assert adapter.printer_state.buffer_used_bytes >= 4
+            for _ in range(299):
+                await adapter.handle_frame(b"CLS\n", store, ctx)
+
+        asyncio.run(_flood_cls())
+        assert adapter.printer_state.jobs_failed >= 1
+        assert adapter.printer_state.buffer_used_bytes < 1024
+
+        adapter2 = TsplPrinterAdapter(
+            {"media_preset": "50x70", "dpmm": 8.0, "limits": SecurityLimits(max_job_bytes=1024)}
+        )
+        store2 = DeviceStateStore("tspl-ovf")
+        ctx2 = ConnectionContext(
+            device_id="tspl-test", peer_address="127.0.0.1:9101", connection_id="c2"
+        )
+
+        async def _overflow_and_recover() -> None:
+            await adapter2.handle_frame(b"BAR 1,1,10,10\n", store2, ctx2)
+            await adapter2.handle_frame(b"X" * 1025, store2, ctx2)
+            await adapter2.handle_frame(
+                b'CLS\nTEXT 10,10,"3",0,1,1,"CLEAN"\nPRINT 1,1\n', store2, ctx2
+            )
+
+        asyncio.run(_overflow_and_recover())
+        jobs = adapter2.store.list_jobs()
+        assert len(jobs) == 1
+        assert jobs[0].completeness.value == "complete"
+        assert all(kind != "bar" for kind, _ in jobs[0].pages[0].element_boxes)
+        assert not any(d.code == "PRINTER_BLOCKED" for d in jobs[0].diagnostics)
+
+        backend = PillowTsplBackend()
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+        three_pages = b"BAR 1,1,5,5\nPRINT 1,1\n" * 3
+        p_cap, d_cap, _, _ = backend.render(
+            three_pages, media, limits=SecurityLimits(max_pages_per_job=1)
+        )
+        assert len(p_cap) == 1
+        assert any(d.code == "MAX_PAGES_EXCEEDED" for d in d_cap)
+
+        eleven_bars = b"CLS\n" + (b"BAR 1,1,5,5\n" * 11) + b"PRINT 1,1\n"
+        p_el, d_el, _, _ = backend.render(
+            eleven_bars, media, limits=SecurityLimits(max_elements_per_page=10)
+        )
+        assert len(p_el) == 1
+        assert len(p_el[0].element_boxes) == 10
+        assert any(d.code == "MAX_ELEMENTS_EXCEEDED" for d in d_el)
+
+        real_new = Image.new
+        allocs: list[tuple[int, int]] = []
+
+        def _spy_new(mode: str, size: tuple[int, int], color: object = 0) -> Image.Image:
+            allocs.append(size)
+            return real_new(mode, size, color)  # type: ignore[arg-type]
+
+        with patch.object(Image, "new", side_effect=_spy_new):
+            p_alloc, d_alloc, _, _ = backend.render(
+                b"SIZE 10 mm,10 mm\nCLS\nBAR 1,1,100,101\nPRINT 1,1\n",
+                media,
+                limits=SecurityLimits(max_pixels=10_000),
+            )
+        assert len(p_alloc) == 1
+        assert any(d.code == "RASTER_TOO_LARGE" for d in d_alloc)
+        assert all(w * h <= 10_000 for w, h in allocs), f"Oversized allocation: {allocs}"

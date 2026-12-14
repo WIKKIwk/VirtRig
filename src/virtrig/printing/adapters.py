@@ -26,9 +26,15 @@ from virtrig.printing.models import (
     PrintJob,
     RenderCompleteness,
     RenderDiagnostic,
+    RenderedPage,
     SecurityLimits,
 )
 from virtrig.printing.store import PrintJobStore
+from virtrig.printing.tspl_parser import (
+    TsplParserState,
+    extract_next_tspl_command,
+    is_tspl_terminator,
+)
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
@@ -168,6 +174,17 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
         if last_job_id is not None:
             state.set("last_job_id", last_job_id, source=self.protocol_name)
 
+    def _render_with_backend(
+        self, raw_bytes: bytes
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        return self.backend.render(
+            raw_bytes,
+            self.media,
+            limits=self.limits,
+            include_pdf=self.include_pdf,
+            include_svg=self.include_svg,
+        )
+
     def _ingest_and_render_job(
         self,
         raw_bytes: bytes,
@@ -218,13 +235,7 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
 
         self.printer_state.status = PrinterStatus.PRINTING
         t0 = time.monotonic()
-        pages, diagnostics, completeness, copies = self.backend.render(
-            raw_bytes,
-            self.media,
-            limits=self.limits,
-            include_pdf=self.include_pdf,
-            include_svg=self.include_svg,
-        )
+        pages, diagnostics, completeness, copies = self._render_with_backend(raw_bytes)
         duration_ms = (time.monotonic() - t0) * 1000.0
 
         if interrupted:
@@ -481,12 +492,7 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
 
 
 class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
-    """Stateful TSPL / TSPL2 virtual label printer adapter with local rendering.
-
-    Jobs are accumulated line by line and rendered on a ``PRINT`` / ``END``
-    terminator, or on client disconnect (interrupted). Integrates with the
-    shared fault lifecycle (``MEDIA_OUT``, ``COVER_OPEN``, ``PAPER_JAM``, ...).
-    """
+    """Stateful TSPL / TSPL2 virtual label printer adapter with local rendering."""
 
     protocol_name = "tspl_printer"
     default_media_preset = "50x70"
@@ -495,7 +501,68 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
         opts = dict(options or {})
         backend: RenderBackend = opts.get("backend") or PillowTsplBackend()
         super().__init__(opts, backend=backend)
-        self._pending_lines: dict[str, list[bytes]] = {}
+        self._pending_jobs: dict[str, bytearray] = {}
+        self._tspl_state = TsplParserState()
+
+    def _total_buffered_bytes(self) -> int:
+        return sum(len(b) for b in self._buffers.values()) + sum(
+            len(p) for p in self._pending_jobs.values()
+        )
+
+    async def on_stop(self, state: DeviceStateStore) -> None:
+        self._pending_jobs.clear()
+        await super().on_stop(state)
+
+    def _sync_media_from_tspl_state(self, new_state: TsplParserState) -> None:
+        self._tspl_state = new_state.clone()
+        width_mm: float | None = None
+        height_mm: float | None = None
+        if new_state.width_dots is not None and new_state.height_dots is not None:
+            width_mm = round(self.media.dots_to_mm(new_state.width_dots), 4)
+            height_mm = round(self.media.dots_to_mm(new_state.height_dots), 4)
+        elif new_state.width_mm is not None and new_state.height_mm is not None:
+            width_mm = new_state.width_mm
+            height_mm = new_state.height_mm
+
+        updates: dict[str, Any] = {}
+        if width_mm is not None and height_mm is not None:
+            updates["width_mm"] = width_mm
+            updates["height_mm"] = height_mm
+            updates["name"] = f"tspl-{width_mm:g}x{height_mm:g}"
+        resolved_gap = (
+            round(new_state.gap_dots / self.media.dots_per_mm, 4)
+            if new_state.gap_dots is not None
+            else new_state.gap_mm
+        )
+        if resolved_gap is not None:
+            updates["gap_mm"] = resolved_gap
+        resolved_bline = (
+            round(new_state.bline_dots / self.media.dots_per_mm, 4)
+            if new_state.bline_dots is not None
+            else new_state.bline_mm
+        )
+        if resolved_bline is not None and resolved_bline > 0.0:
+            updates["black_mark_mm"] = resolved_bline
+
+        if updates:
+            with contextlib.suppress(ValueError):
+                self.media = self.media.model_copy(update=updates)
+
+    def _render_with_backend(
+        self, raw_bytes: bytes
+    ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        if isinstance(self.backend, PillowTsplBackend):
+            pages, diagnostics, completeness, copies, final_state = self.backend.render_with_state(
+                raw_bytes,
+                self.media,
+                limits=self.limits,
+                include_pdf=self.include_pdf,
+                include_svg=self.include_svg,
+                initial_state=self._tspl_state,
+            )
+            self._sync_media_from_tspl_state(final_state)
+            return pages, diagnostics, completeness, copies
+        return super()._render_with_backend(raw_bytes)
 
     async def handle_frame(
         self,
@@ -505,39 +572,48 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
     ) -> ProtocolResponse:
         self._sync_state_from_store(state)
         buf = self._buffers.setdefault(context.connection_id, bytearray())
+        pending = self._pending_jobs.setdefault(context.connection_id, bytearray())
 
-        if len(buf) + len(frame) > self.limits.max_job_bytes:
+        if len(pending) + len(buf) + len(frame) > self.limits.max_job_bytes:
             buf.clear()
-            self.printer_state.buffer_used_bytes = 0
-            self.printer_state.status = PrinterStatus.BUFFER_FULL
+            pending.clear()
+            self.printer_state.buffer_used_bytes = self._total_buffered_bytes()
             self.printer_state.jobs_failed += 1
             self.printer_state.last_error = (
                 f"Incoming TSPL stream exceeded max_job_bytes ({self.limits.max_job_bytes})."
             )
+            if self.printer_state.status == PrinterStatus.BUFFER_FULL:
+                self.printer_state.status = PrinterStatus.READY
             self._publish_state(state)
             return ProtocolResponse()
 
         buf.extend(frame)
-        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
-
-        data = bytes(buf)
-        complete_lines, leftover = self._split_complete_lines(data)
-        del buf[: len(data) - len(leftover)]
-        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
-
-        pending = self._pending_lines.setdefault(context.connection_id, [])
-        for line in complete_lines:
-            line = line.strip(b"\r")
-            if not line.strip():
+        offset = 0
+        while offset < len(buf):
+            next_offset, cmd_bytes, is_complete = extract_next_tspl_command(
+                buf,
+                offset,
+                eof=False,
+                max_bitmap_bytes=self.limits.max_job_bytes,
+            )
+            if not is_complete:
+                break
+            offset = next_offset
+            if cmd_bytes is None or not cmd_bytes.strip():
                 continue
-            pending.append(line)
-            upper = line.upper()
-            if upper.startswith(b"PRINT") or upper.startswith(b"END"):
-                raw_job = b"\n".join(pending)
+            pending.extend(cmd_bytes)
+            pending.append(0x0A)
+            if is_tspl_terminator(cmd_bytes):
+                raw_job = bytes(pending)
                 pending.clear()
+                self.printer_state.buffer_used_bytes = self._total_buffered_bytes() - offset
                 self._ingest_and_render_job(raw_job, state, interrupted=False)
 
-        self._pending_lines[context.connection_id] = pending
+        if offset > 0:
+            del buf[:offset]
+
+        self.printer_state.buffer_used_bytes = self._total_buffered_bytes()
+        self._publish_state(state)
         return ProtocolResponse()
 
     async def on_disconnect(
@@ -547,20 +623,16 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
     ) -> None:
         self._sync_state_from_store(state)
         buf = self._buffers.pop(context.connection_id, None)
-        pending = self._pending_lines.pop(context.connection_id, [])
-        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+        pending = self._pending_jobs.pop(context.connection_id, None)
+        self.printer_state.buffer_used_bytes = self._total_buffered_bytes()
 
-        chunks = [p for p in pending if p]
+        raw_parts = bytearray()
+        if pending:
+            raw_parts.extend(pending)
         if buf and bytes(buf).strip():
-            chunks.append(bytes(buf))
-        raw_job = b"\n".join(chunks)
+            raw_parts.extend(buf)
+        raw_job = bytes(raw_parts)
         if raw_job.strip():
             self._ingest_and_render_job(raw_job, state, interrupted=True)
         else:
             self._publish_state(state)
-
-    @staticmethod
-    def _split_complete_lines(data: bytes) -> tuple[list[bytes], bytes]:
-        """Split ``data`` into ``\n``-terminated lines plus a trailing partial line."""
-        parts = data.split(b"\n")
-        return parts[:-1], parts[-1] if parts else b""

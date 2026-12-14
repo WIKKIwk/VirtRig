@@ -40,6 +40,7 @@ from virtrig.printing.tspl_parser import (
     TsplBitmapElement,
     TsplBoxElement,
     TsplLabel,
+    TsplParserState,
     TsplQrElement,
     TsplTextElement,
     parse_tspl,
@@ -1113,11 +1114,7 @@ def _tspl_font_size(font: str) -> int:
 
 
 class PillowTsplBackend:
-    """Offline Apache-2.0-compatible TSPL / TSPL2 label rasterizer backed by Pillow.
-
-    Reproduces physical millimetre media sizing at exact ``dpmm`` (8.0 / 12.0)
-    and renders the TSPL2 verified subset into PNG (and optional PDF) pages.
-    """
+    """Offline Apache-2.0-compatible TSPL / TSPL2 label rasterizer backed by Pillow."""
 
     backend_name: str = "pillow-tspl"
     language: str = "tspl"
@@ -1130,23 +1127,56 @@ class PillowTsplBackend:
         limits: SecurityLimits | None = None,
         include_pdf: bool = False,
         include_svg: bool = False,
+        initial_state: TsplParserState | None = None,
     ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
+        pages, diagnostics, completeness, total_copies, _ = self.render_with_state(
+            raw_bytes,
+            media,
+            limits=limits,
+            include_pdf=include_pdf,
+            include_svg=include_svg,
+            initial_state=initial_state,
+        )
+        return pages, diagnostics, completeness, total_copies
+
+    def render_with_state(
+        self,
+        raw_bytes: bytes,
+        media: MediaConfig,
+        *,
+        limits: SecurityLimits | None = None,
+        include_pdf: bool = False,
+        include_svg: bool = False,
+        initial_state: TsplParserState | None = None,
+    ) -> tuple[
+        list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int, TsplParserState
+    ]:
         image_mod, _, _, _ = require_printing_extras()
         from PIL import ImageDraw, ImageOps
 
         sec = limits or SecurityLimits()
         t_start = time.monotonic()
-        parsed = parse_tspl(raw_bytes, limits=sec)
+        parsed = parse_tspl(raw_bytes, limits=sec, initial_state=initial_state)
         diagnostics = list(parsed.diagnostics)
 
         if not parsed.labels:
-            return [], diagnostics, RenderCompleteness.FAILED, 1
+            return [], diagnostics, RenderCompleteness.FAILED, 0, parsed.final_state
 
         pages: list[RenderedPage] = []
         total_copies = 1
         cumulative_pixels = 0
 
         for label in parsed.labels:
+            if len(pages) >= sec.max_pages_per_job:
+                diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="MAX_PAGES_EXCEEDED",
+                        message=f"TSPL job exceeded max_pages_per_job ({sec.max_pages_per_job}).",
+                    )
+                )
+                break
+
             if time.monotonic() - t_start > sec.max_render_seconds:
                 diagnostics.append(
                     RenderDiagnostic(
@@ -1228,7 +1258,7 @@ class PillowTsplBackend:
             total_copies = max(total_copies, copies)
 
         completeness = _completeness_from_diagnostics(diagnostics, len(pages))
-        return pages, diagnostics, completeness, total_copies
+        return pages, diagnostics, completeness, total_copies, parsed.final_state
 
     def _render_label(
         self,
@@ -1276,6 +1306,7 @@ class PillowTsplBackend:
         extracted_texts: list[str] = []
         element_boxes: list[tuple[str, tuple[int, int, int, int]]] = []
         svg_parts: list[str] = []
+        rotate_180 = int(label.direction) == 0
         if include_svg:
             svg_parts.append(
                 f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" '
@@ -1284,38 +1315,70 @@ class PillowTsplBackend:
             )
             if label.mirror:
                 svg_parts.append(f'<g transform="translate({width_px}, 0) scale(-1, 1)">')
-
-        direction_offset = _DIRECTION_OFFSET.get(int(label.direction) % 4, 0)
+            if rotate_180:
+                svg_parts.append(f'<g transform="translate({width_px}, {height_px}) rotate(180)">')
 
         def _rot_letter(elem_rotation: int) -> str:
-            return _ROT_BY_CODE.get((int(elem_rotation) + direction_offset) % 4, "N")
+            return _ROT_BY_CODE.get(int(elem_rotation) % 4, "N")
 
-        for elem in label.elements:
+        for idx, elem in enumerate(label.elements):
+            if idx >= limits.max_elements_per_page:
+                diags.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        code="MAX_ELEMENTS_EXCEEDED",
+                        message=(
+                            f"TSPL label exceeded max_elements_per_page "
+                            f"({limits.max_elements_per_page})."
+                        ),
+                    )
+                )
+                break
+
             base_x = ox
             base_y = oy
 
             if isinstance(elem, TsplTextElement):
                 extracted_texts.append(elem.text)
                 needs_uni = any(ord(c) > 127 for c in elem.text)
-                font_size = _tspl_font_size(elem.font) * max(elem.x_multiplier, elem.y_multiplier)
-                font = _load_font(font_size, needs_unicode=needs_uni)
+                base_font_size = _tspl_font_size(elem.font)
+                font = _load_font(base_font_size, needs_unicode=needs_uni)
                 measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
                 tb = measure_draw.textbbox((0, 0), elem.text, font=font)
-                patch_w = max(1, int(tb[2] - tb[0])) + 4
-                patch_h = max(1, int(tb[3] - tb[1])) + 4
-                patch = image_mod.new("L", (patch_w, patch_h), 255)
+                base_w = max(1, int(tb[2] - tb[0])) + 4
+                base_h = max(1, int(tb[3] - tb[1])) + 4
+                scaled_w = base_w * elem.x_multiplier
+                scaled_h = base_h * elem.y_multiplier
+                if base_w * base_h > limits.max_pixels or scaled_w * scaled_h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="TEXT",
+                            message=(
+                                f"Text patch {scaled_w}x{scaled_h} exceeds "
+                                f"max_pixels ({limits.max_pixels})."
+                            ),
+                        )
+                    )
+                    continue
+                patch = image_mod.new("L", (base_w, base_h), 255)
                 draw = image_draw_mod.Draw(patch)
-                draw.text((2, 2), elem.text, fill=0, font=font)
+                draw.text((2 - tb[0], 2 - tb[1]), elem.text, fill=0, font=font)
+                if elem.x_multiplier != 1 or elem.y_multiplier != 1:
+                    patch = patch.resize((scaled_w, scaled_h), image_mod.Resampling.NEAREST)
                 rotated = _rotate_zpl_patch(patch, _rot_letter(elem.rotation))
                 x0 = base_x + elem.x
-                y0 = base_y + elem.y - (rotated.height if elem.rotation else 0)
+                y0 = base_y + elem.y
                 _composite_bw(canvas, rotated, x0, y0)
                 box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
                 element_boxes.append(("text", box))
                 if include_svg:
+                    deg = (elem.rotation % 4) * 90
                     svg_parts.append(
-                        f'<text x="{x0}" y="{y0 + max(8, font_size)}" '
-                        f'font-family="sans-serif" font-size="{font_size}" fill="black">'
+                        f'<text x="{x0}" y="{y0 + max(8, base_font_size * elem.y_multiplier)}" '
+                        f'transform="rotate({deg} {x0} {y0})" '
+                        f'font-family="sans-serif" font-size="{base_font_size}" fill="black">'
                         f"{_svg_escape(elem.text)}</text>"
                     )
                 if _is_clipped(box, printable):
@@ -1336,6 +1399,16 @@ class PillowTsplBackend:
                 y2 = base_y + elem.y2
                 w = max(1, x2 - x1)
                 h = max(1, y2 - y1)
+                if w * h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="BOX",
+                            message=f"Box patch {w}x{h} exceeds max_pixels ({limits.max_pixels}).",
+                        )
+                    )
+                    continue
                 t = max(1, min(elem.thickness, w, h))
                 patch = image_mod.new("L", (w, h), 255)
                 draw = image_draw_mod.Draw(patch)
@@ -1371,10 +1444,24 @@ class PillowTsplBackend:
                 y1 = base_y + elem.y
                 w = max(1, elem.width)
                 h = max(1, elem.height)
+                if w * h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="BAR",
+                            message=f"Bar patch {w}x{h} exceeds max_pixels ({limits.max_pixels}).",
+                        )
+                    )
+                    continue
                 patch = image_mod.new("L", (w, h), 0)
                 _composite_bw(canvas, patch, x1, y1)
                 box = (x1, y1, x1 + w, y1 + h)
                 element_boxes.append(("bar", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x1}" y="{y1}" width="{w}" height="{h}" fill="black"/>'
+                    )
                 if _is_clipped(box, printable):
                     clipped_any = True
                     diags.append(
@@ -1414,11 +1501,37 @@ class PillowTsplBackend:
                     tw, th = tb[2] - tb[0], tb[3] + 4
                     total_w = max(bars.width, tw + 8)
                     total_h = bars.height + th + 6
+                    if total_w * total_h > limits.max_pixels:
+                        diags.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="RASTER_TOO_LARGE",
+                                command=f"BARCODE:{elem.symbology}",
+                                message=(
+                                    f"Barcode {total_w}x{total_h} exceeds "
+                                    f"max_pixels ({limits.max_pixels})."
+                                ),
+                            )
+                        )
+                        continue
                     bc_img = image_mod.new("L", (total_w, total_h), 255)
                     d = image_draw_mod.Draw(bc_img)
                     bx = (total_w - bars.width) // 2
                     d.text((bx, bars.height + 2), elem.data, fill=0, font=hri_font)
                     bc_img.paste(bars, (bx, 0))
+                elif bc_img.width * bc_img.height > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command=f"BARCODE:{elem.symbology}",
+                            message=(
+                                f"Barcode {bc_img.width}x{bc_img.height} exceeds "
+                                f"max_pixels ({limits.max_pixels})."
+                            ),
+                        )
+                    )
+                    continue
                 rotated = _rotate_zpl_patch(bc_img, _rot_letter(elem.rotation))
                 x0 = base_x + elem.x
                 y0 = base_y + elem.y
@@ -1457,6 +1570,19 @@ class PillowTsplBackend:
                             code="BARCODE_RENDER_ERROR",
                             command="QRCODE",
                             message=f"Failed to render QR code ({elem.data!r}): {exc}",
+                        )
+                    )
+                    continue
+                if qr_img.width * qr_img.height > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="QRCODE",
+                            message=(
+                                f"QR code {qr_img.width}x{qr_img.height} exceeds "
+                                f"max_pixels ({limits.max_pixels})."
+                            ),
                         )
                     )
                     continue
@@ -1501,10 +1627,10 @@ class PillowTsplBackend:
                 for row in range(bh):
                     row_off = row * elem.bytes_per_row
                     for byte_i in range(elem.bytes_per_row):
-                        idx = row_off + byte_i
-                        if idx >= len(elem.bitmap_bytes):
+                        idx_b = row_off + byte_i
+                        if idx_b >= len(elem.bitmap_bytes):
                             break
-                        val = elem.bitmap_bytes[idx]
+                        val = elem.bitmap_bytes[idx_b]
                         for bit in range(8):
                             if val & (0x80 >> bit):
                                 px[byte_i * 8 + bit, row] = 0
@@ -1524,6 +1650,13 @@ class PillowTsplBackend:
                         )
                     )
 
+        if rotate_180:
+            canvas = canvas.transpose(image_mod.Transpose.ROTATE_180)
+            element_boxes = [
+                (kind, (width_px - x1, height_px - y1, width_px - x0, height_px - y0))
+                for kind, (x0, y0, x1, y1) in element_boxes
+            ]
+
         if label.mirror:
             canvas = image_ops_mod.mirror(canvas)
             element_boxes = [
@@ -1533,6 +1666,8 @@ class PillowTsplBackend:
 
         svg_text: str | None = None
         if include_svg:
+            if rotate_180:
+                svg_parts.append("</g>")
             if label.mirror:
                 svg_parts.append("</g>")
             svg_parts.append("</svg>")
