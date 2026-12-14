@@ -10,7 +10,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.constants import ExcCodes
 
 from virtrig.config import EngineConfig
 from virtrig.testing import SimulationHarness, SyncSimulationHarness
@@ -35,7 +37,12 @@ async def test_pytest_async_harness_fixture_with_all_profiles(
     virtrig_harness: Callable[..., Any],
 ) -> None:
     """Verifies all standalone YAML profiles load, start, and answer real TCP requests."""
-    for name in ("generic_tcp.yaml", "modbus_tcp.yaml", "mt_sics_scale.yaml"):
+    for name in (
+        "generic_tcp.yaml",
+        "modbus_energy_meter.yaml",
+        "modbus_tcp.yaml",
+        "mt_sics_scale.yaml",
+    ):
         cfg = EngineConfig.from_file(PROFILES_DIR / name)
         assert len(cfg.devices) == 1
 
@@ -64,6 +71,52 @@ async def test_pytest_ready_to_use_modbus_plc_fixture(
         rd = await client.read_holding_registers(0, count=1, device_id=1)
         assert not rd.isError()
         assert rd.registers == [777]
+    finally:
+        client.close()
+
+
+async def test_modbus_energy_meter_profile(
+    virtrig_harness: Callable[..., Any],
+) -> None:
+    """Verifies FLOAT32 measurements and read-only calibration protection over real TCP."""
+    sim: SimulationHarness = await virtrig_harness(PROFILES_DIR / "modbus_energy_meter.yaml")
+    host, port = sim.get_address("energy-meter-1")
+    client = AsyncModbusTcpClient(host=host, port=port, timeout=2.0)
+    assert await client.connect()
+    try:
+        rd_abcd = await client.read_input_registers(0, count=8, device_id=1)
+        assert not rd_abcd.isError()
+        voltage = client.convert_from_registers(rd_abcd.registers[0:2], client.DATATYPE.FLOAT32)
+        current = client.convert_from_registers(rd_abcd.registers[2:4], client.DATATYPE.FLOAT32)
+        power = client.convert_from_registers(rd_abcd.registers[4:6], client.DATATYPE.FLOAT32)
+        freq = client.convert_from_registers(rd_abcd.registers[6:8], client.DATATYPE.FLOAT32)
+        assert voltage == pytest.approx(230.5)
+        assert current == pytest.approx(12.25)
+        assert power == pytest.approx(2823.625)
+        assert freq == pytest.approx(50.0)
+
+        rd_pf = await client.read_input_registers(8, count=2, device_id=1)
+        assert not rd_pf.isError()
+        pf = client.convert_from_registers(
+            rd_pf.registers,
+            client.DATATYPE.FLOAT32,
+            word_order="little",
+        )
+        assert pf == pytest.approx(0.99, abs=1e-5)
+
+        ro_cal = await client.write_register(100, 0, device_id=1)
+        assert ro_cal.isError()
+        assert ro_cal.exception_code == int(ExcCodes.ILLEGAL_ADDRESS)
+
+        ro_fw = await client.write_register(200, 999, device_id=1)
+        assert ro_fw.isError()
+        assert ro_fw.exception_code == int(ExcCodes.ILLEGAL_ADDRESS)
+
+        wr_demand = await client.write_register(104, 30, device_id=1)
+        assert not wr_demand.isError()
+        rd_demand = await client.read_holding_registers(104, count=1, device_id=1)
+        assert not rd_demand.isError()
+        assert rd_demand.registers == [30]
     finally:
         client.close()
 

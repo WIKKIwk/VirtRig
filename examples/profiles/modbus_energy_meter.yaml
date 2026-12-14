@@ -1,0 +1,58 @@
+# Synthetic Modbus TCP 3-phase/single-phase energy meter profile
+# Run locally: virtrig run examples/profiles/modbus_energy_meter.yaml
+# Validate:  virtrig validate examples/profiles/modbus_energy_meter.yaml
+#
+# Note: Uses synthetic register addresses for demonstration. Vendor-proprietary
+# function codes (65-72, 100-110), file records (0x14/0x15), and diagnostics (0x08)
+# are unsupported by the modbus_tcp adapter.
+seed: 42
+devices:
+  - id: energy-meter-1
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5021
+    protocol_options:
+      unit_ids: [1]
+      # Live electrical measurements (Function Code 0x04: Read Input Registers)
+      typed_input_registers:
+        - address: 0      # line_voltage_v (FLOAT32, ABCD)
+          data_type: float32
+          value: 230.5
+          order: ABCD
+        - address: 2      # line_current_a (FLOAT32, ABCD)
+          data_type: float32
+          value: 12.25
+          order: ABCD
+        - address: 4      # active_power_w (FLOAT32, ABCD)
+          data_type: float32
+          value: 2823.625
+          order: ABCD
+        - address: 6      # grid_frequency_hz (FLOAT32, ABCD)
+          data_type: float32
+          value: 50.0
+          order: ABCD
+        - address: 8      # power_factor (FLOAT32, CDAB word-swapped)
+          data_type: float32
+          value: 0.99
+          order: CDAB
+      # Configuration and factory calibration registers (Function Code 0x03/0x06/0x10)
+      typed_holding_registers:
+        - address: 100    # factory_ct_calibration_factor (read-only)
+          data_type: float32
+          value: 1.0
+          order: ABCD
+          read_only: true
+        - address: 102    # nominal_ct_primary_amps (read-only)
+          data_type: uint32
+          value: 100
+          order: ABCD
+          read_only: true
+        - address: 104    # demand_interval_minutes (writable)
+          data_type: uint16
+          value: 15
+          order: ABCD
+      holding_registers:
+        200: 101          # meter_firmware_revision (read-only)
+      read_only_holding_registers: [200]
