@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -847,6 +848,22 @@ class TestIndustrialDemosAndVisualRegression:
         assert diff_res.matches and diff_res.mean_abs_error == 0.0
 
 
+def _load_resvg_svg_to_bytes() -> Callable[..., bytes] | None:
+    import importlib
+
+    try:
+        module = importlib.import_module("resvg_py")
+    except ImportError:
+        return None
+    svg_to_bytes = getattr(module, "svg_to_bytes", None)
+    return svg_to_bytes if callable(svg_to_bytes) else None
+
+
+def _gray_pixel(value: object) -> int:
+    assert isinstance(value, (int, float))
+    return int(value)
+
+
 class TestZplSvgFieldBounds:
     """Regression checks ensuring SVG ^GE and ^GD stay within PNG field bounds."""
 
@@ -867,8 +884,8 @@ class TestZplSvgFieldBounds:
         png_gray = Image.open(io.BytesIO(page.png_bytes)).convert("L")
         png_bbox = png_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
         assert png_bbox == (20, 30, 120, 80)
-        assert png_gray.getpixel((70, 27)) >= 128
-        assert png_gray.getpixel((70, 37)) < 128
+        assert _gray_pixel(png_gray.getpixel((70, 27))) >= 128
+        assert _gray_pixel(png_gray.getpixel((70, 37))) < 128
 
         root = ET.fromstring(page.svg_text)
         ns = {"svg": "http://www.w3.org/2000/svg"}
@@ -897,19 +914,18 @@ class TestZplSvgFieldBounds:
         assert solid_el.attrib["fill"] == "black"
         assert solid_el.attrib["stroke"] == "none"
 
-        try:
-            import resvg_py  # type: ignore[import-not-found]
-        except ImportError:
+        svg_to_bytes = _load_resvg_svg_to_bytes()
+        if svg_to_bytes is None:
             return
 
-        svg_png = resvg_py.svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
+        svg_png = svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
         svg_gray = Image.open(io.BytesIO(svg_png)).convert("L")
         svg_bbox = svg_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
         assert svg_bbox == (20, 30, 120, 80)
-        assert svg_gray.getpixel((70, 27)) >= 128
-        assert svg_gray.getpixel((70, 37)) < 128
+        assert _gray_pixel(svg_gray.getpixel((70, 27))) >= 128
+        assert _gray_pixel(svg_gray.getpixel((70, 37))) < 128
 
-        solid_png = resvg_py.svg_to_bytes(svg_string=pages_solid[0].svg_text, width=400, height=560)
+        solid_png = svg_to_bytes(svg_string=pages_solid[0].svg_text, width=400, height=560)
         solid_gray = Image.open(io.BytesIO(solid_png)).convert("L")
         assert solid_gray.point(lambda v: 255 if v < 128 else 0).getbbox() == (20, 30, 40, 50)
 
@@ -948,12 +964,11 @@ class TestZplSvgFieldBounds:
                 clip_rect.attrib["height"],
             ) == ("20", "30", "100", "50")
 
-            try:
-                import resvg_py  # type: ignore[import-not-found]
-            except ImportError:
+            svg_to_bytes = _load_resvg_svg_to_bytes()
+            if svg_to_bytes is None:
                 continue
 
-            svg_png = resvg_py.svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
+            svg_png = svg_to_bytes(svg_string=page.svg_text, width=400, height=560)
             svg_gray = Image.open(io.BytesIO(svg_png)).convert("L")
             svg_bbox = svg_gray.point(lambda v: 255 if v < 128 else 0).getbbox()
             assert svg_bbox == (20, 30, 120, 80)
