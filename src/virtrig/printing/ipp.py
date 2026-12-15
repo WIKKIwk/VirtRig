@@ -31,6 +31,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from virtrig._cleanup import preserve_error
 from virtrig.printing.document_renderer import (
     MM_PER_PT,
     ColorMode,
@@ -497,7 +498,10 @@ class VirtualIppPrinter:
         self._proc: subprocess.Popen[str] | None = None
         self._stop_event = threading.Event()
         self._ingest_thread: threading.Thread | None = None
+        # Never join the ingestion worker while holding its state lock.
+        self._lifecycle_lock = threading.RLock()
         self._lock = threading.RLock()
+        self._worker_error: BaseException | None = None
         self._job_seq = 0
         self._unavailable = False
 
@@ -517,54 +521,66 @@ class VirtualIppPrinter:
 
     @property
     def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        proc = self._proc
+        return proc is not None and proc.poll() is None
 
     def start(self, *, startup_timeout: float = 5.0) -> VirtualIppPrinter:
         """Start the loopback ``ippeveprinter`` server and background job ingestion thread."""
-        with self._lock:
+        with self._lifecycle_lock:
+            if self.is_running and self._ingest_thread and self._ingest_thread.is_alive():
+                return self
             if not self._provider.available or self._provider.binary_path is None:
                 raise FileNotFoundError(
                     self._provider.reason or "Upstream CUPS ippeveprinter binary not found."
                 )
-            if self._tmpdir is None:
-                self._tmpdir = tempfile.TemporaryDirectory(prefix="virtrig_ipp_")
-                root = Path(self._tmpdir.name)
-                if os.name != "nt":
-                    os.chmod(root, 0o700)
-                self._spool_dir = root / "spool"
-                self._inbox_dir = root / "inbox"
-                self._spool_dir.mkdir(mode=0o700)
-                self._inbox_dir.mkdir(mode=0o700)
-                self._fault_file = root / "fault.json"
-                self._ppd_path = root / "printer.ppd"
-                self._log_path = root / "ippeveprinter.log"
-                self._ppd_path.write_text(generate_ipp_ppd(self.config), encoding="utf-8")
-
-                hook_py = root / "hook.py"
-                hook_py.write_text(_HOOK_PYTHON_SCRIPT, encoding="utf-8")
-                self._hook_wrapper = root / "hook.sh"
-                self._hook_wrapper.write_text(
-                    "#!/bin/sh\n"
-                    f'exec {shlex.quote(sys.executable)} {shlex.quote(str(hook_py))} "$1"\n',
-                    encoding="utf-8",
-                )
-                os.chmod(self._hook_wrapper, 0o700)
-
-            if self._port == 0:
-                self._port = _pick_free_loopback_port()
-
-            self._spawn_ippeveprinter(startup_timeout=startup_timeout)
-            self._unavailable = False
-
-            if self._ingest_thread is None or not self._ingest_thread.is_alive():
-                self._stop_event.clear()
-                self._ingest_thread = threading.Thread(
-                    target=self._ingest_loop,
-                    name=f"virtrig-ipp-ingest-{self.config.device_id}",
-                    daemon=True,
-                )
-                self._ingest_thread.start()
+            if self._stop_event.is_set() or self._worker_error is not None:
+                self.stop()
+            try:
+                if self._tmpdir is None:
+                    self._prepare_spool()
+                if self._port == 0:
+                    self._port = _pick_free_loopback_port()
+                self._terminate_process()
+                self._spawn_ippeveprinter(startup_timeout=startup_timeout)
+                if self._unavailable:
+                    self.state.status = PrinterStatus.READY
+                    self._unavailable = False
+                if self._ingest_thread is None or not self._ingest_thread.is_alive():
+                    self._stop_event.clear()
+                    self._ingest_thread = threading.Thread(
+                        target=self._ingest_loop,
+                        name=f"virtrig-ipp-ingest-{self.config.device_id}",
+                        daemon=True,
+                    )
+                    self._ingest_thread.start()
+            except BaseException as exc:
+                with preserve_error(exc):
+                    self.stop()
+                raise
         return self
+
+    def _prepare_spool(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="virtrig_ipp_")
+        root = Path(self._tmpdir.name)
+        if os.name != "nt":
+            os.chmod(root, 0o700)
+        self._spool_dir = root / "spool"
+        self._inbox_dir = root / "inbox"
+        self._spool_dir.mkdir(mode=0o700)
+        self._inbox_dir.mkdir(mode=0o700)
+        self._fault_file = root / "fault.json"
+        self._ppd_path = root / "printer.ppd"
+        self._log_path = root / "ippeveprinter.log"
+        self._ppd_path.write_text(generate_ipp_ppd(self.config), encoding="utf-8")
+
+        hook_py = root / "hook.py"
+        hook_py.write_text(_HOOK_PYTHON_SCRIPT, encoding="utf-8")
+        self._hook_wrapper = root / "hook.sh"
+        self._hook_wrapper.write_text(
+            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(hook_py))} "$1"\n',
+            encoding="utf-8",
+        )
+        os.chmod(self._hook_wrapper, 0o700)
 
     def _spawn_ippeveprinter(self, *, startup_timeout: float = 5.0) -> None:
         assert self._provider.binary_path is not None
@@ -573,6 +589,12 @@ class VirtualIppPrinter:
         assert self._fault_file is not None
         assert self._ppd_path is not None
         assert self._hook_wrapper is not None
+
+        # A successful connect to an existing listener would give false readiness.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name != "nt":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", self._port))
 
         env = {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_ENV_KEYS}
         env["VIRTRIG_IPP_INBOX"] = str(self._inbox_dir)
@@ -621,7 +643,8 @@ class VirtualIppPrinter:
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
                 self._close_log_handle()
-                output = self._log_path.read_text(encoding="utf-8", errors="replace")
+                with self._log_path.open(encoding="utf-8", errors="replace") as log:
+                    output = log.read(400)
                 raise RuntimeError(
                     f"ippeveprinter exited prematurely (rc={self._proc.returncode}): "
                     f"{output.strip()[:400]}"
@@ -632,47 +655,60 @@ class VirtualIppPrinter:
             except OSError:
                 time.sleep(0.04)
 
-        self._terminate_process()
         raise TimeoutError(
             f"Timed out waiting {startup_timeout:.1f}s for ippeveprinter on 127.0.0.1:{self._port}"
         )
 
     def _close_log_handle(self) -> None:
-        fh = self._log_fh
-        self._log_fh = None
-        if fh is not None:
-            with contextlib.suppress(OSError):
-                fh.close()
+        if self._log_fh is not None:
+            self._log_fh.close()
+            self._log_fh = None
 
     def _terminate_process(self) -> None:
         proc = self._proc
-        self._proc = None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2.0)
+        try:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+            self._proc = None
+        except BaseException as exc:
+            # Keep the handle for a retry if reaping failed.
+            with preserve_error(exc):
+                self._close_log_handle()
+            raise
         self._close_log_handle()
 
     def set_unavailable(self, unavailable: bool, *, startup_timeout: float = 5.0) -> None:
-        """Simulate complete printer network outage (ConnectionRefusedError) and recovery."""
-        with self._lock:
+        """Simulate a network outage and recovery on the same port."""
+        with self._lifecycle_lock:
             if unavailable:
                 self._terminate_process()
                 self._unavailable = True
                 self.state.status = PrinterStatus.OFFLINE
-            else:
+            elif not self.is_running:
+                if self._tmpdir is None or self._stop_event.is_set():
+                    raise RuntimeError("Start the virtual IPP printer before recovery")
+                if self._fault_file:
+                    self._fault_file.unlink(missing_ok=True)
+                self._terminate_process()
+                try:
+                    self._spawn_ippeveprinter(startup_timeout=startup_timeout)
+                except BaseException as exc:
+                    self._unavailable = True
+                    self.state.status = PrinterStatus.OFFLINE
+                    with preserve_error(exc):
+                        self._terminate_process()
+                    raise
                 self._unavailable = False
                 self.state.status = PrinterStatus.READY
-                if self._fault_file and self._fault_file.exists():
-                    self._fault_file.unlink()
-                self._spawn_ippeveprinter(startup_timeout=startup_timeout)
 
     def set_status(self, status: PrinterStatus, *, startup_timeout: float = 5.0) -> None:
         """Inject a simulated IPP printer fault or recover cleanly back to ``READY``."""
-        with self._lock:
+        with self._lifecycle_lock:
             self.state.status = status
             if status == PrinterStatus.OFFLINE:
                 self.set_unavailable(True)
@@ -685,8 +721,7 @@ class VirtualIppPrinter:
                 # (such as media-empty-report) while preserving the port & PrintJobStore.
                 if self._tmpdir is not None:
                     self._terminate_process()
-                    self._unavailable = False
-                    self._spawn_ippeveprinter(startup_timeout=startup_timeout)
+                    self.set_unavailable(False, startup_timeout=startup_timeout)
                 return
 
             reason = _FAULT_TO_IPP_REASON.get(status, "other-warning")
@@ -697,10 +732,15 @@ class VirtualIppPrinter:
                 )
 
     def _ingest_loop(self) -> None:
-        while not self._stop_event.is_set():
+        try:
+            while not self._stop_event.is_set():
+                self._drain_inbox_once()
+                self._stop_event.wait(0.05)
             self._drain_inbox_once()
-            self._stop_event.wait(0.05)
-        self._drain_inbox_once()
+        except BaseException as exc:
+            # Pass worker failures to the owner after resources have been reclaimed.
+            self._worker_error = exc
+            self._stop_event.set()
 
     def _drain_inbox_once(self) -> None:
         inbox = self._inbox_dir
@@ -858,24 +898,31 @@ class VirtualIppPrinter:
 
     def stop(self) -> None:
         """Stop ``ippeveprinter``, drain pending jobs, and delete all temporary spool files."""
-        with self._lock:
-            self._terminate_process()
-            self._stop_event.set()
-        if self._ingest_thread is not None:
-            self._ingest_thread.join(timeout=3.0)
+        with self._lifecycle_lock:
+            try:
+                self._terminate_process()
+            finally:
+                self._stop_event.set()
+            worker = self._ingest_thread
+            if worker is not None and worker.ident is not None:
+                worker.join(timeout=self.config.limits.max_render_seconds + 3.0)
+                if worker.is_alive():
+                    # A live renderer may still be using these paths. Allow stop() to retry.
+                    raise TimeoutError("IPP ingestion worker did not stop, spool retained")
             self._ingest_thread = None
-        with self._lock:
             if self._tmpdir is not None:
                 self._tmpdir.cleanup()
                 self._tmpdir = None
-                self._spool_dir = None
-                self._inbox_dir = None
-                self._fault_file = None
-                self._ppd_path = None
-                self._hook_wrapper = None
+                self._spool_dir = self._inbox_dir = self._fault_file = None
+                self._ppd_path = self._hook_wrapper = self._log_path = None
+            self._port = self.config.port
+            if self._worker_error is not None:
+                error, self._worker_error = self._worker_error, None
+                raise RuntimeError("IPP ingestion worker failed") from error
 
     def __enter__(self) -> VirtualIppPrinter:
         return self.start()
 
-    def __exit__(self, *_exc: object) -> None:
-        self.stop()
+    def __exit__(self, _kind: object, exc: BaseException | None, _tb: object) -> None:
+        with preserve_error(exc):
+            self.stop()

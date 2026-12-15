@@ -1,0 +1,25 @@
+{
+  "name": "InfluxData Telegraf",
+  "repository": "https://github.com/influxdata/telegraf",
+  "license": "MIT",
+  "tag": "v1.41.0",
+  "version": "1.41.0",
+  "platforms": {
+    "darwin_arm64": {
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.41.0_darwin_arm64.tar.gz",
+      "sha256": "ca7bfcb6baffb39a1fb4f41ab92ded58ea25a1664f6411dff5f58cf3afef88c1"
+    },
+    "darwin_amd64": {
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.41.0_darwin_amd64.tar.gz",
+      "sha256": "9217d5661dfc236134e8bcd69f19f929f146e314a36413e3fed83e92beee1e2e"
+    },
+    "linux_amd64": {
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.41.0_linux_amd64.tar.gz",
+      "sha256": "8e10ad9f5e9fec08050bdefb435fb34618cc86fde6d0fabb0eae1ace3192ccdd"
+    },
+    "linux_arm64": {
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.41.0_linux_arm64.tar.gz",
+      "sha256": "c7cc404ac022246f6a1d02b697954013a902366296943237b828b286602e1b5c"
+    }
+  }
+}

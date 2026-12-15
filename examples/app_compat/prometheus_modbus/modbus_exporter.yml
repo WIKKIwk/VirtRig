@@ -1,0 +1,50 @@
+# Reproducible RichiH/modbus_exporter v0.5.0 configuration for VirtRig.
+# Note: RichiH/modbus_exporter uses the first digit for the Modbus Function Code
+# (1=FC1 coil, 2=FC2 discrete, 3=FC3 holding, 4=FC4 input) and remaining digits
+# for the 0-based wire register offset.
+
+modules:
+  - name: "virtrig_plc"
+    protocol: "tcp/ip"
+    timeout: 1500
+    metrics:
+      - name: "plc_batch_count"
+        help: "Batch counter (FC3 uint16)"
+        address: 300000
+        dataType: uint16
+        metricType: gauge
+      - name: "plc_delta_temp"
+        help: "Signed temperature delta scaled by 0.1 (FC3 int16)"
+        address: 300001
+        dataType: int16
+        factor: 0.1
+        metricType: gauge
+      - name: "plc_temp_abcd"
+        help: "Float32 big-endian ABCD"
+        address: 300002
+        dataType: float32
+        endianness: big
+        metricType: gauge
+      - name: "plc_voltage_cdab"
+        help: "Float32 word-swapped CDAB (yolo in RichiH/modbus_exporter)"
+        address: 300004
+        dataType: float32
+        endianness: yolo
+        metricType: gauge
+      - name: "plc_input_rpm"
+        help: "Input register RPM (FC4)"
+        address: 400000
+        dataType: uint16
+        metricType: gauge
+      - name: "plc_valve_open"
+        help: "Coil 0 state (FC1)"
+        address: 100000
+        dataType: bool
+        bitOffset: 0
+        metricType: gauge
+      - name: "plc_door_closed"
+        help: "Discrete input 0 state (FC2)"
+        address: 200000
+        dataType: bool
+        bitOffset: 0
+        metricType: gauge

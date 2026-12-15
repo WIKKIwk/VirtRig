@@ -1,74 +1,94 @@
-"""Audit installed runtime dependency licenses for permissive compatibility."""
+"""Classify exact locked license declarations, including host-inactive variants."""
 
 from __future__ import annotations
 
 import importlib.metadata
-import re
+import json
 import sys
+import urllib.request
+from pathlib import Path
 
-RUNTIME_DEPENDENCIES = (
-    "pydantic",
-    "pydantic-core",
-    "annotated-types",
-    "typing-extensions",
-    "PyYAML",
-    "pymodbus",
-)
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ALLOWED_LICENSE_PATTERNS = (
-    re.compile(r"\bMIT\b", re.IGNORECASE),
-    re.compile(r"Apache[- ]2\.0|Apache Software License", re.IGNORECASE),
-    re.compile(r"BSD", re.IGNORECASE),
-    re.compile(r"PSF|Python Software Foundation", re.IGNORECASE),
-    re.compile(r"\bISC\b", re.IGNORECASE),
-)
+from scripts._dependency_inventory import Package, inventory
 
-DISALLOWED_PATTERNS = (
-    re.compile(r"\bGPL\b|\bAGPL\b|\bLGPL\b", re.IGNORECASE),
-    re.compile(r"Proprietary", re.IGNORECASE),
-)
+# Match the complete declaration. A substring such as "MIT" in an unfamiliar
+# dual license or a longer commercial exception is insufficient.
+PERMISSIVE = {
+    "MIT",
+    "MIT License",
+    "MIT-CMU",
+    "Apache-2.0",
+    "Apache Software License",
+    "Apache-2.0 OR BSD-2-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD License",
+    "ISC",
+    "PSF-2.0",
+}
 
 
-def _extract_license(dist: importlib.metadata.Distribution) -> str:
-    meta = dist.metadata
-    license_exprs = meta.get_all("License-Expression")
-    if license_exprs:
-        return str(license_exprs[0])
-    classifiers = [value for value in (meta.get_all("Classifier") or []) if "License ::" in value]
-    if classifiers:
-        return "; ".join(classifiers)
-    raw_licenses = meta.get_all("License")
-    if raw_licenses and raw_licenses[0]:
-        return str(raw_licenses[0]).splitlines()[0].strip()
-    return "UNKNOWN"
+def declaration(package: Package) -> tuple[str, str]:
+    try:
+        dist = importlib.metadata.distribution(package.name)
+    except importlib.metadata.PackageNotFoundError:
+        dist = None
+    if dist is not None and dist.version == package.version:
+        meta = dist.metadata
+        expression = (meta.get_all("License-Expression") or [None])[0]
+        classifiers = meta.get_all("Classifier") or []
+        raw = (meta.get_all("License") or [None])[0]
+        source = "installed"
+    else:
+        # The lock also covers other OSes and Python versions. Match published
+        # metadata to a locked artifact without installing code for another host.
+        url = f"https://pypi.org/pypi/{package.name}/{package.version}/json"
+        with urllib.request.urlopen(url, timeout=15) as response:
+            release = json.load(response)
+        hashes = {"sha256:" + entry["digests"]["sha256"] for entry in release["urls"]}
+        if not hashes.intersection(package.hashes):
+            raise ValueError(f"No matching published artifact for {package.label}")
+        info = release["info"]
+        expression = info.get("license_expression")
+        classifiers = info["classifiers"]
+        raw = info.get("license")
+        source = "PyPI metadata"
+    licenses = [item.split(" :: ")[-1] for item in classifiers if item.startswith("License ::")]
+    text = expression or " AND ".join(licenses) or raw or "UNKNOWN"
+    return str(text).strip(), source
+
+
+def classify(package: Package, license_text: str) -> str:
+    if license_text in PERMISSIVE:
+        return "OK"
+    if (
+        package.name == "pathspec"
+        and license_text == "Mozilla Public License 2.0 (MPL 2.0)"
+        and package.scopes <= {"dev", "docs", "build"}
+    ):
+        return "NOTICE: MPL-2.0 tooling only"
+    if (
+        package.name == "pypdfium2"
+        and package.scopes == {"printing-ipp"}
+        and license_text == "BSD-3-Clause, Apache-2.0, dependency licenses"
+    ):
+        return "NOTICE: retain and review PDFium and bundled dependency licenses"
+    return "FAIL"
 
 
 def main() -> int:
-    failures: list[str] = []
-    print("Runtime Dependency License Audit:")
-    for pkg in RUNTIME_DEPENDENCIES:
-        try:
-            dist = importlib.metadata.distribution(pkg)
-        except importlib.metadata.PackageNotFoundError:
-            failures.append(f"  [MISSING] {pkg}")
-            continue
-
-        lic = _extract_license(dist)
-        is_disallowed = any(p.search(lic) for p in DISALLOWED_PATTERNS)
-        is_allowed = any(p.search(lic) for p in ALLOWED_LICENSE_PATTERNS)
-        status = "OK" if (is_allowed and not is_disallowed) else "FAIL"
-        print(f"  [{status}] {pkg}=={dist.version}: {lic}")
-        if status != "OK":
-            failures.append(f"{pkg}=={dist.version} has non-approved license: {lic}")
-
-    if failures:
-        print("\nAudit FAILED:")
-        for item in failures:
-            print(f"  - {item}")
-        return 1
-
-    print("\nAudit PASSED: all runtime dependencies use approved permissive licenses.")
-    return 0
+    packages = inventory()
+    failures = notices = 0
+    for pkg in packages:
+        text, source = declaration(pkg)
+        status = classify(pkg, text)
+        print(f"  [{status}] {pkg.label}: {text[:180]} ({source})")
+        failures += status == "FAIL"
+        notices += status.startswith("NOTICE")
+    print(f"License declarations: {len(packages)} checked, {notices} notices, {failures} failures.")
+    return int(failures > 0)
 
 
 if __name__ == "__main__":

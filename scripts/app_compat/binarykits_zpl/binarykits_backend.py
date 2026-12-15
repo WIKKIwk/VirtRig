@@ -306,16 +306,9 @@ def _run_bounded(
 
 
 def _repo_helper_dir() -> Path:
-    # src/virtrig/printing/binarykits_backend.py -> repository root is 3 levels up
-    # from this file's directory when running from a source checkout. When
-    # installed from a wheel the scripts tree is absent and no candidate exists.
-    return (
-        Path(__file__).resolve().parents[3]
-        / "scripts"
-        / "app_compat"
-        / "binarykits_zpl"
-        / _HELPER_ASSEMBLY_NAME
-    )
+    # scripts/app_compat/binarykits_zpl/binarykits_backend.py sits directly
+    # alongside the VirtrigBinaryKitsHelper project directory.
+    return Path(__file__).resolve().parent / _HELPER_ASSEMBLY_NAME
 
 
 def _default_helper_candidates() -> tuple[Path, ...]:

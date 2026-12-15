@@ -1,0 +1,25 @@
+{
+  "name": "Prometheus Modbus Exporter",
+  "repository": "https://github.com/RichiH/modbus_exporter",
+  "license": "Apache-2.0",
+  "tag": "v0.5.0",
+  "version": "0.5.0",
+  "platforms": {
+    "darwin_arm64": {
+      "url": "https://github.com/RichiH/modbus_exporter/releases/download/v0.5.0/modbus_exporter-0.5.0.darwin-arm64.tar.gz",
+      "sha256": "f55200493409756329a18b887db2f5defb433b34caed76fc126aea2d7cd554f9"
+    },
+    "darwin_amd64": {
+      "url": "https://github.com/RichiH/modbus_exporter/releases/download/v0.5.0/modbus_exporter-0.5.0.darwin-amd64.tar.gz",
+      "sha256": "c0241584baea66024e6d9792e750abfd604a7472410f241dae500a9edf0a0964"
+    },
+    "linux_amd64": {
+      "url": "https://github.com/RichiH/modbus_exporter/releases/download/v0.5.0/modbus_exporter-0.5.0.linux-amd64.tar.gz",
+      "sha256": "82e51b025a1d0ba5ad0017a4b2682d3b088c92033c5929acee42900e3361d270"
+    },
+    "linux_arm64": {
+      "url": "https://github.com/RichiH/modbus_exporter/releases/download/v0.5.0/modbus_exporter-0.5.0.linux-arm64.tar.gz",
+      "sha256": "ed1a70a1353288712315bfeb7a0726d71cc71dab7963b96d2dda167b4830824f"
+    }
+  }
+}

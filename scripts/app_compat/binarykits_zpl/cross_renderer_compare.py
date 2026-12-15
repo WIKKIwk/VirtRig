@@ -36,13 +36,17 @@ from pathlib import Path
 from typing import Any
 
 from virtrig.printing import (
-    BinaryKitsZplBackend,
     MediaConfig,
     PillowZplBackend,
     compare_png_images,
     decode_barcodes_from_png,
 )
 from virtrig.printing.models import DecodedBarcode, RenderCompleteness
+
+try:
+    from scripts.app_compat.binarykits_zpl.binarykits_backend import BinaryKitsZplBackend
+except ModuleNotFoundError:
+    from binarykits_backend import BinaryKitsZplBackend  # type: ignore[import-not-found,no-redef]
 
 HELPER_PROJECT = (
     Path(__file__).resolve().parent / "VirtrigBinaryKitsHelper" / "VirtrigBinaryKitsHelper.csproj"

@@ -21,15 +21,15 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from virtrig.printing import binarykits_backend as bk_mod
-from virtrig.printing.binarykits_backend import (
+from scripts.app_compat.binarykits_zpl import binarykits_backend as bk_mod
+from scripts.app_compat.binarykits_zpl.binarykits_backend import (
     BINARYKITS_DOTNET_ENV_VAR,
     BINARYKITS_HELPER_ENV_VAR,
     BinaryKitsUnavailableError,
     BinaryKitsZplBackend,
     binarykits_available,
 )
+
 from virtrig.printing.models import RenderCompleteness, SecurityLimits
 
 SIMPLE_ZPL = (
@@ -110,7 +110,7 @@ def _install_fake_run(
         _ = write_pdf
         return 0, "", ""
 
-    monkeypatch.setattr("virtrig.printing.binarykits_backend._run_bounded", fake_run)
+    monkeypatch.setattr(bk_mod, "_run_bounded", fake_run)
     monkeypatch.setattr(bk_mod, "_platform_supported", lambda: True)
     return calls
 
@@ -178,7 +178,9 @@ def test_missing_dotnet_is_actionable_and_never_calls_subprocess(
     from virtrig.printing import MediaConfig
 
     calls = _install_fake_run(monkeypatch)
-    monkeypatch.setattr("virtrig.printing.binarykits_backend.shutil.which", lambda _name: None)
+    monkeypatch.setattr(
+        "scripts.app_compat.binarykits_zpl.binarykits_backend.shutil.which", lambda _name: None
+    )
     helper = tmp_path / "VirtrigBinaryKitsHelper.dll"
     helper.write_bytes(b"fake-helper")
     backend = BinaryKitsZplBackend(helper_path=helper)
@@ -654,10 +656,10 @@ def test_run_bounded_owns_and_reaps_process_tree_and_readers_on_all_exits(
         "    time.sleep(10)\n"
     )
     threads_before = set(threading.enumerate())
-    parents: list[subprocess.Popen[bytes]] = []
+    parents: list[subprocess.Popen[Any]] = []
     real_wait = subprocess.Popen.wait
 
-    def barrier(proc: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+    def barrier(proc: subprocess.Popen[Any], timeout: float | None = None) -> int:
         if not parents:
             parents.append(proc)
             deadline = time.monotonic() + 5.0
@@ -721,9 +723,12 @@ def test_dimension_mismatch_is_honest_partial(
 
 
 def test_backend_protocol_and_public_exports() -> None:
-    from virtrig.printing import BINARYKITS_VIEWER_VERSION
-    from virtrig.printing import BinaryKitsZplBackend as Exported
+    from scripts.app_compat.binarykits_zpl import BINARYKITS_VIEWER_VERSION
+    from scripts.app_compat.binarykits_zpl import BinaryKitsZplBackend as Exported
 
+    import virtrig.printing
+
+    assert not hasattr(virtrig.printing, "BinaryKitsZplBackend")
     backend = BinaryKitsZplBackend()
     assert isinstance(backend, Exported)
     assert backend.backend_name == "binarykits-zpl"

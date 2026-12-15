@@ -2,11 +2,85 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-12
+> **Last updated:** 2026-12-15
 
 ---
 
-## 1. Current State: `v0.6.0` Stable Release & Live Public Hardware Hub Portal
+## 1. Current state
+
+### Milestone 28 · Contributor integration, Prometheus exporter & `v0.7.0-rc.3` preparation
+
+[Release verification report](docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md)
+(prepared for tag `v0.7.0-rc.3`; not yet tagged or published to PyPI/GitHub Releases).
+
+- **Merged External Contribution — PR [#33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closes [#30](https://github.com/WIKKIwk/VirtRig/issues/30)):** Integrated [@flaviomartil](https://github.com/flaviomartil)'s 4 media presets (`58x40`, `70x100`, `2x1in`, `4x6in`), ZPL II `^GD`/`^GE`/`^FW`, and ESC/POS `ESC *` bit-image coverage via merge commit preserving original contributor authorship.
+- **External Contributor Reviews & Issue Closures:**
+  - Submitted evidence-backed `REQUEST CHANGES` reviews on [#34](https://github.com/WIKKIwk/VirtRig/pull/34#pullrequestreview-6351279121) (Mypy error + `SixLabors.ImageSharp 3.1.12` NuGet/OSV CVEs & Split License 1.0 + core-package separation) and [#35](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6351279395) (TSC TSPL2 `BITMAP` 1-bit polarity & `OVERWRITE`/`OR`/`XOR` composition mode).
+  - Preserved [#25](https://github.com/WIKKIwk/VirtRig/pull/25) as Draft and [#4](https://github.com/WIKKIwk/VirtRig/issues/4) assigned to `@yousseffaouzi`.
+  - Closed [#27](https://github.com/WIKKIwk/VirtRig/issues/27) as completed after Telegraf `v1.41.0` passed 3/3 locally and on Linux CI ([`#49540192594`](https://github.com/WIKKIwk/VirtRig/actions/runs/49540192594)) alongside `16/16` CI ([`#49540127004`](https://github.com/WIKKIwk/VirtRig/actions/runs/49540127004)).
+- **Real Prometheus Modbus Exporter `v0.5.0` Integration (`scripts/app_compat/prometheus_modbus/`, `examples/app_compat/prometheus_modbus/`):** Added a fifth SHA-256-verified unmodified third-party application compatibility suite (`RichiH/modbus_exporter v0.5.0`, Apache-2.0) covering `FC1`–`FC4`, all four `float32` endiannesses (`big`/`mixed`/`yolo`/`little`), `factor`, `specialValues`, multi-target `sub_target`, timeout/outage HTTP 500 + recovery, and 8 concurrent scrapes (`3/3 PASS` on `virtrig==0.6.0` and `PASS` on `0.7.0rc3`).
+- **`v0.7.0-rc.3` Release Candidate Qualified:** Bumped package metadata to `0.7.0rc3` (`pyproject.toml`, `src/virtrig/__init__.py`, `uv.lock`, `CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`), verified `385 passed, 5 skipped` full pytest, `5/5` clean install/upgrade paths (`0.6.0`/`0.7.0rc2 -> 0.7.0rc3`), `0` OSV CVEs, and `5/5` unmodified third-party app suites against `virtrig-0.7.0rc3-py3-none-any.whl`. **Stable `v0.6.0` remains published latest; `v0.7.0` stable remains on HOLD.**
+
+### Milestone 27 · Handover, contributor qualification, Telegraf integration & `v0.7.0-rc.3` readiness
+
+[Qualification report](docs/audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md)
+building on `8b9e51545035cc39d2df241c92fd6db7a5f1a88d`.
+
+- **Real InfluxData Telegraf `v1.41.0` (`inputs.modbus`) Integration (`scripts/app_compat/telegraf/`, `examples/app_compat/telegraf/`, `.github/workflows/app-compat.yml`):**
+  Added a fourth reproducible, SHA-256-verified third-party application compatibility suite testing the unmodified Go `telegraf` binary (`UINT16`, signed `INT16`, `FLOAT32` `ABCD`/`CDAB`/`BADC`/`DCBA`, Coils, Discrete Inputs, live updates, `optimization = "max_insert"` vs `"none"`, late-response + `drop_response` Transaction-ID recovery, disconnect + `connection_refused` automatic reconnect, concurrent multi-agent polling, and Modbus RTU over real POSIX PTY). Verified **`3 / 3 PASS`** against published PyPI `virtrig==0.6.0` (`5.01s`–`6.06s`) and **`3 / 3 PASS`** against the checkout wheel (`4.85s`–`5.41s`), alongside `1/1 PASS` checkout-wheel regression checks for Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098`.
+- **Independent Contributor Qualification (isolated worktrees on `8b9e515`):**
+  - [#33](https://github.com/WIKKIwk/VirtRig/pull/33) (`fae8245`, APPROVED): **GO** for maintainer merge (`385 passed, 5 skipped`, Ruff/Mypy/strict docs clean).
+  - [#34](https://github.com/WIKKIwk/VirtRig/pull/34) (`9b21eae`): **REQUEST CHANGES / HOLD** — POSIX process-group cleanup verified `3/3`, but CI `mypy src tests` fails at `tests/test_binarykits_backend.py:670` and `packages.lock.json` pins `SixLabors.ImageSharp 3.1.12` (Six Labors Split License 1.0 + 4 High / 2 Moderate OSV advisories).
+  - [#35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d9e2f41`): **REQUEST CHANGES / HOLD** — all 6 prior M26 items and off-loop worker-thread rendering confirmed fixed, but official TSC TSPL/TSPL2 manual audit found inverted `BITMAP` bit polarity (`1`=black instead of `0`=black/`1`=white) and ignored `BITMAP` composition `mode` (`0=OVERWRITE`, `1=OR`, `2=XOR`).
+  - [#25](https://github.com/WIKKIwk/VirtRig/pull/25) (`e6c9f22`): Draft preserved untouched; Issue `#4` stays assigned to `@yousseffaouzi`. [#24](https://github.com/WIKKIwk/VirtRig/pull/24) stays closed.
+- **Release Readiness:** Stable remains `v0.6.0` (`HOLD` on `v0.7.0` stable). `v0.7.0-rc.3` is conditionally ready pending maintainer merge decision on PR `#33`, version bump (`0.7.0rc3`) + `CHANGELOG.md` update, and release tag authorization.
+
+### Milestone 26 · Contributor integration and protocol fidelity
+
+[Qualification report](docs/audits/M26_CONTRIBUTOR_INTEGRATION_AND_PROTOCOL_FIDELITY.md)
+for [2d4c452](https://github.com/WIKKIwk/VirtRig/tree/2d4c4529f2e6139e3e7d1d7ba843e1475895a55b).
+
+- [#26](https://github.com/WIKKIwk/VirtRig/pull/26) is merged. Bounded candump
+  import and live Classical CAN and CAN FD replay passed on Linux.
+  [#16](https://github.com/WIKKIwk/VirtRig/issues/16) is complete.
+- ZPL and ESC/POS rendering now leaves the event loop available. Regression
+  tests cover cancellation, stock, buffer accounting and final receipt clipping.
+  [CI](https://github.com/WIKKIwk/VirtRig/actions/runs/49221891684) passed all
+  16 jobs. [Three external clients](https://github.com/WIKKIwk/VirtRig/actions/runs/49221932113)
+  passed three times each against the checkout wheel.
+- [#33](https://github.com/WIKKIwk/VirtRig/pull/33#pullrequestreview-6325516961)
+  is approved and awaits a merge decision.
+  [#34](https://github.com/WIKKIwk/VirtRig/pull/34) and
+  [#35](https://github.com/WIKKIwk/VirtRig/pull/35) still need changes.
+  The optional reference renderer is independent of the other proposals.
+- Stable remains 0.6.0. The checkout shares its version string with the
+  published RC2 but contains subsequent work. Stable 0.7.0 is pending.
+
+### Milestone 25 · Simulation lifecycle and contributor qualification
+
+The published versions are unchanged. The following results cover development
+revision [ecec326](https://github.com/WIKKIwk/VirtRig/tree/ecec326e8378f9abe74340d6fa036aae70bc258c).
+Neither published build contains these changes.
+
+- [Startup and shutdown](docs/ARCHITECTURE.md#4-simulation-lifecycle-and-ownership)
+  now track ownership through cancellation, partial start, retry and concurrent
+  shutdown. The original cancelled startup now allows immediate TCP port reuse.
+- [CI](https://github.com/WIKKIwk/VirtRig/actions/runs/49026603010) passed 16/16
+  jobs. The [reliability report](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md)
+  gives per-platform counts, 1,600 measured cycles per runner, a 33,000-cycle
+  local run, printing stress and the limits of the resource measurements.
+- The [Linux application run](https://github.com/WIKKIwk/VirtRig/actions/runs/49026617999)
+  passed three times per client. Node-RED and FUXA ran as full servers.
+  Home Assistant ran its headless Core and Modbus integration.
+- The [supply-chain audit](docs/audits/SUPPLY_CHAIN_AUDIT.md) covers all 39
+  locked Python package versions, including seven core packages. It also
+  separates workflow pins, license notices and external client findings.
+  The affected pytest version was in development tooling.
+- The initial contributor reviews and the [issue #30 discussion](https://github.com/WIKKIwk/VirtRig/issues/30#issuecomment-7657237463)
+  established the scope of the follow-up. Issue #4 remains assigned to
+  @yousseffaouzi, whose PR #25 is a draft.
+
+### Published versions and earlier milestones
 
 - **Published Latest Stable Release:** **`v0.6.0`** (`virtrig==0.6.0`, install via `pip install virtrig` without `--pre`; supersedes `v0.6.0-rc.1`)
   - **PyPI:** <https://pypi.org/project/virtrig/0.6.0/> (with `Documentation` URL pointing to <https://wikkiwk.github.io/VirtRig/>)
@@ -111,14 +185,33 @@
 
 ---
 
-## 2. Verified Cross-Platform Reliability Summary
+## 2. Cross-platform reliability
+
+For current measurements see the [lifecycle stress results](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#measured-lifecycle-stress)
+and [connection bursts](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#sustained-operation-and-connection-bursts).
+On the local macOS host, one of ten 500-client connection bursts lost 42
+connections during the handshake. The ten trials completed 24,790 of 25,000
+exchanges. Limiting handshakes in flight to 50 gave 25,000 of 25,000 with
+all 500 clients connected during each traffic phase.
+
+The [one-hour run on Linux and Windows](https://github.com/WIKKIwk/VirtRig/actions/runs/49026611186)
+and a separate macOS run each recorded activity from all eleven workers,
+zero unexpected errors and zero lingering tasks. The [measurements](docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md#one-hour-measurements)
+include raw resource counts and a same-revision comparison with Python
+allocation tracing enabled and disabled.
+
+### Historical benchmark snapshot
+
+The numbers below refer to the earlier runs and dependencies at that time.
+The old soak harness could omit a worker that failed during initial connection.
+The current harness checks progress from each worker and reports failed starts.
 
 - **60-Minute Continuous Multi-Device Soak (`3,600 s` per OS, `0` unexpected errors on all 3 platforms, Run `#47773916633`) + Isolated RSS/Handle Verification (Run `#47791616532`):**
   - **Linux (`ubuntu-latest`, Xeon 8573C, 4 vCPU):** `3,232,995` ops (`60m`, `0` errors, flat Python heap `8.84 -> 8.90 MiB`, `fd_delta=0`); isolated `--no-tracemalloc` 10m soak (`613,491` ops, `1,022.4 ops/s`, `p99=2.25 ms`, `0` errors) confirmed completely flat OS `VmRSS` (`64,160 -> 64,164 KiB`, `+4 KiB` net across min 4–10) and `fd_delta=0`.
   - **Windows (`windows-latest`, Windows Server 2025, 4 vCPU):** `11,370,134` ops (`60m`, `0` errors, flat Python heap `12.65 -> 12.95 MiB`); follow-up stress + 10m soak (`2,439,929` ops, `4,065.2 ops/s`, `0` errors) with fixed 64-bit `ctypes` telemetry confirmed flat Working Set (`33.1–34.2 MiB`) and `0` leaked kernel handles (`handle_delta=0` on 50/100/250/500 ramp and `-1` post-soak).
   - **macOS (`Apple M4`, 10-core arm64):** `3,286,620` ops (`60m`, `912.9 ops/s`, `p99=5.32 ms`, `0` errors), flat RSS (`43.1 MiB`), flat Python heap (`8.66 -> 9.02 MiB`), `fd_delta=0`.
 - **50 / 100 / 250 / 500 Concurrent TCP Clients:** `0` errors and `fd_delta = 0` across all 4 concurrency tiers on Linux, Windows, and macOS.
-- **Dependencies & Security:** `0` new runtime dependencies (6 permissive packages); `0` OSV vulnerabilities; `0` private paths/credentials.
+- **Historical dependency check** covered six packages and reported zero OSV matches at the time. See the current [audit scope](docs/audits/SUPPLY_CHAIN_AUDIT.md#python-dependencies).
 
 ---
 

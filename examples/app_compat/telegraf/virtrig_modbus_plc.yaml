@@ -1,0 +1,33 @@
+# Standalone VirtRig Modbus TCP PLC profile for InfluxData Telegraf inputs.modbus.
+# Usage:
+#   virtrig validate examples/app_compat/telegraf/virtrig_modbus_plc.yaml
+#   virtrig run examples/app_compat/telegraf/virtrig_modbus_plc.yaml
+
+devices:
+  - id: telegraf_modbus_plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 15023
+    protocol_options:
+      unit_ids: [1]
+      # Contiguous 16-register bank allows Telegraf optimization = "max_insert"
+      # without hitting Modbus Exception 0x02 (Illegal Data Address) on gaps.
+      holding_register_count: 16
+      holding_registers:
+        0: 1234    # UINT16 batch counter
+        1: 65411   # INT16 signed delta (-125)
+      typed_holding_registers:
+        - address: 2
+          data_type: float32
+          value: 23.75
+          order: ABCD
+        - address: 4
+          data_type: float32
+          value: 415.25
+          order: CDAB
+      coils:
+        0: true
+      discrete_inputs:
+        0: true

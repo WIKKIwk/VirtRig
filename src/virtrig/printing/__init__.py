@@ -12,12 +12,6 @@ from virtrig.printing.barcodes import (
     decode_barcodes_from_image,
     decode_barcodes_from_png,
 )
-from virtrig.printing.binarykits_backend import (
-    BINARYKITS_VIEWER_VERSION,
-    BinaryKitsUnavailableError,
-    BinaryKitsZplBackend,
-    binarykits_available,
-)
 from virtrig.printing.document_renderer import (
     ColorMode,
     DocumentRenderOptions,
@@ -59,9 +53,6 @@ from virtrig.printing.testing import PrintAssertions, VisualDiffResult, compare_
 from virtrig.printing.zpl_parser import ZplParsedJob, parse_zpl
 
 __all__ = [
-    "BINARYKITS_VIEWER_VERSION",
-    "BinaryKitsUnavailableError",
-    "BinaryKitsZplBackend",
     "ColorMode",
     "CupsQueueManager",
     "DecodedBarcode",
@@ -93,7 +84,6 @@ __all__ = [
     "VisualDiffResult",
     "ZplParsedJob",
     "ZplPrinterAdapter",
-    "binarykits_available",
     "build_synthetic_pdf",
     "compare_png_images",
     "decode_barcodes_from_image",

@@ -46,6 +46,7 @@ from virtrig.recording import (
     ReplayOptions,
     ReplayProtocolAdapter,
     TrafficRecorder,
+    import_candump_log,
     import_tshark_json,
     load_replay_pairs,
 )
@@ -59,7 +60,7 @@ from virtrig.testing import (
     verify_adapter_contract,
 )
 
-__version__ = "0.7.0rc2"
+__version__ = "0.7.0rc3"
 
 __all__ = [
     "AdapterContractCase",
@@ -113,6 +114,7 @@ __all__ = [
     "decode_modbus_registers",
     "diagnose_host_hardware",
     "encode_modbus_registers",
+    "import_candump_log",
     "import_tshark_json",
     "load_hardware_catalog",
     "load_replay_pairs",

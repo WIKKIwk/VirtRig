@@ -3,7 +3,7 @@
 Optional, strictly offline cross-check of VirtRig's built-in `PillowZplBackend`
 against the independent open-source `BinaryKits.Zpl` viewer (MIT, C#/.NET +
 SkiaSharp), via the subprocess-isolated `BinaryKitsZplBackend`
-(`src/virtrig/printing/binarykits_backend.py`). No `.NET` is required by core
+(`scripts/app_compat/binarykits_zpl/binarykits_backend.py`). No `.NET` is required by core
 `virtrig` or by `virtrig[printing]`; this backend is only used when a caller
 selects it explicitly. Labels are never sent to external APIs such as
 Labelary.

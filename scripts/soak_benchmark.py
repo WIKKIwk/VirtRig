@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import tracemalloc
+from collections.abc import Coroutine, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,7 @@ from virtrig import (
     TrafficRecorder,
     TransportConfig,
 )
+from virtrig._cleanup import spawn
 from virtrig.transport.framing import (
     DelimiterFramer,
     FixedLengthFramer,
@@ -230,7 +232,21 @@ def _collect_hardware_specs() -> dict[str, Any]:
     return specs
 
 
-async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> dict[str, Any]:
+@contextlib.contextmanager
+def _trace_allocations(enabled: bool = True) -> Iterator[None]:
+    owned = enabled and not tracemalloc.is_tracing()
+    if owned:
+        tracemalloc.start()
+    try:
+        yield
+    finally:
+        if owned:
+            tracemalloc.stop()
+
+
+async def _run_concurrency_level(
+    client_count: int, ops_per_client: int = 5, *, connect_window: int | None = None
+) -> dict[str, Any]:
     """Run ``client_count`` simultaneous TCP clients (Modbus TCP + MT-SICS + Generic TCP)."""
     cfg = EngineConfig(
         devices=[
@@ -266,34 +282,43 @@ async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> 
 
     t0 = time.perf_counter()
     async with SimulationHarness(cfg) as h:
-        m_host, m_port = h.get_address("ramp-modbus")
-        s_host, s_port = h.get_address("ramp-sics")
-        g_host, g_port = h.get_address("ramp-tcp")
+        targets = [h.get_address(key) for key in ("ramp-modbus", "ramp-sics", "ramp-tcp")]
+        # An optional handshake window isolates concurrent traffic from the OS
+        # listen queue limit. The default still initiates all connects together.
+        if connect_window is not None and connect_window < 1:
+            raise ValueError("connect_window must be positive")
+        window = min(client_count, connect_window or client_count)
+        opening = asyncio.Semaphore(window)
+        opened = 0
 
         # Hold all clients connected simultaneously via a Barrier-like Event
         connected_count = 0
         all_connected = asyncio.Event()
+        peak_fds = fds_before
+        peak_rss = rss_before
+
+        def arrived() -> None:
+            nonlocal connected_count, peak_fds, peak_rss
+            connected_count += 1
+            if connected_count == client_count:
+                # Sample with clients still connected, before releasing the barrier.
+                peak_fds = max(peak_fds, _open_fd_count())
+                peak_rss = max(peak_rss, _live_rss_kib())
+                all_connected.set()
 
         async def _worker(wid: int) -> None:
-            nonlocal connected_count, ok_ops
+            nonlocal ok_ops, opened
             kind = wid % 3
             try:
-                if kind == 0:
-                    r, w = await asyncio.open_connection(m_host, m_port)
-                elif kind == 1:
-                    r, w = await asyncio.open_connection(s_host, s_port)
-                else:
-                    r, w = await asyncio.open_connection(g_host, g_port)
+                async with opening:
+                    r, w = await asyncio.open_connection(*targets[kind])
+                    opened += 1
             except Exception as exc:
                 errors.append(f"connect[{wid}]: {exc!r}")
-                connected_count += 1
-                if connected_count >= client_count:
-                    all_connected.set()
+                arrived()
                 return
 
-            connected_count += 1
-            if connected_count >= client_count:
-                all_connected.set()
+            arrived()
             try:
                 await asyncio.wait_for(all_connected.wait(), timeout=15.0)
                 for step in range(ops_per_client):
@@ -330,12 +355,12 @@ async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> 
                 errors.append(f"op[{wid}]: {exc!r}")
             finally:
                 w.close()
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(OSError):
                     await w.wait_closed()
 
         await asyncio.gather(*[_worker(i) for i in range(client_count)])
-        peak_fds = _open_fd_count()
-        peak_rss = _live_rss_kib()
+        peak_fds = max(peak_fds, _open_fd_count())
+        peak_rss = max(peak_rss, _live_rss_kib())
 
     elapsed = time.perf_counter() - t0
     cpu_delta = time.process_time() - cpu_before
@@ -345,6 +370,8 @@ async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> 
 
     return {
         "clients": client_count,
+        "connected": opened,
+        "connect_window": window,
         "ops_per_client": ops_per_client,
         "ok_ops": ok_ops,
         "error_count": len(errors),
@@ -365,7 +392,7 @@ async def _run_concurrency_level(client_count: int, ops_per_client: int = 5) -> 
     }
 
 
-async def run_stress_benchmarks() -> dict[str, Any]:
+async def run_stress_benchmarks(*, connect_window: int | None = None) -> dict[str, Any]:
     """Execute all Milestone 6 stress & ramp suites and return structured metrics."""
     results: dict[str, Any] = {
         "mode": "stress",
@@ -377,7 +404,7 @@ async def run_stress_benchmarks() -> dict[str, Any]:
     ramp: list[dict[str, Any]] = []
     for n in (50, 100, 250, 500):
         print(f"[stress] Concurrency ramp: {n} simultaneous clients...", flush=True)
-        entry = await _run_concurrency_level(n, ops_per_client=5)
+        entry = await _run_concurrency_level(n, ops_per_client=5, connect_window=connect_window)
         ramp.append(entry)
         print(
             f"  -> ok={entry['ok_ops']} err={entry['error_count']} "
@@ -405,23 +432,22 @@ async def run_stress_benchmarks() -> dict[str, Any]:
         ]
     )
     gc.collect()
-    tracemalloc.start()
-    fds_b = _open_fd_count()
-    heap_b, _ = tracemalloc.get_traced_memory()
-    t0 = time.perf_counter()
-    for _ in range(30):
-        async with SimulationHarness(multi_cfg) as h:
-            host, port = h.get_address("tcp-0")
-            r, w = await asyncio.open_connection(host, port)
-            w.write(b"PING\n")
-            await w.drain()
-            assert await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
-            w.close()
-            await w.wait_closed()
-    elapsed_cycles = time.perf_counter() - t0
-    gc.collect()
-    heap_e, heap_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    with _trace_allocations():
+        fds_b = _open_fd_count()
+        heap_b, _ = tracemalloc.get_traced_memory()
+        t0 = time.perf_counter()
+        for _ in range(30):
+            async with SimulationHarness(multi_cfg) as h:
+                host, port = h.get_address("tcp-0")
+                r, w = await asyncio.open_connection(host, port)
+                w.write(b"PING\n")
+                await w.drain()
+                assert await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
+                w.close()
+                await w.wait_closed()
+        elapsed_cycles = time.perf_counter() - t0
+        gc.collect()
+        heap_e, heap_peak = tracemalloc.get_traced_memory()
     fds_e = _open_fd_count()
     results["repeated_start_stop"] = {
         "cycles": 30,
@@ -704,6 +730,15 @@ async def run_stress_benchmarks() -> dict[str, Any]:
         "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
         "active_threads": threading.active_count(),
     }
+    failed = (
+        any(r["error_count"] or r["ok_ops"] != r["clients"] * r["ops_per_client"] for r in ramp)
+        or not results["task_cancellation"]["scenario_cancelled_cleanly"]
+        or any(
+            results[phase]["lingering_tasks"]
+            for phase in ("repeated_start_stop", "task_cancellation", "post_shutdown")
+        )
+    )
+    results["status"] = "failed" if failed else "completed"
     return results
 
 
@@ -715,6 +750,18 @@ async def run_continuous_soak(
     enable_tracemalloc: bool = True,
 ) -> dict[str, Any]:
     """Run a continuous multi-device soak test with periodic telemetry snapshots."""
+    if duration_seconds <= 0 or interval_seconds <= 0:
+        raise ValueError("Soak duration and interval must be positive")
+    with _trace_allocations(enable_tracemalloc):
+        return await _measure_soak(
+            duration_seconds, interval_seconds, output_path, enable_tracemalloc
+        )
+
+
+async def _measure_soak(
+    duration_seconds: int, interval_seconds: int, output_path: Path | None, enable_tracemalloc: bool
+) -> dict[str, Any]:
+    initial_tasks = asyncio.all_tasks()
     hardware = _collect_hardware_specs()
     cfg = EngineConfig(
         devices=[
@@ -752,8 +799,6 @@ async def run_continuous_soak(
     )
 
     gc.collect()
-    if enable_tracemalloc:
-        tracemalloc.start()
     start_wall = time.perf_counter()
     start_cpu = time.process_time()
     start_rss = _live_rss_kib()
@@ -764,7 +809,22 @@ async def run_continuous_soak(
     window_lats_ms: list[float] = []
     window_ops = 0
     total_ops = 0
-    unexpected_errors: list[str] = []
+    error_count = 0
+    sample_errors: list[str] = []
+    worker_ops: dict[str, int] = {}
+
+    def record_error(detail: str) -> None:
+        nonlocal error_count
+        error_count += 1
+        if len(sample_errors) < 20:
+            sample_errors.append(detail[:512])
+
+    def completed(worker: str, count: int) -> None:
+        nonlocal window_ops, total_ops
+        worker_ops[worker] += count
+        window_ops += count
+        total_ops += count
+
     fault_cycles = 0
     snapshots: list[dict[str, Any]] = []
 
@@ -784,12 +844,12 @@ async def run_continuous_soak(
                 g_host, g_port = h.get_address("soak-tcp")
 
                 async def _modbus_tcp_worker(wid: int) -> None:
-                    nonlocal window_ops, total_ops
                     cli = AsyncModbusTcpClient(host=m_host, port=m_port, timeout=3.0)
-                    await cli.connect()
                     reg = wid % 32
                     seq = 0
                     try:
+                        if not await cli.connect():
+                            raise ConnectionError("Modbus TCP client did not connect")
                         while not stop_event.is_set():
                             t0 = time.perf_counter()
                             try:
@@ -799,10 +859,9 @@ async def run_continuous_soak(
                                 if w.isError() or r.isError():
                                     raise RuntimeError(f"Modbus error: {w} / {r}")
                                 window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
-                                window_ops += 2
-                                total_ops += 2
+                                completed(f"mb[{wid}]", 2)
                             except Exception as exc:
-                                unexpected_errors.append(f"mb[{wid}]: {exc!r}")
+                                record_error(f"mb[{wid}]: {exc!r}")
                                 cli.close()
                                 await asyncio.sleep(0.05)
                                 await cli.connect()
@@ -811,13 +870,13 @@ async def run_continuous_soak(
                         cli.close()
 
                 async def _modbus_rtu_worker(wid: int) -> None:
-                    nonlocal window_ops, total_ops
                     cli = AsyncModbusTcpClient(
                         host=rtu_host, port=rtu_port, framer=FramerType.RTU, timeout=3.0
                     )
-                    await cli.connect()
                     reg = wid % 16
                     try:
+                        if not await cli.connect():
+                            raise ConnectionError("RTU client did not connect")
                         while not stop_event.is_set():
                             t0 = time.perf_counter()
                             try:
@@ -825,10 +884,9 @@ async def run_continuous_soak(
                                 if r.isError():
                                     raise RuntimeError(f"RTU error: {r}")
                                 window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
-                                window_ops += 1
-                                total_ops += 1
+                                completed(f"rtu[{wid}]", 1)
                             except Exception as exc:
-                                unexpected_errors.append(f"rtu[{wid}]: {exc!r}")
+                                record_error(f"rtu[{wid}]: {exc!r}")
                                 cli.close()
                                 await asyncio.sleep(0.05)
                                 await cli.connect()
@@ -837,7 +895,6 @@ async def run_continuous_soak(
                         cli.close()
 
                 async def _sics_worker(wid: int) -> None:
-                    nonlocal window_ops, total_ops
                     r, w = await asyncio.open_connection(s_host, s_port)
                     try:
                         while not stop_event.is_set():
@@ -849,22 +906,21 @@ async def run_continuous_soak(
                                 if b"250.00 g\r\n" not in line:
                                     raise RuntimeError(f"Unexpected scale line: {line!r}")
                                 window_lats_ms.append((time.perf_counter() - t0) * 1000.0)
-                                window_ops += 1
-                                total_ops += 1
+                                completed(f"sics[{wid}]", 1)
                             except Exception as exc:
-                                unexpected_errors.append(f"sics[{wid}]: {exc!r}")
+                                record_error(f"sics[{wid}]: {exc!r}")
                                 w.close()
                                 await asyncio.sleep(0.05)
                                 r, w = await asyncio.open_connection(s_host, s_port)
                             await asyncio.sleep(0.015)
                     finally:
                         w.close()
-                        with contextlib.suppress(Exception):
+                        with contextlib.suppress(OSError):
                             await w.wait_closed()
 
                 async def _churn_and_chaos_worker() -> None:
                     """Continuously churn short TCP sessions, abrupt RSTs, and bad RTU CRCs."""
-                    nonlocal window_ops, total_ops, fault_cycles
+                    nonlocal fault_cycles
                     fr = FramerRTU(DecodePDU(is_server=False))
                     bad_rtu = fr.buildFrame(
                         ReadHoldingRegistersRequest(address=0, count=1, dev_id=1)
@@ -874,50 +930,70 @@ async def run_continuous_soak(
                         try:
                             # Short-lived clean TCP session
                             r, w = await asyncio.open_connection(g_host, g_port)
-                            w.write(b"PING\n")
-                            await w.drain()
-                            assert await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
-                            w.close()
-                            await w.wait_closed()
-                            window_ops += 1
-                            total_ops += 1
+                            try:
+                                w.write(b"PING\n")
+                                await w.drain()
+                                assert (
+                                    await asyncio.wait_for(r.readline(), timeout=2.0) == b"PONG\n"
+                                )
+                            finally:
+                                w.close()
+                                await w.wait_closed()
+                            completed("churn", 1)
 
                             # Abrupt mid-frame RST on generic TCP
                             _, w_rst = await asyncio.open_connection(g_host, g_port)
-                            w_rst.write(b"PARTIAL_NO_NL")
-                            await w_rst.drain()
-                            w_rst.transport.abort()
+                            try:
+                                w_rst.write(b"PARTIAL_NO_NL")
+                                await w_rst.drain()
+                            finally:
+                                w_rst.transport.abort()
 
                             # Corrupted CRC frame to RTU server (must silently discard)
                             _, w_bad = await asyncio.open_connection(rtu_host, rtu_port)
-                            w_bad.write(bad_rtu)
-                            await w_bad.drain()
-                            w_bad.close()
-                            await w_bad.wait_closed()
+                            try:
+                                w_bad.write(bad_rtu)
+                                await w_bad.drain()
+                            finally:
+                                w_bad.close()
+                                await w_bad.wait_closed()
                             fault_cycles += 1
                         except Exception as exc:
-                            unexpected_errors.append(f"churn: {exc!r}")
+                            record_error(f"churn: {exc!r}")
                         await asyncio.sleep(0.25)
 
-                workers = (
-                    [asyncio.create_task(_modbus_tcp_worker(i)) for i in range(4)]
-                    + [asyncio.create_task(_modbus_rtu_worker(i)) for i in range(3)]
-                    + [asyncio.create_task(_sics_worker(i)) for i in range(3)]
-                    + [asyncio.create_task(_churn_and_chaos_worker())]
-                )
+                workers: dict[str, asyncio.Task[None]] = {}
+
+                def start(name: str, work: Coroutine[Any, Any, None]) -> None:
+                    worker_ops[name] = 0
+                    workers[name] = spawn(work)
 
                 deadline = start_wall + duration_seconds
                 win_start_wall = start_wall
                 win_start_cpu = start_cpu
                 sample_idx = 0
+                ended: set[asyncio.Task[None]] = set()
 
                 try:
+                    for i in range(4):
+                        start(f"mb[{i}]", _modbus_tcp_worker(i))
+                    for i in range(3):
+                        start(f"rtu[{i}]", _modbus_rtu_worker(i))
+                        start(f"sics[{i}]", _sics_worker(i))
+                    start("churn", _churn_and_chaos_worker())
                     while True:
                         now = time.perf_counter()
                         remaining = deadline - now
                         if remaining <= 0:
                             break
-                        await asyncio.sleep(min(interval_seconds, remaining))
+                        ended, _ = await asyncio.wait(
+                            workers.values(),
+                            timeout=min(interval_seconds, remaining),
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if ended:
+                            # A workload worker may only exit after the stop signal.
+                            break
                         now = time.perf_counter()
                         now_cpu = time.process_time()
                         win_wall = max(0.001, now - win_start_wall)
@@ -953,7 +1029,7 @@ async def run_continuous_soak(
                             "open_fds": _open_fd_count(),
                             "asyncio_tasks": len(asyncio.all_tasks()),
                             "fault_cycles": fault_cycles,
-                            "unexpected_errors": len(unexpected_errors),
+                            "unexpected_errors": error_count,
                             "recorder_written": recorder.record_count,
                             "recorder_dropped": recorder.dropped_count,
                         }
@@ -979,14 +1055,18 @@ async def run_continuous_soak(
                             await asyncio.to_thread(_write_json_file, output_path, partial)
                 finally:
                     stop_event.set()
-                    await asyncio.gather(*workers, return_exceptions=True)
+                    results = await asyncio.gather(*workers.values(), return_exceptions=True)
+                    for name, result in zip(workers, results, strict=True):
+                        if isinstance(result, BaseException):
+                            record_error(f"{name}: {result!r}")
+                        elif workers[name] in ended:
+                            record_error(f"{name}: exited before stop")
 
     total_wall = time.perf_counter() - start_wall
     total_cpu = time.process_time() - start_cpu
     gc.collect()
     if enable_tracemalloc:
         end_heap, peak_heap = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
         py_heap_start_kib: float | None = (
             round(start_heap / 1024.0, 1) if start_heap is not None else None
         )
@@ -999,9 +1079,15 @@ async def run_continuous_soak(
     end_rss = _live_rss_kib()
     end_fds = _open_fd_count()
 
+    lingering = len(asyncio.all_tasks() - initial_tasks)
+    idle = [name for name, count in worker_ops.items() if not count]
     report: dict[str, Any] = {
         "mode": "soak",
-        "status": "completed",
+        "status": "failed"
+        if error_count or lingering or idle or total_wall < duration_seconds
+        else "completed",
+        "worker_ops": worker_ops,
+        "idle_workers": idle,
         "tracemalloc_enabled": enable_tracemalloc,
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "hardware": hardware,
@@ -1011,8 +1097,8 @@ async def run_continuous_soak(
         "avg_throughput_ops_s": round(total_ops / total_wall, 1) if total_wall > 0 else 0.0,
         "avg_cpu_pct": round((total_cpu / total_wall) * 100.0, 1) if total_wall > 0 else 0.0,
         "fault_cycles": fault_cycles,
-        "unexpected_error_count": len(unexpected_errors),
-        "sample_errors": unexpected_errors[:20],
+        "unexpected_error_count": error_count,
+        "sample_errors": sample_errors,
         "rss_start_kib": start_rss,
         "rss_end_kib": end_rss,
         "rss_delta_kib": end_rss - start_rss,
@@ -1022,7 +1108,7 @@ async def run_continuous_soak(
         "fds_start": start_fds,
         "fds_end": end_fds,
         "fd_delta": end_fds - start_fds,
-        "lingering_tasks": len([t for t in asyncio.all_tasks() if not t.done()]) - 1,
+        "lingering_tasks": lingering,
         "active_threads": threading.active_count(),
         "snapshots": snapshots,
     }
@@ -1032,8 +1118,15 @@ async def run_continuous_soak(
 
 
 def main() -> int:
+    if not __debug__:
+        raise RuntimeError("Benchmark checks require assertions (omit -O)")
     parser = argparse.ArgumentParser(description="VirtRig extended stress & soak benchmark runner")
     parser.add_argument("--mode", choices=["stress", "soak"], required=True)
+    parser.add_argument(
+        "--connect-window",
+        type=int,
+        help="Maximum concurrent handshakes during stress setup (default: all clients at once)",
+    )
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=60)
     parser.add_argument(
@@ -1043,14 +1136,14 @@ def main() -> int:
     )
     parser.add_argument("-o", "--output", default=None)
     args = parser.parse_args()
+    if args.connect_window is not None and (args.mode != "stress" or args.connect_window < 1):
+        parser.error("--connect-window requires stress mode and a positive count")
 
     out_path = Path(args.output) if args.output else None
+    before_threads = set(threading.enumerate())
+    before_fds = _open_fd_count()
     if args.mode == "stress":
-        data = asyncio.run(run_stress_benchmarks())
-        if out_path is not None:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        print(json.dumps(data, indent=2))
+        data = asyncio.run(run_stress_benchmarks(connect_window=args.connect_window))
     else:
         data = asyncio.run(
             run_continuous_soak(
@@ -1060,14 +1153,31 @@ def main() -> int:
                 enable_tracemalloc=not args.no_tracemalloc,
             )
         )
+    # asyncio.run joins the default executor used for intermediate telemetry.
+    # Sample outside the loop as well, so its thread is distinguished from a leak.
+    workers_left = set(threading.enumerate()) - before_threads
+    data["runner"] = {
+        "threads_before": len(before_threads),
+        "threads_after": threading.active_count(),
+        "new_threads_after": len(workers_left),
+        "fds_before": before_fds,
+        "fds_after": _open_fd_count(),
+    }
+    if workers_left:
+        data["status"] = "failed"
+    if out_path is not None:
+        _write_json_file(out_path, data)
+    if args.mode == "stress":
+        print(json.dumps(data, indent=2))
+    else:
         print(
-            f"[soak COMPLETE] duration={data['duration_actual_s']}s "
+            f"[soak {data['status']}] duration={data['duration_actual_s']}s "
             f"total_ops={data['total_ops']} avg_ops_s={data['avg_throughput_ops_s']} "
             f"rss_delta={data['rss_delta_kib']}KiB fd_delta={data['fd_delta']} "
             f"errs={data['unexpected_error_count']}",
             flush=True,
         )
-    return 0
+    return int(data["status"] != "completed")
 
 
 if __name__ == "__main__":

@@ -207,9 +207,67 @@
 
 ---
 
-## 23. Next Recommended Steps (Requires Maintainer Action / Approval)
+## 23. Milestones 24 and 25 — Independent audit and simulation reliability
 
-- [ ] **External Contributor PR Follow-Ups:** Review `@exitliqllm`'s new commit `c237b9d` on PR `#26` (Issue `#16` R1–R4), plus PR `#25` (`@yousseffaouzi`, Issue `#4`) and PR `#24` (`@kartikbhai23`).
+- [x] Reproduce the cancelled startup leak and other maintainer defects on
+  `d6b7e4c`. Document the [lifecycle contract](ARCHITECTURE.md#4-simulation-lifecycle-and-ownership)
+  for startup, partial acquisition, failure, cancellation, shutdown and restart.
+- [x] Verify TCP, PTY, serial, recorder, printer and worker ownership with
+  [controlled faults and cross-platform stress](audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md).
+  Account for every soak worker and distinguish connection bursts from sustained traffic.
+- [x] Expand the [dependency audit](audits/SUPPLY_CHAIN_AUDIT.md), update
+  affected test tooling, pin workflow actions and run the three application
+  suites on Linux with both stable and development builds.
+- [x] Qualify [PR #26](https://github.com/WIKKIwk/VirtRig/pull/26) with
+  can-utils and SocketCAN on a disposable Linux bus. Give the authors of
+  PRs #33–#35 reproducible feedback and coordinate overlapping interest on
+  [issue #30](https://github.com/WIKKIwk/VirtRig/issues/30#issuecomment-7657237463).
+
+---
+
+## 24. Milestone 26 · Contributor integration and protocol fidelity
+
+- [x] Integrate [#26](https://github.com/WIKKIwk/VirtRig/pull/26) after live
+  Linux qualification and document how replay keys treat interface identity.
+- [x] Measure ZPL and ESC/POS responsiveness, correct final-item clipping and
+  pending byte accounting, and verify standard QR symbols independently.
+- [x] Qualify the printing proposals separately and together, reproduce the
+  community SVG findings and compare TCP bursts with plain socket controls.
+  See the [Milestone 26 audit](audits/M26_CONTRIBUTOR_INTEGRATION_AND_PROTOCOL_FIDELITY.md).
+
+---
+
+## 25. Milestone 27 · Handover, Contributor Qualification, Telegraf Integration & `v0.7.0-rc.3` Readiness (Completed on `main`)
+
+- [x] Synchronized cleanly to `origin/main` (`8b9e515`) preserving all Milestone 24–26 lifecycle, concurrency, printing, CAN, and supply-chain hardening fixes (`133` targeted regressions green).
+- [x] Independently qualified [PR #33](https://github.com/WIKKIwk/VirtRig/pull/33) (`fae8245`, **GO**), [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) (`9b21eae`, **REQUEST CHANGES**: mypy line 670 + `ImageSharp 3.1.12` CVEs/Split License), and [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d9e2f41`, **REQUEST CHANGES**: TSPL2 `BITMAP` polarity & `mode` `0/1/2`) in isolated worktrees individually and combined.
+- [x] Implemented real, SHA-256-verified **InfluxData Telegraf `v1.41.0`** (`inputs.modbus`) compatibility suite (`scripts/app_compat/telegraf/`, `examples/app_compat/telegraf/`, `.github/workflows/app-compat.yml`), verified `3/3 PASS` against both published `virtrig==0.6.0` and the checkout wheel, alongside Node-RED, Home Assistant Core, and FUXA.
+- [x] Published [Milestone 27 Audit & Release Readiness Report](audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md) assessing `v0.7.0-rc.3` readiness and maintaining `HOLD` on `v0.7.0` stable.
+
+---
+
+## 26. Milestone 28 · Contributor Integration, Prometheus Exporter & `v0.7.0-rc.3` Qualification (Completed on `main`)
+
+- [x] Merged [PR #33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closing [#30](https://github.com/WIKKIwk/VirtRig/issues/30)) preserving original contributor authorship; submitted evidence-backed `REQUEST CHANGES` reviews on [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) and [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35); preserved [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) draft & [#4](https://github.com/WIKKIwk/VirtRig/issues/4); closed [#27](https://github.com/WIKKIwk/VirtRig/issues/27) with verified Telegraf CI links.
+- [x] Added real SHA-256-verified **Prometheus Modbus Exporter `v0.5.0`** (`RichiH/modbus_exporter`, Apache-2.0) compatibility suite (`scripts/app_compat/prometheus_modbus/`, `examples/app_compat/prometheus_modbus/`, `.github/workflows/app-compat.yml`), expanding the verified third-party compatibility matrix to **5 unmodified applications**.
+- [x] Prepared and qualified **`0.7.0rc3`** (`CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md`, exact wheel/sdist builds, `5/5` clean install/upgrade paths, and `5/5` app-compat suites against `virtrig==0.7.0rc3`) pending maintainer authorization to push tag `v0.7.0-rc.3`.
+
+## 27. Next recommended steps
+
+- [ ] **Make the third-party application tests reproducible.** Capture
+  platform-specific dependency locks, review upstream advisory fixes and
+  verify the same protocol scenarios in isolated, disposable environments.
+  Keep the headless Home Assistant coverage distinct from full server tests.
+- [ ] **Decide on [#33](https://github.com/WIKKIwk/VirtRig/pull/33) independently.**
+  Recheck [#35](https://github.com/WIKKIwk/VirtRig/pull/35) after its protocol
+  and budget fixes. Keep [#34](https://github.com/WIKKIwk/VirtRig/pull/34)
+  separate until containment, licensing and dependency checks pass.
+- [ ] **Qualify the selected stable scope.** Test uniquely versioned wheel and
+  sdist artifacts, upgrades from 0.6.0, compatibility and release provenance.
+- [ ] **Preserve Modbus ownership.** Keep [issue #4](https://github.com/WIKKIwk/VirtRig/issues/4)
+  with @yousseffaouzi and allow [draft #25](https://github.com/WIKKIwk/VirtRig/pull/25)
+  to mature. The independent follow-up proposed to @kartikbhai23 on
+  [#24](https://github.com/WIKKIwk/VirtRig/pull/24) remains available.
 - [ ] **Collect `v0.7.0-rc.2` Feedback Ahead of `v0.7.0` Final:** Gather community feedback on native OS printing and rendering fidelity before preparing `v0.7.0` stable.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
