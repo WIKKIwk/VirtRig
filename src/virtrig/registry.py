@@ -58,6 +58,7 @@ class ComponentRegistry:
         registry.register_protocol("replay", lambda opts: ReplayProtocolAdapter(opts))
         registry.register_protocol("zpl_printer", cls._create_zpl_printer)
         registry.register_protocol("escpos_printer", cls._create_escpos_printer)
+        registry.register_protocol("tspl_printer", cls._create_tspl_printer)
         for mode in (
             "delimiter",
             "length_prefix",
@@ -130,6 +131,12 @@ class ComponentRegistry:
         from virtrig.printing.adapters import EscPosPrinterAdapter
 
         return EscPosPrinterAdapter(options)
+
+    @staticmethod
+    def _create_tspl_printer(options: dict[str, Any]) -> ProtocolAdapter:
+        from virtrig.printing.adapters import TsplPrinterAdapter
+
+        return TsplPrinterAdapter(options)
 
     def register_protocol(self, name: str, factory: ProtocolFactory) -> None:
         self._protocols[name] = factory
