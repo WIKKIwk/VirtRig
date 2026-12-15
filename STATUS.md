@@ -8,6 +8,19 @@
 
 ## 1. Current state
 
+### Milestone 28 · Contributor integration, Prometheus exporter & `v0.7.0-rc.3` preparation
+
+[Release verification report](docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md)
+(prepared for tag `v0.7.0-rc.3`; not yet tagged or published to PyPI/GitHub Releases).
+
+- **Merged External Contribution — PR [#33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closes [#30](https://github.com/WIKKIwk/VirtRig/issues/30)):** Integrated [@flaviomartil](https://github.com/flaviomartil)'s 4 media presets (`58x40`, `70x100`, `2x1in`, `4x6in`), ZPL II `^GD`/`^GE`/`^FW`, and ESC/POS `ESC *` bit-image coverage via merge commit preserving original contributor authorship.
+- **External Contributor Reviews & Issue Closures:**
+  - Submitted evidence-backed `REQUEST CHANGES` reviews on [#34](https://github.com/WIKKIwk/VirtRig/pull/34#pullrequestreview-6351279121) (Mypy error + `SixLabors.ImageSharp 3.1.12` NuGet/OSV CVEs & Split License 1.0 + core-package separation) and [#35](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6351279395) (TSC TSPL2 `BITMAP` 1-bit polarity & `OVERWRITE`/`OR`/`XOR` composition mode).
+  - Preserved [#25](https://github.com/WIKKIwk/VirtRig/pull/25) as Draft and [#4](https://github.com/WIKKIwk/VirtRig/issues/4) assigned to `@yousseffaouzi`.
+  - Closed [#27](https://github.com/WIKKIwk/VirtRig/issues/27) as completed after Telegraf `v1.41.0` passed 3/3 locally and on Linux CI ([`#49540192594`](https://github.com/WIKKIwk/VirtRig/actions/runs/49540192594)) alongside `16/16` CI ([`#49540127004`](https://github.com/WIKKIwk/VirtRig/actions/runs/49540127004)).
+- **Real Prometheus Modbus Exporter `v0.5.0` Integration (`scripts/app_compat/prometheus_modbus/`, `examples/app_compat/prometheus_modbus/`):** Added a fifth SHA-256-verified unmodified third-party application compatibility suite (`RichiH/modbus_exporter v0.5.0`, Apache-2.0) covering `FC1`–`FC4`, all four `float32` endiannesses (`big`/`mixed`/`yolo`/`little`), `factor`, `specialValues`, multi-target `sub_target`, timeout/outage HTTP 500 + recovery, and 8 concurrent scrapes (`3/3 PASS` on `virtrig==0.6.0` and `PASS` on `0.7.0rc3`).
+- **`v0.7.0-rc.3` Release Candidate Qualified:** Bumped package metadata to `0.7.0rc3` (`pyproject.toml`, `src/virtrig/__init__.py`, `uv.lock`, `CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`), verified `385 passed, 5 skipped` full pytest, `5/5` clean install/upgrade paths (`0.6.0`/`0.7.0rc2 -> 0.7.0rc3`), `0` OSV CVEs, and `5/5` unmodified third-party app suites against `virtrig-0.7.0rc3-py3-none-any.whl`. **Stable `v0.6.0` remains published latest; `v0.7.0` stable remains on HOLD.**
+
 ### Milestone 27 · Handover, contributor qualification, Telegraf integration & `v0.7.0-rc.3` readiness
 
 [Qualification report](docs/audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md)

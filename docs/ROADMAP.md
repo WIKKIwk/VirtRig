@@ -244,7 +244,15 @@
 - [x] Implemented real, SHA-256-verified **InfluxData Telegraf `v1.41.0`** (`inputs.modbus`) compatibility suite (`scripts/app_compat/telegraf/`, `examples/app_compat/telegraf/`, `.github/workflows/app-compat.yml`), verified `3/3 PASS` against both published `virtrig==0.6.0` and the checkout wheel, alongside Node-RED, Home Assistant Core, and FUXA.
 - [x] Published [Milestone 27 Audit & Release Readiness Report](audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md) assessing `v0.7.0-rc.3` readiness and maintaining `HOLD` on `v0.7.0` stable.
 
-## 26. Next recommended steps
+---
+
+## 26. Milestone 28 · Contributor Integration, Prometheus Exporter & `v0.7.0-rc.3` Qualification (Completed on `main`)
+
+- [x] Merged [PR #33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closing [#30](https://github.com/WIKKIwk/VirtRig/issues/30)) preserving original contributor authorship; submitted evidence-backed `REQUEST CHANGES` reviews on [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) and [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35); preserved [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) draft & [#4](https://github.com/WIKKIwk/VirtRig/issues/4); closed [#27](https://github.com/WIKKIwk/VirtRig/issues/27) with verified Telegraf CI links.
+- [x] Added real SHA-256-verified **Prometheus Modbus Exporter `v0.5.0`** (`RichiH/modbus_exporter`, Apache-2.0) compatibility suite (`scripts/app_compat/prometheus_modbus/`, `examples/app_compat/prometheus_modbus/`, `.github/workflows/app-compat.yml`), expanding the verified third-party compatibility matrix to **5 unmodified applications**.
+- [x] Prepared and qualified **`0.7.0rc3`** (`CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md`, exact wheel/sdist builds, `5/5` clean install/upgrade paths, and `5/5` app-compat suites against `virtrig==0.7.0rc3`) pending maintainer authorization to push tag `v0.7.0-rc.3`.
+
+## 27. Next recommended steps
 
 - [ ] **Make the third-party application tests reproducible.** Capture
   platform-specific dependency locks, review upstream advisory fixes and
