@@ -612,7 +612,11 @@ class PrintJobInspectorServer:
                     raw_ext = (
                         "zpl"
                         if found_raw.language == "zpl"
-                        else ("pdf" if found_raw.raw_bytes.startswith(b"%PDF-") else "bin")
+                        else (
+                            "tspl"
+                            if found_raw.language == "tspl"
+                            else ("pdf" if found_raw.raw_bytes.startswith(b"%PDF-") else "bin")
+                        )
                     )
                     self._send(
                         HTTPStatus.OK,

@@ -49,11 +49,32 @@ SAMPLE_ESCPOS = (
     b"\x1dV\x00"
 )
 
+SAMPLE_TSPL = (
+    "SIZE 50 mm,70 mm\n"
+    "GAP 3 mm,0 mm\n"
+    "DIRECTION 1,0\n"
+    "CLS\n"
+    "BOX 16,16,384,544,3\n"
+    'TEXT 32,34,"3",0,1,1,"VIRTRIG TSPL CLI"\n'
+    'BARCODE 32,120,"128",70,1,0,2,2,"CLI-TSPL-OK"\n'
+    'QRCODE 120,260,M,5,A,0,"https://virtrig.invalid/tspl/cli"\n'
+    "PRINT 1,1\n"
+)
 
-def _http_get(url: str, timeout: float = 5.0) -> tuple[int, bytes]:
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CLI_SAMPLES_DIR = REPO_ROOT / "examples" / "printing" / "cli_samples"
+
+
+def _http_get_with_headers(url: str, timeout: float = 5.0) -> tuple[int, dict[str, str], bytes]:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(url, timeout=timeout) as resp:
-        return int(resp.status), resp.read()
+        hdrs = {k.lower(): v for k, v in resp.headers.items()}
+        return int(resp.status), hdrs, resp.read()
+
+
+def _http_get(url: str, timeout: float = 5.0) -> tuple[int, bytes]:
+    status, _, body = _http_get_with_headers(url, timeout=timeout)
+    return status, body
 
 
 def test_printing_render_missing_extras_clean_error(
@@ -71,10 +92,11 @@ def test_printing_render_missing_extras_clean_error(
 
     monkeypatch.setattr(barcodes_mod, "require_printing_extras", _boom)
 
-    rc = main(["printing", "render", str(zpl_file)])
-    captured = capsys.readouterr()
-    assert rc == 1
-    assert "virtrig[printing]" in captured.err
+    for proto in ("zpl", "escpos", "tspl"):
+        rc = main(["printing", "render", str(zpl_file), "--protocol", proto])
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "virtrig[printing]" in captured.err
 
 
 def test_printing_thermal_missing_extras_clean_error(
@@ -88,10 +110,11 @@ def test_printing_thermal_missing_extras_clean_error(
 
     monkeypatch.setattr(barcodes_mod, "require_printing_extras", _boom)
 
-    rc = main(["printing", "thermal", "--duration", "0"])
-    captured = capsys.readouterr()
-    assert rc == 1
-    assert "virtrig[printing]" in captured.err
+    for proto in ("zpl", "escpos", "tspl"):
+        rc = main(["printing", "thermal", "--protocol", proto, "--duration", "0"])
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "virtrig[printing]" in captured.err
 
 
 @requires_printing
@@ -141,6 +164,11 @@ def test_printing_render_argument_validation(
     assert rc5 == 1
     assert "empty" in capsys.readouterr().err
 
+    # Invalid --max-job-bytes below SecurityLimits minimum (1024)
+    rc6 = main(["printing", "render", str(zpl_file), "--max-job-bytes", "100"])
+    assert rc6 == 1
+    assert "Render failed" in capsys.readouterr().err
+
 
 @requires_printing
 def test_printing_render_rejects_oversized_input(
@@ -159,6 +187,15 @@ def test_printing_render_rejects_oversized_input(
     err = capsys.readouterr().err
     assert rc == 1
     assert "exceeds maximum job size" in err
+
+    # Tighter custom --max-job-bytes limit enforced before rendering
+    mid_file = tmp_path / "mid.tspl"
+    mid_file.write_text(SAMPLE_TSPL + ("REM " + "A" * 1200 + "\n"), encoding="utf-8")
+    rc_custom = main(
+        ["printing", "render", str(mid_file), "--protocol", "tspl", "--max-job-bytes", "1024"]
+    )
+    assert rc_custom == 1
+    assert "exceeds maximum job size" in capsys.readouterr().err
 
 
 @requires_printing
@@ -414,6 +451,249 @@ def test_printing_thermal_live_tcp_inspector_and_export(tmp_path: Path) -> None:
         exported_pdfs = list(out_dir.glob("*.pdf"))
         assert len(exported_pngs) == 1
         assert len(exported_pdfs) == 1
+    finally:
+        if proc.poll() is None:
+            if sys.platform == "win32":
+                proc.terminate()
+            else:
+                proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+
+    if sys.platform != "win32":
+        assert proc.returncode == 0
+
+
+@requires_printing
+@pytest.mark.parametrize(
+    ("dpi", "dpmm", "expected_w", "expected_h"),
+    [
+        (203, None, 400, 559),
+        (300, None, 591, 827),
+        (600, None, 1181, 1654),
+        (203, 8.0, 400, 560),
+        (300, 12.0, 600, 840),
+        (600, 24.0, 1200, 1680),
+    ],
+)
+@pytest.mark.parametrize("protocol", ["zpl", "tspl"])
+def test_printing_render_50x70_dpi_and_dpmm_matrix(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    protocol: str,
+    dpi: int,
+    dpmm: float | None,
+    expected_w: int,
+    expected_h: int,
+) -> None:
+    if protocol == "zpl":
+        src = tmp_path / "label.zpl"
+        src.write_text(
+            "^XA^FO20,20^A0N,30,30^FD50x70 MATRIX^FS"
+            "^FO20,80^BY2,3,70^BCN,70,Y,N,N^FDMATRIX-ZPL^FS^XZ\n",
+            encoding="utf-8",
+        )
+        expected_code = "MATRIX-ZPL"
+    else:
+        src = tmp_path / "label.tspl"
+        src.write_text(
+            'SIZE 50 mm,70 mm\nGAP 3 mm,0 mm\nCLS\nTEXT 20,20,"3",0,1,1,"50x70 MATRIX"\n'
+            'BARCODE 20,80,"128",70,1,0,2,2,"MATRIX-TSPL"\nPRINT 1,1\n',
+            encoding="utf-8",
+        )
+        expected_code = "MATRIX-TSPL"
+
+    out_dir = tmp_path / f"out_{protocol}_{dpi}_{dpmm}"
+    argv = [
+        "printing",
+        "render",
+        str(src),
+        "--protocol",
+        protocol,
+        "--media",
+        "50x70",
+        "--dpi",
+        str(dpi),
+        "--pdf",
+        "--svg",
+        "--decode-barcodes",
+        "--out-dir",
+        str(out_dir),
+        "--json",
+    ]
+    if dpmm is not None:
+        argv.extend(["--dpmm", str(dpmm)])
+
+    rc = main(argv)
+    captured = capsys.readouterr()
+    assert rc == 0, captured.err
+
+    data = json.loads(captured.out)
+    assert data["protocol"] == protocol
+    assert data["completeness"] == "complete"
+    page = data["pages"][0]
+    assert page["width_px"] == expected_w
+    assert page["height_px"] == expected_h
+    assert page["has_pdf"] is True
+    assert page["has_svg"] is True
+    assert any(bc["text"] == expected_code for bc in page["barcodes"])
+    assert (out_dir / "page_001.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert (out_dir / "page_001.pdf").read_bytes().startswith(b"%PDF-")
+    assert "<svg" in (out_dir / "page_001.svg").read_text(encoding="utf-8")
+
+
+@requires_printing
+def test_printing_render_committed_cli_sample_files(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cases = [
+        (
+            "zpl",
+            CLI_SAMPLES_DIR / "label_50x70.zpl",
+            ["--media", "50x70", "--dpmm", "8", "--pdf", "--svg"],
+            {"ZPL-5070-OK", "https://virtrig.invalid/zpl/5070"},
+        ),
+        (
+            "tspl",
+            CLI_SAMPLES_DIR / "label_50x70.tspl",
+            ["--media", "50x70", "--dpmm", "8", "--pdf", "--svg"],
+            {"TSPL-5070-OK", "https://virtrig.invalid/tspl/5070"},
+        ),
+        (
+            "escpos",
+            CLI_SAMPLES_DIR / "receipt_80mm.bin",
+            ["--media", "receipt_80mm", "--dpi", "203", "--pdf"],
+            {"POS-80MM-OK", "https://virtrig.invalid/escpos/80"},
+        ),
+    ]
+    for proto, sample_path, extra_args, expected_texts in cases:
+        out_dir = tmp_path / f"sample_{proto}"
+        rc = main(
+            [
+                "printing",
+                "render",
+                str(sample_path),
+                "--protocol",
+                proto,
+                *extra_args,
+                "--decode-barcodes",
+                "--out-dir",
+                str(out_dir),
+                "--json",
+            ]
+        )
+        captured = capsys.readouterr()
+        assert rc == 0, f"{proto} sample failed: {captured.err}"
+        data = json.loads(captured.out)
+        assert data["completeness"] == "complete"
+        assert data["diagnostics"] == []
+        decoded = {bc["text"] for bc in data["pages"][0]["barcodes"]}
+        assert expected_texts.issubset(decoded), f"{proto} decoded={decoded}"
+
+
+@requires_printing
+def test_printing_thermal_live_tcp_tspl_inspector_limits_and_export(tmp_path: Path) -> None:
+    from virtrig.printing.barcodes import decode_barcodes_from_png
+
+    out_dir = tmp_path / "tspl_out"
+    cmd = [
+        sys.executable,
+        "-m",
+        "virtrig.cli",
+        "printing",
+        "thermal",
+        "--protocol",
+        "tspl",
+        "--name",
+        "cli-tspl-live",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--media",
+        "50x70",
+        "--dpmm",
+        "8",
+        "--pdf",
+        "--svg",
+        "--max-job-bytes",
+        "4096",
+        "--out-dir",
+        str(out_dir),
+        "--inspector",
+        "--inspector-port",
+        "0",
+    ]
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert proc.stdout is not None
+        ready_line = proc.stdout.readline().strip()
+        inspector_line = proc.stdout.readline().strip()
+
+        assert "protocol=tspl_printer" in ready_line
+        m_ep = re.search(r"endpoint=([0-9.]+):(\d+)", ready_line)
+        m_url = re.search(r"INSPECTOR url=(http://127\.0\.0\.1:\d+)", inspector_line)
+        assert m_ep is not None, f"Unexpected READY line: {ready_line!r}"
+        assert m_url is not None, f"Unexpected INSPECTOR line: {inspector_line!r}"
+
+        host, port = m_ep.group(1), int(m_ep.group(2))
+        inspector_url = m_url.group(1).rstrip("/")
+
+        # 1) Send an oversized TSPL payload (> 4096 B) first to verify budget enforcement & recovery
+        with socket.create_connection((host, port), timeout=5.0) as sock:
+            sock.sendall(b"REM " + b"X" * 4500 + b"\nPRINT 1,1\n")
+
+        # 2) Send a valid TSPL label in fragmented TCP chunks
+        tspl_bytes = SAMPLE_TSPL.encode("utf-8")
+        with socket.create_connection((host, port), timeout=5.0) as sock:
+            for idx in range(0, len(tspl_bytes), 13):
+                sock.sendall(tspl_bytes[idx : idx + 13])
+
+        deadline = time.monotonic() + 10.0
+        jobs: list[dict[str, object]] = []
+        while time.monotonic() < deadline:
+            status, body = _http_get(f"{inspector_url}/jobs.json")
+            assert status == 200
+            jobs = json.loads(body.decode("utf-8"))["jobs"]
+            if jobs:
+                break
+            time.sleep(0.05)
+
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["device_id"] == "cli-tspl-live"
+        assert job["language"] == "tspl"
+        assert job["completeness"] == "complete"
+        job_id = str(job["job_id"])
+
+        png_status, png_bytes = _http_get(f"{inspector_url}/jobs/{job_id}/page/0.png")
+        assert png_status == 200
+        assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        decoded = {sym.text for sym in decode_barcodes_from_png(png_bytes)}
+        assert {"CLI-TSPL-OK", "https://virtrig.invalid/tspl/cli"}.issubset(decoded)
+
+        raw_status, raw_hdrs, raw_bytes = _http_get_with_headers(
+            f"{inspector_url}/jobs/{job_id}/raw"
+        )
+        assert raw_status == 200
+        assert ".tspl" in raw_hdrs.get("content-disposition", "")
+        assert b"CLI-TSPL-OK" in raw_bytes
+
+        assert len(list(out_dir.glob("*.png"))) == 1
+        assert len(list(out_dir.glob("*.pdf"))) == 1
+        assert len(list(out_dir.glob("*.svg"))) == 1
     finally:
         if proc.poll() is None:
             if sys.platform == "win32":

@@ -205,16 +205,16 @@ def build_parser() -> argparse.ArgumentParser:
     def _add_thermal_media_args(sub: argparse.ArgumentParser) -> None:
         sub.add_argument(
             "--protocol",
-            choices=["zpl", "escpos"],
+            choices=["zpl", "escpos", "tspl"],
             default="zpl",
-            help="Thermal printer command language (default: zpl)",
+            help="Thermal printer command language: zpl, escpos, or tspl (default: zpl)",
         )
         sub.add_argument(
             "--media",
             default=None,
             help=(
                 "Standard media preset name (e.g. 50x70, 70x100, 100x150, 4x6in, 2x1in, "
-                "receipt_80mm). Defaults to 50x70 for zpl and receipt_80mm for escpos."
+                "receipt_80mm). Defaults to 50x70 for zpl/tspl and receipt_80mm for escpos."
             ),
         )
         sub.add_argument(
@@ -257,16 +257,22 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="Also generate SVG output alongside PNG",
         )
+        sub.add_argument(
+            "--max-job-bytes",
+            type=int,
+            default=None,
+            help="Optional maximum raw job payload size in bytes (1024..33554432)",
+        )
 
     p_print_thermal = print_sub.add_parser(
         "thermal",
-        help="Start a loopback TCP virtual thermal printer (ZPL II or Epson ESC/POS)",
+        help="Start a loopback TCP virtual thermal printer (ZPL II, ESC/POS, or TSPL/TSPL2)",
     )
     _add_thermal_media_args(p_print_thermal)
     p_print_thermal.add_argument(
         "--name",
         default=None,
-        help="Virtual printer device ID (default: virtual-zpl or virtual-escpos)",
+        help="Virtual printer device ID (default: virtual-zpl, virtual-escpos, or virtual-tspl)",
     )
     p_print_thermal.add_argument(
         "--host",
@@ -305,11 +311,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_print_render = print_sub.add_parser(
         "render",
-        help="Render a raw ZPL II or ESC/POS file offline to PNG/PDF/SVG with diagnostics",
+        help="Render a raw ZPL II, ESC/POS, or TSPL/TSPL2 file offline to PNG/PDF/SVG",
     )
     p_print_render.add_argument(
         "input",
-        help="Path to raw ZPL II or ESC/POS command file (or '-' to read stdin)",
+        help="Path to raw ZPL II, ESC/POS, or TSPL command file (or '-' to read stdin)",
     )
     _add_thermal_media_args(p_print_render)
     p_print_render.add_argument(
@@ -736,7 +742,7 @@ def _cmd_printing_doctor(*, as_json: bool) -> int:
     print(f"VirtRig Printing Doctor (platform={caps.platform})")
     thermal_st = "installed" if caps.has_thermal_extra else "missing"
     ipp_st = "installed" if caps.has_ipp_render_extra else "missing"
-    print(f"  virtrig[printing] (ZPL/ESC-POS): {thermal_st}")
+    print(f"  virtrig[printing] (ZPL/ESC-POS/TSPL): {thermal_st}")
     print(f"  virtrig[printing-ipp] (PDF/IPP): {ipp_st}")
     ipp_bin = caps.ippeveprinter_path or "not found"
     cups_ver = caps.cups_version or "n/a"
@@ -872,8 +878,14 @@ def _cmd_printing_render(
     include_svg: bool,
     decode_barcodes: bool,
     as_json: bool,
+    max_job_bytes: int | None = None,
 ) -> int:
-    from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
+    from virtrig.printing.backends import (
+        PillowEscPosBackend,
+        PillowTsplBackend,
+        PillowZplBackend,
+        RenderBackend,
+    )
     from virtrig.printing.barcodes import decode_barcodes_from_png, require_printing_extras
     from virtrig.printing.models import RenderCompleteness, SecurityLimits
 
@@ -888,7 +900,11 @@ def _cmd_printing_render(
             dpmm=dpmm,
             orientation=orientation,
         )
-        limits = SecurityLimits()
+        limits = (
+            SecurityLimits(max_job_bytes=max_job_bytes)
+            if max_job_bytes is not None
+            else SecurityLimits()
+        )
 
         if input_path == "-":
             raw = sys.stdin.buffer.read(limits.max_job_bytes + 1)
@@ -913,7 +929,15 @@ def _cmd_printing_render(
         if not raw:
             raise ValueError("Input print payload is empty.")
 
-        backend: RenderBackend = PillowZplBackend() if protocol == "zpl" else PillowEscPosBackend()
+        backend: RenderBackend
+        if protocol == "zpl":
+            backend = PillowZplBackend()
+        elif protocol == "escpos":
+            backend = PillowEscPosBackend()
+        elif protocol == "tspl":
+            backend = PillowTsplBackend()
+        else:
+            raise ValueError(f"Unsupported thermal protocol: {protocol!r}")
         pages, diagnostics, completeness, copies = backend.render(
             raw,
             media,
@@ -1025,8 +1049,9 @@ async def _run_thermal_printer_async(
     enable_inspector: bool,
     inspector_port: int,
     duration: float | None,
+    max_job_bytes: int | None = None,
 ) -> int:
-    from virtrig.printing import PrintJobInspectorServer, get_printer_store
+    from virtrig.printing import PrintJobInspectorServer, SecurityLimits, get_printer_store
 
     if duration is not None and duration < 0:
         raise ValueError("--duration must be >= 0")
@@ -1035,7 +1060,14 @@ async def _run_thermal_printer_async(
     if not (0 <= inspector_port <= 65535):
         raise ValueError("--inspector-port must be between 0 and 65535")
 
-    proto_name = "zpl_printer" if protocol == "zpl" else "escpos_printer"
+    proto_map = {
+        "zpl": "zpl_printer",
+        "escpos": "escpos_printer",
+        "tspl": "tspl_printer",
+    }
+    if protocol not in proto_map:
+        raise ValueError(f"Unsupported thermal protocol: {protocol!r}")
+    proto_name = proto_map[protocol]
     proto_opts: dict[str, Any] = {
         "media": media.model_dump(mode="python"),
         "include_pdf": include_pdf,
@@ -1043,6 +1075,9 @@ async def _run_thermal_printer_async(
     }
     if out_dir is not None:
         proto_opts["output_dir"] = out_dir
+    if max_job_bytes is not None:
+        limits = SecurityLimits(max_job_bytes=max_job_bytes)
+        proto_opts["limits"] = limits.model_dump(mode="python")
 
     cfg = EngineConfig(
         devices=[
@@ -1115,6 +1150,7 @@ def _cmd_printing_thermal(
     enable_inspector: bool,
     inspector_port: int,
     duration: float | None,
+    max_job_bytes: int | None = None,
 ) -> int:
     from virtrig.printing.barcodes import require_printing_extras
 
@@ -1143,6 +1179,7 @@ def _cmd_printing_thermal(
                 enable_inspector=enable_inspector,
                 inspector_port=inspector_port,
                 duration=duration,
+                max_job_bytes=max_job_bytes,
             )
         )
     except KeyboardInterrupt:
@@ -1207,6 +1244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 enable_inspector=args.inspector,
                 inspector_port=args.inspector_port,
                 duration=args.duration,
+                max_job_bytes=args.max_job_bytes,
             )
         if args.print_command == "render":
             return _cmd_printing_render(
@@ -1223,6 +1261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 include_svg=args.svg,
                 decode_barcodes=args.decode_barcodes,
                 as_json=args.as_json,
+                max_job_bytes=args.max_job_bytes,
             )
         return 1
     if args.command == "import-trace":
