@@ -20,11 +20,12 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | `virtrig hardware show <solution_id> [--json]` | `v0.6.0` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
 | `virtrig printing doctor [--json]` | `v0.7.0-rc.2` | Read-only check of VirtRig printing extras (`[printing]`, `[printing-ipp]`) and host OS CUPS/IPP tools |
 | `virtrig printing ipp [--name ...] [--port 0] [--media a4] [--dpi 150] [--inspector] [--register-cups-queue NAME] [--duration SEC]` | `v0.7.0-rc.2` | Start a loopback-only virtual IPP printer with optional read-only browser inspector and opt-in temporary CUPS queue |
-| `virtrig printing thermal [--protocol zpl\|escpos] [--port 0] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [-o DIR] [--inspector] [--duration SEC]` | `main` *(post-`v0.7.0-rc.3`)* | Start a loopback TCP virtual thermal printer (`zpl_printer` or `escpos_printer`) with optional read-only browser inspector and automatic page export |
-| `virtrig printing render <file\|-> [--protocol zpl\|escpos] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [-o DIR] [--decode-barcodes] [--json]` | `main` *(post-`v0.7.0-rc.3`)* | Render a raw ZPL II or ESC/POS file offline to PNG/PDF/SVG with physical geometry, explicit diagnostics, and optional independent `zxing-cpp` barcode decoding |
+| `virtrig printing thermal [--protocol zpl\|escpos\|tspl] [--port 0] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--inspector] [--duration SEC]` | `main` *(post-`v0.7.0-rc.3`)* | Start a loopback TCP virtual thermal printer (`zpl_printer`, `escpos_printer`, or `tspl_printer`) with optional read-only browser inspector and automatic page export |
+| `virtrig printing render <file\|-> [--protocol zpl\|escpos\|tspl] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--decode-barcodes] [--json]` | `main` *(post-`v0.7.0-rc.3`)* | Render a raw ZPL II, ESC/POS, or TSPL/TSPL2 file offline to PNG/PDF/SVG with physical geometry, explicit diagnostics, and optional independent `zxing-cpp` barcode decoding |
 
-!!! note "Optional Virtual Printing Lab (`v0.7.0-rc.3`)"
-    Installing `pip install --pre "virtrig[printing]==0.7.0rc3"` automatically registers `zpl_printer` and `escpos_printer` protocol adapters (visible in `virtrig plugins --json` and runnable via `virtrig run` or the Python SDK). Installing `pip install --pre "virtrig[printing-ipp]==0.7.0rc3"` adds `VirtualIppPrinter` and `render_document_bytes` under `virtrig.printing`.
+!!! note "Version Separation: Published `v0.7.0-rc.3` vs. `main`"
+    - **Published `v0.7.0-rc.3`** (`pip install --pre "virtrig[printing]==0.7.0rc3"`): registers `zpl_printer` and `escpos_printer` plus `virtrig printing doctor` and `virtrig printing ipp` (`virtrig[printing-ipp]==0.7.0rc3`).
+    - **`main` *(next release after `v0.7.0-rc.3`)*:** adds `tspl_printer` (TSC TSPL/TSPL2, PR `#35`) and the unified `virtrig printing thermal` and `virtrig printing render` CLI commands across ZPL II, ESC/POS, and TSPL/TSPL2.
 
 ## Common CLI Workflows
 
@@ -38,7 +39,9 @@ virtrig hardware show virtrig-socketcan
 virtrig validate examples/profiles/modbus_tcp.yaml
 virtrig run examples/profiles/modbus_tcp.yaml --duration 5 --record session.jsonl
 
-# Offline ZPL II rendering, barcode verification, and live loopback thermal printer (main, requires virtrig[printing])
-virtrig printing render label.zpl --media 70x100 --dpmm 8 --pdf --decode-barcodes -o ./out --json
-virtrig printing thermal --protocol zpl --port 9100 --media 70x100 --dpmm 8 --inspector
+# Unified offline rendering + barcode decode & live TCP virtual printers (main, requires virtrig[printing])
+virtrig printing render examples/printing/cli_samples/label_50x70.zpl --protocol zpl --media 50x70 --dpmm 8 --pdf --svg --decode-barcodes -o /tmp/zpl_out --json
+virtrig printing render examples/printing/cli_samples/label_50x70.tspl --protocol tspl --media 50x70 --dpmm 8 --pdf --svg --decode-barcodes -o /tmp/tspl_out --json
+virtrig printing render examples/printing/cli_samples/receipt_80mm.bin --protocol escpos --media receipt_80mm --dpi 203 --pdf --decode-barcodes -o /tmp/escpos_out --json
+virtrig printing thermal --protocol tspl --port 9100 --media 50x70 --dpmm 8 --inspector
 ```

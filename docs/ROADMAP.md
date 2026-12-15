@@ -257,13 +257,21 @@
 ## 27. Milestone 29 · `v0.7.0-rc.3` Publication, Contributor Requalification & Thermal Printing CLI (Completed)
 
 - [x] Published annotated tag `v0.7.0-rc.3` (`996af11`), PyPI `virtrig==0.7.0rc3` via OIDC Trusted Publishing (`#49548182645`), and GitHub Pre-Release `v0.7.0-rc.3` with byte-for-byte SHA-256 parity and `5/5` live `--no-cache` PyPI install/upgrade acceptance tests while preserving `v0.6.0` as stable `Latest`.
-- [x] Requalified [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`6261ed3`: all functional/TSPL2 checks green, 1-line `mypy` `unused-ignore` blocker reported in review `#6351814223`) and [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) (`a3a743b`: Mypy/isolation/conflicts clean, invited conversion to Draft in `#7736250241` pending upstream `ImageSharp` resolution).
-- [x] Added `virtrig printing thermal` and `virtrig printing render` CLI ergonomics (`src/virtrig/cli.py`, `tests/test_printing_cli.py`, `docs/portal/reference/cli.md`) without overlapping any open community issue.
+- [x] Requalified [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`6261ed3` -> `ae3b390`, `16/16` CI `#49549840598`, `APPROVED` `#6351990681`) and [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) (`a3a743b`, converted to Draft by contributor `#7736335864` pending upstream `ImageSharp` resolution).
+- [x] Added `virtrig printing thermal` and `virtrig printing render` CLI ergonomics (`8f2bf84`, CI `#49550405743` `16/16`) without overlapping any open community issue.
 
-## 28. Next recommended steps
+---
 
-- [ ] **Merge [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) once its 1-line `unused-ignore` fix lands and CI passes `16/16`.** Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD until upstream `BinaryKits.Zpl` resolves vulnerable / Split-Licensed `SixLabors.ImageSharp 3.x`.
-- [ ] **Qualify `v0.7.0` stable scope** after integrating verified RC3 feedback and TSPL2 (`#35`), preserving `v0.6.0` as stable until every stable release gate passes.
-- [ ] **Preserve Modbus ownership.** Keep [issue #4](https://github.com/WIKKIwk/VirtRig/issues/4) with `@yousseffaouzi` and allow [draft #25](https://github.com/WIKKIwk/VirtRig/pull/25) to mature.
+## 28. Milestone 30 · TSPL/TSPL2 Integration & Unified Printing CLI (Completed on `main`)
+
+- [x] Merged [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d38947e`, closing [#28](https://github.com/WIKKIwk/VirtRig/issues/28)) preserving `@flaviomartil`'s original commit authorship after isolated pre-merge verification on `8f2bf84` (`432 passed, 5 skipped`).
+- [x] Extended `virtrig printing thermal` and `virtrig printing render` to a unified 3-protocol interface (`--protocol zpl|escpos|tspl` + `--max-job-bytes`), updated `PrintJobInspectorServer` `.tspl` raw download extension, added reproducible synthetic samples (`examples/printing/cli_samples/`), and verified all 3 protocols across `203`/`300`/`600` DPI, `8`/`12`/`24` `dpmm`, PNG/PDF/SVG, `zxing-cpp` barcode/QR decoding, live TCP + inspector, and core-only safety (`tests/test_printing_cli.py`: `23 passed`).
+- [x] Preserved `v0.7.0-rc.3` (`996af11`) immutable and clearly separated published `0.7.0rc3` features from post-RC3 `main` changes in all CLI and Virtual Printing Lab documentation.
+
+## 29. Next recommended steps
+
+- [ ] **Qualify & Publish `v0.7.0-rc.4` (Recommended before `v0.7.0` stable):** Package the new post-RC3 `tspl_printer` (`#35`) and unified `virtrig printing thermal|render` CLI so external developers can test TSPL/TSPL2 and the unified CLI from PyPI before locking the `v0.7.0` stable API surface.
+- [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` is resolved (`#34`) and `@yousseffaouzi` marks `#25` ready for review (`#4`).
+- [ ] **Priority Unclaimed Maintainer Work — Virtual Printing Lab & App Interop:** Add a sixth reproducible third-party application compatibility suite (e.g., **OpenPLC / ScadaBR** or **python-tspl / py-tspl** independent client interop against `tspl_printer`, or **OPC UA / MQTT** research without overlapping open community issues `#3`–`#21`, `#29`, `#31`–`#32`), and prepare `v0.7.0` final stable qualification checklist.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.

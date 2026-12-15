@@ -8,6 +8,12 @@
 
 ## 1. Current state
 
+### Milestone 30 · TSPL/TSPL2 Integration & Unified Printing CLI (`main`, post-`v0.7.0-rc.3`)
+
+- **Merged External Contribution — PR [#35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d38947e`, closes [#28](https://github.com/WIKKIwk/VirtRig/issues/28)):** Integrated [@flaviomartil](https://github.com/flaviomartil)'s TSC TSPL / TSPL2 parser, renderer (`PillowTsplBackend`), and stateful `tspl_printer` adapter (`ae3b390`, CI [`#49549840598`](https://github.com/WIKKIwk/VirtRig/actions/runs/49549840598) `16/16`, Review [`#6351990681`](https://github.com/WIKKIwk/VirtRig/pull/35#pullrequestreview-6351990681) `APPROVED`) via merge commit preserving original contributor authorship (`432 passed, 5 skipped` in isolated pre-merge qualification).
+- **Unified Printing CLI (`virtrig printing thermal|render --protocol zpl|escpos|tspl`):** Extended both `virtrig printing thermal` and `virtrig printing render` with `--protocol tspl` and configurable `--max-job-bytes`, added `.tspl` raw-download extension in `PrintJobInspectorServer`, created reproducible synthetic samples under `examples/printing/cli_samples/` (`label_50x70.zpl`, `label_50x70.tspl`, `receipt_80mm.bin`), and expanded `tests/test_printing_cli.py` (`23 passed`) covering ZPL II, ESC/POS, and TSPL/TSPL2 across `203`/`300`/`600` DPI and `8`/`12`/`24` `dpmm`, PNG/PDF/SVG, independent `zxing-cpp` barcode/QR decoding, live loopback TCP + inspector, resource limits, cancellation, and core-only safety.
+- **Release Separation & Community Preservation:** Published tag `v0.7.0-rc.3` (`996af11`) and stable `v0.6.0` remain completely untouched; `tspl_printer` and `virtrig printing thermal|render` are explicitly marked as post-`v0.7.0-rc.3` (`main`, targeted for the next release). PR [#34](https://github.com/WIKKIwk/VirtRig/pull/34) and PR [#25](https://github.com/WIKKIwk/VirtRig/pull/25) remain preserved as Draft/HOLD alongside all 18 remaining open community issues.
+
 ### Milestone 29 · `v0.7.0-rc.3` Publication, Contributor Requalification & Thermal Printing CLI
 
 - **Published Public Pre-Release Candidate `v0.7.0-rc.3` (`virtrig==0.7.0rc3`):**
