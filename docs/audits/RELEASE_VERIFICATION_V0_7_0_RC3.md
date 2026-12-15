@@ -1,10 +1,12 @@
-# VirtRig `v0.7.0-rc.3` Release Qualification Report (Pre-Publication)
+# VirtRig `v0.7.0-rc.3` Release Qualification & Post-Publication Verification
 
 - **Date:** 2026-12-15
-- **Target Version:** `0.7.0rc3` (proposed Git tag: `v0.7.0-rc.3`, pre-release; **NOT YET TAGGED OR PUBLISHED**)
-- **Preserved Stable Baseline:** `v0.6.0` (`virtrig==0.6.0`)
+- **Published Pre-Release Version:** `0.7.0rc3` (annotated Git tag `v0.7.0-rc.3` on `996af11c2b0069cc2aca65946fd364af8d5431fc`)
+- **PyPI Pre-Release:** <https://pypi.org/project/virtrig/0.7.0rc3/>
+- **GitHub Pre-Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.3>
+- **Preserved Stable Baseline:** `v0.6.0` (`virtrig==0.6.0`, `pip install virtrig` without `--pre`)
 - **Superseded Pre-Release:** `v0.7.0-rc.2` (`virtrig==0.7.0rc2`, tag `eaef76e`)
-- **Host Qualification Environment:** macOS `Darwin 27.3.0 arm64`, CPython `3.12.13` via `uv`, CUPS `ippeveprinter`, Node.js `v22`, InfluxData Telegraf `v1.41.0`, Prometheus Modbus Exporter `v0.5.0`
+- **CI & OIDC Runs:** Pre-tag CI [`#49544872234`](https://github.com/WIKKIwk/VirtRig/actions/runs/49544872234) (`16/16` `success`), Docs Portal [`#49544872060`](https://github.com/WIKKIwk/VirtRig/actions/runs/49544872060) (`2/2` `success`), Linux `prometheus_modbus` [`#49544873744`](https://github.com/WIKKIwk/VirtRig/actions/runs/49544873744) (`1/1` `success`), Tag Build [`#49548183571`](https://github.com/WIKKIwk/VirtRig/actions/runs/49548183571) (`1/1` `success`), OIDC Trusted Publishing [`#49548182645`](https://github.com/WIKKIwk/VirtRig/actions/runs/49548182645) (`2/2` `success`)
 
 ---
 
@@ -48,14 +50,23 @@
 
 ---
 
-## 4. Artifact Checksums (Pre-Tag Local Verification)
+## 4. Published Artifact Checksums & Live Post-Publication Acceptance
 
-- `virtrig-0.7.0rc3-py3-none-any.whl` (`205 KiB`): `ba9f5a5c8adea95629b5c18eebfce9338659d66a25ce54f0499a55d3a3a409c0`
-- *(Note: Official PyPI & GitHub Pre-Release artifacts and `SHA256SUMS.txt` will be built cleanly from the authorized `v0.7.0-rc.3` Git tag via OIDC Trusted Publishing `.github/workflows/release.yml`.)*
+Verified byte-for-byte identical across **Local == OIDC Build == PyPI == GitHub Release == `SHA256SUMS.txt`**:
+
+- `virtrig-0.7.0rc3-py3-none-any.whl` (`210,115 B`): `ba9f5a5c8adea95629b5c18eebfce9338659d66a25ce54f0499a55d3a3a409c0`
+- `virtrig-0.7.0rc3.tar.gz` (`1,196,571 B`): `a04477493b252b2be8dbec313230a7f14bf943acabe6aca40ffecce1ce545ce4`
+
+### Live `--no-cache` PyPI Post-Publication Acceptance (`5 / 5 PASS`)
+1. Default `uv pip install --no-cache virtrig` (no `--pre`) -> resolved **`virtrig 0.6.0`** (stable preserved).
+2. Clean `virtrig==0.7.0rc3` core-only install -> **`virtrig 0.7.0rc3`**, `virtrig validate` green.
+3. Clean `virtrig[printing,printing-ipp]==0.7.0rc3` install -> ZPL II + PR `#33` presets (`58x40`, `70x100`, `2x1in`, `4x6in`) + `^GE`/`^GD` + `zxing-cpp` decode (`PYPI-RC3`) + ESC/POS + PDFium PDF render all **PASS**.
+4. Live PyPI upgrade `0.6.0 -> 0.7.0rc3` -> **`virtrig 0.7.0rc3` PASS**.
+5. Live PyPI upgrade `0.7.0rc2 -> 0.7.0rc3` -> **`virtrig 0.7.0rc3` PASS**.
 
 ---
 
-## 5. Pre-Publication Decision
+## 5. Publication Status & Stable Decision
 
-- **`v0.7.0-rc.3` Pre-Release Recommendation:** **GO** (subject to green cross-platform CI on the final `0.7.0rc3` commit and explicit maintainer authorization to push tag `v0.7.0-rc.3`).
-- **`v0.7.0` Stable Release Recommendation:** **HOLD** (keep `v0.6.0` as latest stable until `v0.7.0-rc.3` pre-release validation completes and remaining external printing PR decisions are settled).
+- **`v0.7.0-rc.3` Pre-Release:** **PUBLISHED & VERIFIED** on PyPI and GitHub Pre-Releases (tag `v0.7.0-rc.3` immutable at `996af11c2b0069cc2aca65946fd364af8d5431fc`).
+- **`v0.7.0` Stable Release:** **HOLD** (keep `v0.6.0` as latest stable until `v0.7.0-rc.3` community feedback and remaining external PR decisions are settled).

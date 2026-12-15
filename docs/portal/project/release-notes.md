@@ -1,5 +1,5 @@
 ---
-description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.2 (Native OS Printing & Fidelity), v0.7.0-rc.1, v0.5.0, and SHA-256 audits."
+description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.3 (candump, Printing presets & shapes, Lifecycle hardening, Telegraf & Prometheus), v0.7.0-rc.2, v0.7.0-rc.1, v0.5.0, and SHA-256 audits."
 ---
 # Release Notes & Version History
 
@@ -9,7 +9,15 @@ VirtRig follows [Semantic Versioning](https://semver.org/) and publishes verifie
 
 ## Current Published Releases
 
-### `v0.7.0-rc.2` (Current Public Pre-Release Candidate — `2026-12-12`)
+### `v0.7.0-rc.3` (Current Public Pre-Release Candidate — `2026-12-15`)
+- **Install:** `pip install --pre "virtrig[printing]==0.7.0rc3"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc3"` *(supersedes `v0.7.0-rc.2`; preserves `v0.6.0` as default stable)*
+- **Links:** [PyPI `0.7.0rc3`](https://pypi.org/project/virtrig/0.7.0rc3/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.3) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.3.md) · [Verification Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md) · [Lifecycle Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md) · [Supply-Chain Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/SUPPLY_CHAIN_AUDIT.md)
+- **Highlights:**
+  - **Community Contributions:** Zero-dependency `candump` Classical CAN & CAN FD log importer by [@exitliqllm](https://github.com/exitliqllm) ([#26](https://github.com/WIKKIwk/VirtRig/pull/26)); 4 new media presets (`58x40`, `70x100`, `2x1in`, `4x6in`), ZPL II `^GD`/`^GE`/`^FW`, and ESC/POS `ESC *` bit-image coverage by [@flaviomartil](https://github.com/flaviomartil) ([#33](https://github.com/WIKKIwk/VirtRig/pull/33)).
+  - **Lifecycle, Off-Loop Rendering & Supply Chain:** Transactional startup/teardown ownership (`lifecycle.py`), off-loop ZPL/ESC-POS worker-thread rendering (`asyncio.to_thread`), tighter preflight allocation bounds, `uv sync --locked`, SHA-pinned Actions, and full 39-package OSV & license audits (`0` advisories).
+  - **5 Unmodified Third-Party Applications Verified:** Added SHA-256-verified **InfluxData Telegraf `v1.41.0`** (`inputs.modbus`) and **Prometheus Modbus Exporter `v0.5.0`** (`RichiH/modbus_exporter`) suites alongside Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098`.
+
+### `v0.7.0-rc.2` (Superseded Pre-Release Candidate — `2026-12-12`)
 - **Install:** `pip install --pre "virtrig[printing]==0.7.0rc2"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc2"` *(supersedes `v0.7.0-rc.1`; preserves `v0.6.0` as default stable)*
 - **Links:** [PyPI `0.7.0rc2`](https://pypi.org/project/virtrig/0.7.0rc2/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.2) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.2.md) · [Fidelity Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINT_RENDERING_FIDELITY_REPORT.md) · [OS Printing Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/OS_PRINTING_COMPATIBILITY_REPORT.md)
 - **Highlights:**

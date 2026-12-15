@@ -10,17 +10,17 @@ description: "VirtRig Virtual Printing Lab: optional offline ZPL II, Epson ESC/P
 
 ---
 
-## Install Optional Printing Support (`v0.7.0-rc.2` Pre-Release)
+## Install Optional Printing Support (`v0.7.0-rc.3` Pre-Release)
 
 ```bash
 # Industrial thermal label & receipt printing (ZPL II + Epson ESC/POS)
-pip install --pre "virtrig[printing]==0.7.0rc2"
+pip install --pre "virtrig[printing]==0.7.0rc3"
 
 # Driverless network IPP & PDF / PWG Raster document rendering
-pip install --pre "virtrig[printing-ipp]==0.7.0rc2"
+pip install --pre "virtrig[printing-ipp]==0.7.0rc3"
 
 # Both thermal and driverless IPP printing
-pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc2"
+pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc3"
 ```
 
 | Optional Extra | Package | Tested Version | License | Role in Virtual Printing Lab |
@@ -129,10 +129,10 @@ uv run --extra printing-ipp python examples/printing/ipp_document_workflow.py
 | **L2** | Native OS driverless queue (`lpadmin -m everywhere` / `lp` / `lpr` / `cancel`) | **Verified Live** *(disposable CI `#48712669512`, `cups` + `cups-bsd`)* | **Verified Live** *(disposable CI `#48712669512` CLI/CUPS; GUI dialogs unverified)* | **Unverified Live** *(Microsoft IPP Class Driver PowerShell recipe below)* |
 | **L3** | Automatic DNS-SD/mDNS discovery (`_ipp._tcp`, `ippfind`) | **Verified Live** *(opt-in disposable CI `avahi-daemon` + `ippfind`; disabled by default)* | **Not Verified Live** *(disabled by default to avoid LAN Bonjour broadcast)* | **Unverified Live** |
 
-!!! note "Published `v0.7.0-rc.2` Pre-Release vs. Stable `v0.6.0`"
-    All Virtual Printing Lab features—including `zpl_printer`, `escpos_printer`, `FID-1`–`FID-6` rendering fidelity fixes, upgraded Print Job Inspector, `VirtualIppPrinter`, `virtrig printing doctor|ipp`, `CupsQueueManager`, dual opt-in mDNS discovery guards, and exact floating-point PPD media dimensions—are included in **`v0.7.0-rc.2`** (`pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc2"`), while `pip install virtrig` continues to install stable **`v0.6.0`**.
+!!! note "Published `v0.7.0-rc.3` Pre-Release vs. Stable `v0.6.0`"
+    All Virtual Printing Lab features—including `zpl_printer`, `escpos_printer`, the `58x40`/`70x100`/`2x1in`/`4x6in` presets, `^GD`/`^GE`/`^FW`, `ESC *`, off-loop worker-thread rendering, `FID-1`–`FID-6` rendering fidelity fixes, upgraded Print Job Inspector, `VirtualIppPrinter`, `virtrig printing doctor|ipp`, `CupsQueueManager`, dual opt-in mDNS discovery guards, and exact floating-point PPD media dimensions—are included in **`v0.7.0-rc.3`** (`pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc3"`), while `pip install virtrig` continues to install stable **`v0.6.0`**.
 
-#### Native OS Printing Quick Workflow (`v0.7.0-rc.2`)
+#### Native OS Printing Quick Workflow (`v0.7.0-rc.3`)
 
 ```bash
 # 1. Inspect host OS printing tools & optional extras (read-only)
