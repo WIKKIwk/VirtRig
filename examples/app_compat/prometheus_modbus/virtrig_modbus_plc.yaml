@@ -1,0 +1,33 @@
+# Standalone VirtRig Modbus TCP PLC profile for Prometheus modbus_exporter.
+# Usage:
+#   virtrig validate examples/app_compat/prometheus_modbus/virtrig_modbus_plc.yaml
+#   virtrig run examples/app_compat/prometheus_modbus/virtrig_modbus_plc.yaml
+
+devices:
+  - id: prometheus_modbus_plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 15024
+    protocol_options:
+      unit_ids: [1]
+      holding_register_count: 16
+      holding_registers:
+        0: 1234    # uint16 batch count
+        1: 65411   # int16 signed delta (-125 -> -12.5 with factor 0.1)
+      typed_holding_registers:
+        - address: 2
+          data_type: float32
+          value: 23.75
+          order: ABCD
+        - address: 4
+          data_type: float32
+          value: 415.25
+          order: CDAB
+      input_registers:
+        0: 250
+      coils:
+        0: true
+      discrete_inputs:
+        0: true

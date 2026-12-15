@@ -172,3 +172,17 @@ Added a fourth reproducible, SHA-256-verified third-party application compatibil
   4. Forced disconnect + `connection_refused` outage and automatic reconnection delivering fresh post-outage values (`777 -> 888`).
   5. Two concurrent independent Telegraf processes polling one VirtRig `modbus_tcp` endpoint simultaneously during live state updates.
   6. Modbus RTU serial polling over a real VirtRig POSIX PTY (`controller = "file://<symlink>"`, `transmission_mode = "RTU"`) with live update and verified symlink teardown.
+
+
+---
+
+## Milestone 28 — Prometheus Modbus Exporter `v0.5.0` (`RichiH/modbus_exporter`) Integration (2026-12-15)
+
+Added a fifth reproducible, SHA-256-verified third-party application compatibility suite in `scripts/app_compat/prometheus_modbus/` (`manifest.json` + `test_prometheus_modbus.py`) and standalone user recipe in `examples/app_compat/prometheus_modbus/`, wired into `scripts/app_compat/run.py` and `.github/workflows/app-compat.yml`.
+
+- **Tested Upstream Binary:** Official unmodified `RichiH/modbus_exporter` `v0.5.0` (`rev 376f85cadf`, Apache-2.0 license; `darwin_arm64` SHA-256 `f55200493409756329a18b887db2f5defb433b34caed76fc126aea2d7cd554f9`; `linux_amd64` SHA-256 `82e51b025a1d0ba5ad0017a4b2682d3b088c92033c5929acee42900e3361d270`).
+- **Repeated-Run Reliability (`3 / 3 PASS` against published PyPI `virtrig==0.6.0` on macOS `arm64`):** `2.40s`–`2.41s` (median `2.41s`, `3/3` tests per run, `0` flakes, `0` orphan processes).
+- **Verified Scenarios & Confirmed Upstream Nuances:**
+  1. All four Modbus Function Codes (`1`=FC1 Coils with `bitOffset: 0`, `2`=FC2 Discrete Inputs, `3`=FC3 Holding Registers, `4`=FC4 Input Registers), `uint16`, signed `int16` with `factor` scaling, `float32` across all four byte/word orders (`big`=ABCD, `mixed`=BADC, `yolo`=CDAB, `little`=DCBA), `specialValues` (`modbus_special_value_caught`), and live VirtRig state updates.
+  2. Multi-target & `sub_target` (Unit ID `1` vs Unit ID `2`) routing through one exporter process.
+  3. Fault injection (`drop_response` timeout and `connection_refused` outage -> HTTP 500 scrape failure -> immediate HTTP 200 recovery with updated register values) plus 8 concurrent parallel Prometheus scrapes.

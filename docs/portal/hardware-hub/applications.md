@@ -1,5 +1,5 @@
 ---
-description: "Reproducible third-party application compatibility suites for VirtRig: automated verification of unmodified Node-RED 5.0.10, Home Assistant Core 2026.12.1, FUXA SCADA v1.3.6-3098, and InfluxData Telegraf v1.41.0 over real TCP and POSIX PTY endpoints."
+description: "Reproducible third-party application compatibility suites for VirtRig: automated verification of unmodified Node-RED 5.0.10, Home Assistant Core 2026.12.1, FUXA SCADA v1.3.6-3098, InfluxData Telegraf v1.41.0, and Prometheus Modbus Exporter v0.5.0 over real TCP and POSIX PTY endpoints."
 ---
 # Real-World Application Compatibility
 
@@ -16,7 +16,8 @@ All entries below are backed by **automated, version-pinned compatibility suites
 | **[Node-RED](https://nodered.org/)** (`node-red-contrib-modbus` + `node-red-node-serialport`) | `node-red@5.0.10`, `node-red-contrib-modbus@5.62.1`, `node-red-node-serialport@2.1.1` | **Full application server** (`node-red` CLI + HTTP runtime) | macOS `arm64` *(Linux supported via manual CI workflow)* | `v0.6.0` (PyPI) | `modbus_tcp` (`tcp`), `mt_sics` (`pty`) | **3 / 3 PASS** (`5.92s`–`7.24s`, median `6.80s`) | Set `serial-port` split delimiter to `\n` (not `\r\n`) for clean MT-SICS framing; POSIX PTY requires explicit Level 1 path entry (not auto-enumerated). | `2026-12-09` |
 | **[Home Assistant Core](https://www.home-assistant.io/)** (`homeassistant.components.modbus`) | `homeassistant==2026.12.1`, `pymodbus==3.13.1`, `modbus-connection[tmodbus]==4.12.8`, `tmodbus==1.1.0` | **Headless Core component bootstrap** (`async_from_config_dict` in isolated Python `3.14` process; not full `hass` frontend/onboarding daemon) | macOS `arm64` *(Linux supported via manual CI workflow)* | `v0.6.0` (PyPI) | `modbus_tcp` (`tcp`: `FLOAT32` `CDAB`, `UINT16`, Coil) | **3 / 3 PASS** (`15.35s`–`31.99s`, median `15.44s`; cold run `31.99s`) | Install `modbus-connection[tmodbus]` (pulls `serialx`); include `verify: {}` on `switches:`; align VirtRig `order: CDAB` with HA `swap: word`. | `2026-12-09` |
 | **[FUXA](https://github.com/frangoteam/FUXA)** (Web SCADA / HMI) | `v1.3.6-3098` (commit `56f9703520`), `modbus-serial@8.0.19` | **Full SCADA/HMI server** (`node main.js` + native REST API) | macOS `arm64` & Linux `x86_64` (CI) | `v0.6.0` (PyPI) & checkout | `modbus_tcp` (`tcp`: `Float32` `ABCD`, `UInt16`, Coil) + `modbus_rtu` (`pty`) | **3 / 3 PASS** (`21.44s`–`21.76s`, median `21.50s`) | Install optional `modbus-serial@8.0.19` plugin; FUXA coalesces `FC3` reads by default (set `holding_register_count` or `property.options: true`); caches stale tag value + frozen `ts` during transient timeouts. | `2026-12-14` |
-| **[InfluxData Telegraf](https://github.com/influxdata/telegraf)** (`inputs.modbus`) | `telegraf` `v1.41.0` (`git: HEAD@15a44186`, MIT) | **Full unmodified Go telemetry agent** (`telegraf --config`, official SHA-256-verified binary) | macOS `arm64` *(Linux `amd64`/`arm64` supported via manifest & manual CI workflow)* | `v0.6.0` (PyPI) & checkout | `modbus_tcp` (`tcp`: `UINT16`, `INT16`, `FLOAT32` `ABCD`/`CDAB`/`BADC`/`DCBA`, Coil, Discrete Input) + `modbus_rtu` (`pty`) | **3 / 3 PASS** (`5.01s`–`6.06s`, median `5.03s`, `6/6` tests per run) | `optimization = "max_insert"` coalesces gaps between sparse addresses and hits Modbus Exception `0x02` against VirtRig's default `allow_unmapped_reads: false` (use contiguous `holding_register_count` or `optimization = "none"`); Telegraf `v1.41.0` redials on `i/o timeout`, keeping post-timeout Transaction-ID register alignment intact. | `2026-12-15` |
+| **[InfluxData Telegraf](https://github.com/influxdata/telegraf)** (`inputs.modbus`) | `telegraf` `v1.41.0` (`git: HEAD@15a44186`, MIT) | **Full unmodified Go telemetry agent** (`telegraf --config`, official SHA-256-verified binary) | macOS `arm64` & Linux `x86_64` (CI) | `v0.6.0` (PyPI) & checkout | `modbus_tcp` (`tcp`: `UINT16`, `INT16`, `FLOAT32` `ABCD`/`CDAB`/`BADC`/`DCBA`, Coil, Discrete Input) + `modbus_rtu` (`pty`) | **3 / 3 PASS** (`5.01s`–`6.06s`, median `5.03s`, `6/6` tests per run) | `optimization = "max_insert"` coalesces gaps between sparse addresses and hits Modbus Exception `0x02` against VirtRig's default `allow_unmapped_reads: false` (use contiguous `holding_register_count` or `optimization = "none"`); Telegraf `v1.41.0` redials on `i/o timeout`, keeping post-timeout Transaction-ID register alignment intact. | `2026-12-15` |
+| **[Prometheus Modbus Exporter](https://github.com/RichiH/modbus_exporter)** (`RichiH/modbus_exporter`) | `modbus_exporter` `v0.5.0` (`rev 376f85ca`, Apache-2.0) | **Full unmodified Go HTTP exporter** (`modbus_exporter` + `/modbus` scrape endpoint, SHA-256-verified binary) | macOS `arm64` *(Linux `amd64`/`arm64` supported via manifest & manual CI workflow)* | `v0.6.0` (PyPI) & checkout | `modbus_tcp` (`tcp`: `FC1` Coil, `FC2` Discrete Input, `FC3` Holding `uint16`/`int16`/`float32` `big`/`mixed`/`yolo`/`little`, `factor`, `specialValues`, `FC4` Input, `sub_target`) | **3 / 3 PASS** (`2.40s`–`2.41s`, median `2.41s`, `3/3` tests per run) | First address digit encodes the Modbus Function Code (`1`=FC1, `2`=FC2, `3`=FC3, `4`=FC4) + 0-based wire offset; `dataType: bool` requires `bitOffset: 0`; endianness maps `big`=ABCD, `little`=DCBA, `mixed`=BADC, `yolo`=CDAB. | `2026-12-15` |
 
 See the full evidence audit, gap analysis, and Milestone 16 verification log in [`docs/audits/APPLICATION_COMPATIBILITY_REPORT.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/APPLICATION_COMPATIBILITY_REPORT.md) and the candidate survey in [`docs/research/REAL_WORLD_APPLICATIONS.md`](https://github.com/WIKKIwk/VirtRig/blob/main/docs/research/REAL_WORLD_APPLICATIONS.md).
 
@@ -34,7 +35,7 @@ See the full evidence audit, gap analysis, and Milestone 16 verification log in 
   - `python3` (`3.9+` stdlib launcher for `scripts/app_compat/run.py`)
   - [`uv`](https://docs.astral.sh/uv/) (provisions isolated Python `3.12` for published `virtrig==0.6.0` and Python `3.14` for Home Assistant Core `2026.12.1`)
   - `node` (`v22.x`) and `npm` (`10.x`) for Node-RED and FUXA
-  - `curl` and `tar` for downloading and SHA-256-verifying the pinned FUXA `v1.3.6` and InfluxData Telegraf `v1.41.0` archives
+  - `curl` and `tar` for downloading and SHA-256-verifying the pinned FUXA `v1.3.6`, InfluxData Telegraf `v1.41.0`, and Prometheus `modbus_exporter` `v0.5.0` archives
 - **Disk & Network Requirements:**
   - Initial provisioning fetches pinned upstream packages into `.cache/app_compat/` (gitignored): `virtrig-0.6.0-venv` (`22 MB`), `nodered-5.0.10` (`131 MB`), `fuxa-v1.3.6` (`315 MB`), `ha-2026.12.1-venv` (`628 MB`) — `~1.1 GB` total across all three suites (`~45s` cold provision on Apple Silicon). Subsequent runs reuse the local cache automatically.
   - Zero production credentials, zero physical hardware, and zero elevated privileges or kernel drivers are required.
@@ -49,8 +50,9 @@ python3 scripts/app_compat/run.py nodered
 python3 scripts/app_compat/run.py homeassistant
 python3 scripts/app_compat/run.py fuxa
 python3 scripts/app_compat/run.py telegraf
+python3 scripts/app_compat/run.py prometheus_modbus
 
-# Run all four suites with repeated reliability checks and sanitized artifacts
+# Run all five suites with repeated reliability checks and sanitized artifacts
 python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-app-compat
 
 # Force clean re-provisioning of cached environments
@@ -69,6 +71,7 @@ Every suite automatically:
 - **Home Assistant Core `2026.12.1` (`3 / 3 PASS`, `15.35s`–`31.99s`):** Headless Core component execution (`homeassistant.bootstrap.async_from_config_dict`) verified `FLOAT32` `CDAB` (`swap: word`), `UINT16`, Coil `verify: {}`, `switch.turn_off` (`FC5`), `drop_response` sensor `unavailable` transition + recovery, forced disconnect + `connection_refused` all-3-entities `unavailable` transition + automatic reconnect, and clean `hass.async_stop()` exit (`rc=0`). **Limitation:** Does not start the full `hass` web UI/onboarding stack (`home-assistant-frontend` + `default_config` extras such as `numpy`/`haffmpeg`/`aiohasupervisor`).
 - **FUXA `v1.3.6-3098` (`3 / 3 PASS`, `21.44s`–`21.76s`):** Full `node main.js` server configured strictly via REST API verified concurrent Modbus TCP (`Float32` `ABCD`, `UInt16`, Coil) + Modbus RTU over POSIX PTY (`UInt16`), bidirectional `POST /api/setTagValue` writes across both transports, `drop_response` `ETIMEDOUT` logging + stale cached value & frozen `ts` detection + recovery, forced disconnect + `ECONNREFUSED` + automatic reconnection, and clean shutdown. **Limitation:** FUXA retains cached tag values during transient timeouts rather than clearing them to `null`; monitoring/tests must inspect device connection status, error logs, or tag `ts` staleness.
 - **InfluxData Telegraf `v1.41.0` (`3 / 3 PASS`, `5.01s`–`6.06s`, `6/6` tests per run):** Full unmodified Go `telegraf` binary (`inputs.modbus` + `outputs.file` JSON) verified `UINT16`, signed `INT16`, `FLOAT32` across all four byte/word orders (`ABCD`, `CDAB`, `BADC`, `DCBA`), Coils (`BOOL`), Discrete Inputs (`BOOL`), live VirtRig state updates, `optimization = "max_insert"` vs. `"none"` coalescing against sparse vs. contiguous VirtRig maps, `delay` (> timeout) + `drop_response` Transaction-ID alignment recovery on persistent TCP connections, `disconnect_mid_frame` + `connection_refused` automatic reconnect, two concurrent independent Telegraf processes polling one VirtRig TCP simulator, and Modbus RTU over real POSIX PTY (`file://<symlink>`) with clean teardown. **Limitation:** Under `optimization = "max_insert"`, Telegraf merges non-adjacent addresses and reads unmapped gaps, causing Modbus Exception `0x02` against VirtRig's default `allow_unmapped_reads: false`; configure a contiguous `holding_register_count` bank or use `optimization = "none"` for sparse maps.
+- **Prometheus Modbus Exporter `v0.5.0` (`3 / 3 PASS`, `2.40s`–`2.41s`, `3/3` tests per run):** Full unmodified Apache-2.0 Go `RichiH/modbus_exporter` binary scraping VirtRig `modbus_tcp` via HTTP `/modbus?target=...&module=...&sub_target=...` verified `FC1` Coils (`bitOffset: 0`), `FC2` Discrete Inputs, `FC3` Holding Registers (`uint16`, signed `int16` with `factor`, `float32` across `big`/ABCD, `mixed`/BADC, `yolo`/CDAB, `little`/DCBA, and `specialValues` -> `modbus_special_value_caught`), `FC4` Input Registers, live register mutations, multi-target / `sub_target` (Unit ID 1 vs Unit ID 2) routing, `drop_response` timeout and `connection_refused` outage HTTP 500 failure + immediate scrape recovery, and 8 concurrent parallel scrapes. **Nuances:** First digit of `address` encodes the Modbus Function Code (`1`..`4`) followed by the 0-based wire offset; `dataType: bool` requires `bitOffset: 0`; `mixed` maps to `BADC` and `yolo` maps to `CDAB`.
 
 ---
 
@@ -81,6 +84,7 @@ Every suite automatically:
 - **Home Assistant `hass --skip-pip` enters `recovery_mode`:** Full `hass` CLI requires `home-assistant-frontend` and `default_config` wheels. Use `scripts/app_compat/run.py homeassistant` for lightweight headless Core component verification, or install the full `homeassistant` deployment stack for UI testing.
 - **FUXA logs `Modbus` driver missing or Exception `0x02` (`Illegal Data Address`):** FUXA `v1.3.6` loads `modbus-serial@8.0.19` as an optional plugin (`npm install --no-save modbus-serial@8.0.19` inside `server/`). For sparse register maps, either provision a contiguous bank in VirtRig (`holding_register_count: 16`) or enable FUXA fragmented reads (`property.options: true`).
 - **Telegraf `inputs.modbus` logs `illegal data address` with `optimization = "max_insert"`:** `max_insert` coalesces registers across unmapped gaps. Either define a contiguous VirtRig register bank (`holding_register_count: 16`) or split sparse addresses into separate `[[inputs.modbus.request]]` blocks with `optimization = "none"`.
+- **Prometheus `modbus_exporter` returns HTTP 500 `expected bit position on boolean data type` or wrong `float32` values:** Always set `bitOffset: 0` on `dataType: bool` metrics, encode the Modbus Function Code in the leading digit (`300000` = FC3 offset `0`, `400000` = FC4 offset `0`), and map VirtRig `BADC` to `endianness: mixed` and `CDAB` to `endianness: yolo`.
 - **Cached environment corruption or version mismatch:** Pass `--reprovision` to `scripts/app_compat/run.py` to rebuild `.cache/app_compat/` cleanly.
 
 ---
@@ -292,6 +296,26 @@ modbus,name=virtrig_modbus_plc,slave_id=1,type=holding_register batch_count=1234
 
 ---
 
+### 5. Prometheus Modbus Exporter `v0.5.0` (`RichiH/modbus_exporter` over Modbus TCP)
+
+Standalone reproducible files are included in [`examples/app_compat/prometheus_modbus/`](https://github.com/WIKKIwk/VirtRig/tree/main/examples/app_compat/prometheus_modbus):
+
+```bash
+# Terminal 1 — start VirtRig Modbus TCP PLC (127.0.0.1:15024)
+virtrig validate examples/app_compat/prometheus_modbus/virtrig_modbus_plc.yaml
+virtrig run examples/app_compat/prometheus_modbus/virtrig_modbus_plc.yaml
+
+# Terminal 2 — start unmodified RichiH/modbus_exporter v0.5.0
+modbus_exporter \
+  --config.file=examples/app_compat/prometheus_modbus/modbus_exporter.yml \
+  --web.listen-address=127.0.0.1:9602
+
+# Terminal 3 — scrape Prometheus metrics
+curl -s "http://127.0.0.1:9602/modbus?target=127.0.0.1:15024&module=virtrig_plc&sub_target=1"
+```
+
+---
+
 ## Contribute Additional Application Verification
 
-Have you tested VirtRig with **Prometheus `modbus_exporter`**, **ThingsBoard IoT Gateway**, **openHAB**, or a **Linux SocketCAN** application? Share reproducible verification evidence via the [Contributor Guide](../contributing/index.md) or [Contribute to Hardware Hub](../contributing/hardware-hub.md).
+Have you tested VirtRig with **ThingsBoard IoT Gateway**, **openHAB**, or a **Linux SocketCAN** application? Share reproducible verification evidence via the [Contributor Guide](../contributing/index.md) or [Contribute to Hardware Hub](../contributing/hardware-hub.md).

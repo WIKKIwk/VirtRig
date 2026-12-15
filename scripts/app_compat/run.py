@@ -6,6 +6,7 @@ Usage:
     python3 scripts/app_compat/run.py homeassistant
     python3 scripts/app_compat/run.py fuxa
     python3 scripts/app_compat/run.py telegraf
+    python3 scripts/app_compat/run.py prometheus_modbus
     python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-compat
 
 Design:
@@ -37,13 +38,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPAT_DIR = Path(__file__).resolve().parent
 EXPECTED_VIRTRIG_VERSION = "0.6.0"
 PYTEST_REQUIREMENT = "pytest>=9.0.3,<10"
-SUITES: tuple[str, ...] = ("nodered", "homeassistant", "fuxa", "telegraf")
+SUITES: tuple[str, ...] = ("nodered", "homeassistant", "fuxa", "telegraf", "prometheus_modbus")
 
 SUITE_TEST_FILES: dict[str, Path] = {
     "nodered": COMPAT_DIR / "nodered" / "test_nodered.py",
     "homeassistant": COMPAT_DIR / "homeassistant" / "test_homeassistant.py",
     "fuxa": COMPAT_DIR / "fuxa" / "test_fuxa.py",
     "telegraf": COMPAT_DIR / "telegraf" / "test_telegraf.py",
+    "prometheus_modbus": COMPAT_DIR / "prometheus_modbus" / "test_prometheus_modbus.py",
 }
 
 
@@ -371,11 +373,74 @@ def provision_telegraf(cache_root: Path, *, reprovision: bool) -> Path:
     return env_dir
 
 
+def provision_prometheus_modbus(cache_root: Path, *, reprovision: bool) -> Path:
+    """Provision isolated, SHA-256-verified official RichiH/modbus_exporter v0.5.0 binary."""
+    _require_tool("curl")
+    _require_tool("tar")
+    manifest_path = COMPAT_DIR / "prometheus_modbus" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    plat_key = _telegraf_platform_key()
+    plat_spec = manifest["platforms"].get(plat_key)
+    if not isinstance(plat_spec, dict):
+        supported = ", ".join(sorted(manifest["platforms"]))
+        raise RuntimeError(
+            f"Unsupported platform {plat_key!r} for Prometheus modbus_exporter "
+            f"(supported: {supported})."
+        )
+    version = str(manifest["version"])
+    fingerprint = f"{_sha256_file(manifest_path)}|{plat_key}"
+    env_dir = cache_root / f"prometheus-modbus-{version}"
+    bin_path = env_dir / "modbus_exporter"
+
+    if reprovision and env_dir.exists():
+        shutil.rmtree(env_dir)
+
+    if not (_is_provisioned(env_dir, fingerprint) and bin_path.is_file()):
+        print(
+            f"[provision] Downloading & verifying Prometheus modbus_exporter "
+            f"v{version} ({plat_key})..."
+        )
+        if env_dir.exists():
+            shutil.rmtree(env_dir)
+        env_dir.mkdir(parents=True, exist_ok=True)
+        tarball = env_dir / f"modbus_exporter-{version}.{plat_key}.tar.gz"
+        _run_checked(["curl", "-fsSL", str(plat_spec["url"]), "-o", str(tarball)], timeout=180.0)
+        actual_sha = _sha256_file(tarball)
+        expected_sha = str(plat_spec["sha256"])
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"modbus_exporter tarball SHA-256 mismatch: "
+                f"expected {expected_sha}, got {actual_sha}"
+            )
+        extract_dir = env_dir / "_extract"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        _run_checked(["tar", "-xzf", str(tarball), "-C", str(extract_dir)])
+        tarball.unlink(missing_ok=True)
+        candidates = [
+            p for p in extract_dir.rglob("modbus_exporter") if p.is_file() and os.access(p, os.X_OK)
+        ]
+        if not candidates:
+            raise RuntimeError(
+                f"Could not locate executable 'modbus_exporter' binary in {extract_dir}"
+            )
+        shutil.move(str(candidates[0]), str(bin_path))
+        bin_path.chmod(0o755)
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        ver_out = _run_checked([str(bin_path), "--version"]).stdout.strip()
+        _write_marker(
+            env_dir,
+            fingerprint,
+            {"version": version, "platform": plat_key, "version_output": ver_out},
+        )
+    return env_dir
+
+
 PROVISIONERS = {
     "nodered": provision_nodered,
     "homeassistant": provision_homeassistant,
     "fuxa": provision_fuxa,
     "telegraf": provision_telegraf,
+    "prometheus_modbus": provision_prometheus_modbus,
 }
 
 
