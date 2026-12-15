@@ -250,24 +250,20 @@
 
 - [x] Merged [PR #33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closing [#30](https://github.com/WIKKIwk/VirtRig/issues/30)) preserving original contributor authorship; submitted evidence-backed `REQUEST CHANGES` reviews on [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) and [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35); preserved [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) draft & [#4](https://github.com/WIKKIwk/VirtRig/issues/4); closed [#27](https://github.com/WIKKIwk/VirtRig/issues/27) with verified Telegraf CI links.
 - [x] Added real SHA-256-verified **Prometheus Modbus Exporter `v0.5.0`** (`RichiH/modbus_exporter`, Apache-2.0) compatibility suite (`scripts/app_compat/prometheus_modbus/`, `examples/app_compat/prometheus_modbus/`, `.github/workflows/app-compat.yml`), expanding the verified third-party compatibility matrix to **5 unmodified applications**.
-- [x] Prepared and qualified **`0.7.0rc3`** (`CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md`, exact wheel/sdist builds, `5/5` clean install/upgrade paths, and `5/5` app-compat suites against `virtrig==0.7.0rc3`) pending maintainer authorization to push tag `v0.7.0-rc.3`.
+- [x] Prepared and qualified **`0.7.0rc3`** (`CHANGELOG.md`, `docs/releases/v0.7.0-rc.3.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md`, exact wheel/sdist builds, `5/5` clean install/upgrade paths, and `5/5` app-compat suites against `virtrig==0.7.0rc3`).
 
-## 27. Next recommended steps
+---
 
-- [ ] **Make the third-party application tests reproducible.** Capture
-  platform-specific dependency locks, review upstream advisory fixes and
-  verify the same protocol scenarios in isolated, disposable environments.
-  Keep the headless Home Assistant coverage distinct from full server tests.
-- [ ] **Decide on [#33](https://github.com/WIKKIwk/VirtRig/pull/33) independently.**
-  Recheck [#35](https://github.com/WIKKIwk/VirtRig/pull/35) after its protocol
-  and budget fixes. Keep [#34](https://github.com/WIKKIwk/VirtRig/pull/34)
-  separate until containment, licensing and dependency checks pass.
-- [ ] **Qualify the selected stable scope.** Test uniquely versioned wheel and
-  sdist artifacts, upgrades from 0.6.0, compatibility and release provenance.
-- [ ] **Preserve Modbus ownership.** Keep [issue #4](https://github.com/WIKKIwk/VirtRig/issues/4)
-  with @yousseffaouzi and allow [draft #25](https://github.com/WIKKIwk/VirtRig/pull/25)
-  to mature. The independent follow-up proposed to @kartikbhai23 on
-  [#24](https://github.com/WIKKIwk/VirtRig/pull/24) remains available.
-- [ ] **Collect `v0.7.0-rc.2` Feedback Ahead of `v0.7.0` Final:** Gather community feedback on native OS printing and rendering fidelity before preparing `v0.7.0` stable.
+## 27. Milestone 29 · `v0.7.0-rc.3` Publication, Contributor Requalification & Thermal Printing CLI (Completed)
+
+- [x] Published annotated tag `v0.7.0-rc.3` (`996af11`), PyPI `virtrig==0.7.0rc3` via OIDC Trusted Publishing (`#49548182645`), and GitHub Pre-Release `v0.7.0-rc.3` with byte-for-byte SHA-256 parity and `5/5` live `--no-cache` PyPI install/upgrade acceptance tests while preserving `v0.6.0` as stable `Latest`.
+- [x] Requalified [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`6261ed3`: all functional/TSPL2 checks green, 1-line `mypy` `unused-ignore` blocker reported in review `#6351814223`) and [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) (`a3a743b`: Mypy/isolation/conflicts clean, invited conversion to Draft in `#7736250241` pending upstream `ImageSharp` resolution).
+- [x] Added `virtrig printing thermal` and `virtrig printing render` CLI ergonomics (`src/virtrig/cli.py`, `tests/test_printing_cli.py`, `docs/portal/reference/cli.md`) without overlapping any open community issue.
+
+## 28. Next recommended steps
+
+- [ ] **Merge [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) once its 1-line `unused-ignore` fix lands and CI passes `16/16`.** Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD until upstream `BinaryKits.Zpl` resolves vulnerable / Split-Licensed `SixLabors.ImageSharp 3.x`.
+- [ ] **Qualify `v0.7.0` stable scope** after integrating verified RC3 feedback and TSPL2 (`#35`), preserving `v0.6.0` as stable until every stable release gate passes.
+- [ ] **Preserve Modbus ownership.** Keep [issue #4](https://github.com/WIKKIwk/VirtRig/issues/4) with `@yousseffaouzi` and allow [draft #25](https://github.com/WIKKIwk/VirtRig/pull/25) to mature.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
 - [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.

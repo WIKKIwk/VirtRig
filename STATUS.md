@@ -8,10 +8,26 @@
 
 ## 1. Current state
 
+### Milestone 29 · `v0.7.0-rc.3` Publication, Contributor Requalification & Thermal Printing CLI
+
+- **Published Public Pre-Release Candidate `v0.7.0-rc.3` (`virtrig==0.7.0rc3`):**
+  - **PyPI Pre-Release:** <https://pypi.org/project/virtrig/0.7.0rc3/> | **GitHub Pre-Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.3> *(supersedes `v0.7.0-rc.2`; preserves `v0.6.0` as `Latest` stable; `v0.7.0` stable remains on HOLD)*
+  - **Immutable Tag Commit:** `996af11c2b0069cc2aca65946fd364af8d5431fc` (Pre-tag CI [`#49544872234`](https://github.com/WIKKIwk/VirtRig/actions/runs/49544872234) `16/16`, Tag Build [`#49548183571`](https://github.com/WIKKIwk/VirtRig/actions/runs/49548183571) `1/1`, OIDC Publishing Run [`#49548182645`](https://github.com/WIKKIwk/VirtRig/actions/runs/49548182645) `2/2`, all `success`).
+  - **Verified SHA-256 (`Local == OIDC == PyPI == GitHub == SHA256SUMS.txt`):**
+    - `virtrig-0.7.0rc3-py3-none-any.whl` (`210,115 B`): `ba9f5a5c8adea95629b5c18eebfce9338659d66a25ce54f0499a55d3a3a409c0`
+    - `virtrig-0.7.0rc3.tar.gz` (`1,196,571 B`): `a04477493b252b2be8dbec313230a7f14bf943acabe6aca40ffecce1ce545ce4`
+  - **Post-Publish Acceptance (`5/5 PASS`, `--no-cache`):** Default `virtrig` -> `0.6.0`, clean core `0.7.0rc3`, clean `virtrig[printing,printing-ipp]==0.7.0rc3` (PR `#33` presets/`^GE`/`^GD` + `zxing-cpp` + ESC/POS + PDFium), upgrade `0.6.0 -> 0.7.0rc3`, upgrade `0.7.0rc2 -> 0.7.0rc3`.
+- **External Contributor Requalification:**
+  - [#35](https://github.com/WIKKIwk/VirtRig/pull/35) (`6261ed3` -> `ae3b390`, TSPL/TSPL2): All protocol, rendering, `BITMAP` polarity/`OVERWRITE`/`OR`/`XOR`, `QRCODE` manual mode, fragmentation, concurrency, and budget checks passed (`423 passed, 5 skipped`); contributor fixed the CI `mypy` `unused-ignore` on `tests/test_tspl_printer.py:870` in `ae3b390` (CI `#49549840598` verifying `16/16`).
+  - [#34](https://github.com/WIKKIwk/VirtRig/pull/34) (`a3a743b`, BinaryKits.Zpl external harness): Verified Mypy fix, clean `src/virtrig/` isolation, and merge-conflict resolution; contributor converted PR to **Draft** ([`#7736335864`](https://github.com/WIKKIwk/VirtRig/pull/34#issuecomment-7736335864)) pending upstream `BinaryKits.Zpl` removal of vulnerable / Split-Licensed `SixLabors.ImageSharp 3.x` (**HOLD**).
+  - [#25](https://github.com/WIKKIwk/VirtRig/pull/25) Draft and [#4](https://github.com/WIKKIwk/VirtRig/issues/4) (`@yousseffaouzi`) plus all 19 open community issues preserved untouched.
+- **Continuous Development (post-`v0.7.0-rc.3` on `main`):**
+  - Added `virtrig printing thermal` (zero-YAML loopback TCP ZPL II / ESC/POS virtual printer with optional read-only `PrintJobInspectorServer` and automatic page export) and `virtrig printing render` (offline bounded ZPL II / ESC/POS renderer with PNG/PDF/SVG export, `--decode-barcodes`, and `--json` summary), verified by `tests/test_printing_cli.py` (`9 passed`).
+
 ### Milestone 28 · Contributor integration, Prometheus exporter & `v0.7.0-rc.3` preparation
 
 [Release verification report](docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md)
-(prepared for tag `v0.7.0-rc.3`; not yet tagged or published to PyPI/GitHub Releases).
+(now published as tag `v0.7.0-rc.3` on `996af11`).
 
 - **Merged External Contribution — PR [#33](https://github.com/WIKKIwk/VirtRig/pull/33) (`dfc0bdd`, closes [#30](https://github.com/WIKKIwk/VirtRig/issues/30)):** Integrated [@flaviomartil](https://github.com/flaviomartil)'s 4 media presets (`58x40`, `70x100`, `2x1in`, `4x6in`), ZPL II `^GD`/`^GE`/`^FW`, and ESC/POS `ESC *` bit-image coverage via merge commit preserving original contributor authorship.
 - **External Contributor Reviews & Issue Closures:**

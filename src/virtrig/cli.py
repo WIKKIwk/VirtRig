@@ -11,12 +11,16 @@ import sys
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from virtrig import __version__
 from virtrig._cleanup import cleanup_on_exit
-from virtrig.config import EngineConfig
+from virtrig.config import DeviceConfig, EngineConfig, TransportConfig
+
+if TYPE_CHECKING:
+    from virtrig.printing.media import MediaConfig
 from virtrig.engine import SimulationEngine
 from virtrig.hardware import diagnose_host_hardware, load_hardware_catalog
 from virtrig.observability import attach_event_logger, configure_logging
@@ -132,10 +136,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw_show.add_argument("solution_id", help="Solution ID from `virtrig hardware list`")
     p_hw_show.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
 
-    # virtrig printing {doctor,ipp}
+    # virtrig printing {doctor,ipp,thermal,render}
     p_print = subparsers.add_parser(
         "printing",
-        help="Inspect OS printing capabilities or run a loopback virtual IPP printer",
+        help="Inspect printing capabilities, run virtual printers, or render thermal files",
     )
     print_sub = p_print.add_subparsers(dest="print_command", required=True)
 
@@ -196,6 +200,134 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Optional run duration in seconds before clean shutdown",
+    )
+
+    def _add_thermal_media_args(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument(
+            "--protocol",
+            choices=["zpl", "escpos"],
+            default="zpl",
+            help="Thermal printer command language (default: zpl)",
+        )
+        sub.add_argument(
+            "--media",
+            default=None,
+            help=(
+                "Standard media preset name (e.g. 50x70, 70x100, 100x150, 4x6in, 2x1in, "
+                "receipt_80mm). Defaults to 50x70 for zpl and receipt_80mm for escpos."
+            ),
+        )
+        sub.add_argument(
+            "--width-mm",
+            type=float,
+            default=None,
+            help="Custom physical media width in millimeters (requires --height-mm)",
+        )
+        sub.add_argument(
+            "--height-mm",
+            type=float,
+            default=None,
+            help="Custom physical media height in millimeters (requires --width-mm)",
+        )
+        sub.add_argument(
+            "--dpi",
+            type=int,
+            default=203,
+            help="Nominal printer resolution in DPI (72..1200, default: 203)",
+        )
+        sub.add_argument(
+            "--dpmm",
+            type=float,
+            default=None,
+            help="Exact metric dots/mm (e.g. 8, 12, 24); overrides --dpi when set",
+        )
+        sub.add_argument(
+            "--orientation",
+            choices=["portrait", "landscape"],
+            default="portrait",
+            help="Physical media orientation (default: portrait)",
+        )
+        sub.add_argument(
+            "--pdf",
+            action="store_true",
+            help="Also generate physical-dimension PDF output alongside PNG",
+        )
+        sub.add_argument(
+            "--svg",
+            action="store_true",
+            help="Also generate SVG output alongside PNG",
+        )
+
+    p_print_thermal = print_sub.add_parser(
+        "thermal",
+        help="Start a loopback TCP virtual thermal printer (ZPL II or Epson ESC/POS)",
+    )
+    _add_thermal_media_args(p_print_thermal)
+    p_print_thermal.add_argument(
+        "--name",
+        default=None,
+        help="Virtual printer device ID (default: virtual-zpl or virtual-escpos)",
+    )
+    p_print_thermal.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="TCP bind address (default: 127.0.0.1 loopback-only)",
+    )
+    p_print_thermal.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="TCP port to listen on (0 = ephemeral, or e.g. 9100)",
+    )
+    p_print_thermal.add_argument(
+        "-o",
+        "--out-dir",
+        default=None,
+        help="Optional directory to automatically export rendered job files",
+    )
+    p_print_thermal.add_argument(
+        "--inspector",
+        action="store_true",
+        help="Also start optional read-only loopback PrintJobInspectorServer",
+    )
+    p_print_thermal.add_argument(
+        "--inspector-port",
+        type=int,
+        default=0,
+        help="Loopback port for read-only PrintJobInspectorServer (default: 0 = ephemeral)",
+    )
+    p_print_thermal.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="Optional run duration in seconds before clean shutdown",
+    )
+
+    p_print_render = print_sub.add_parser(
+        "render",
+        help="Render a raw ZPL II or ESC/POS file offline to PNG/PDF/SVG with diagnostics",
+    )
+    p_print_render.add_argument(
+        "input",
+        help="Path to raw ZPL II or ESC/POS command file (or '-' to read stdin)",
+    )
+    _add_thermal_media_args(p_print_render)
+    p_print_render.add_argument(
+        "-o",
+        "--out-dir",
+        default=None,
+        help="Optional directory to write rendered page files (page_001.png, .pdf, .svg)",
+    )
+    p_print_render.add_argument(
+        "--decode-barcodes",
+        action="store_true",
+        help="Independently decode barcodes/QR/DataMatrix from rendered PNGs via zxing-cpp",
+    )
+    p_print_render.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit structured JSON summary (dimensions, diagnostics, barcodes, exported files)",
     )
 
     # virtrig run <config>
@@ -687,6 +819,339 @@ def _cmd_printing_ipp(
     return 0
 
 
+def _resolve_cli_media(
+    *,
+    protocol: str,
+    media_preset: str | None,
+    width_mm: float | None,
+    height_mm: float | None,
+    dpi: int,
+    dpmm: float | None,
+    orientation: str,
+) -> MediaConfig:
+    from virtrig.printing.media import MediaConfig, MediaType, Orientation
+
+    if (width_mm is None) != (height_mm is None):
+        raise ValueError("Specify both --width-mm and --height-mm together for custom media.")
+    if media_preset is not None and width_mm is not None:
+        raise ValueError("Specify either --media or --width-mm/--height-mm, not both.")
+
+    orient = Orientation(orientation)
+    if width_mm is not None and height_mm is not None:
+        media_type = MediaType.RECEIPT_ROLL if protocol == "escpos" else MediaType.GAP
+        return MediaConfig(
+            name=f"custom_{width_mm:g}x{height_mm:g}mm",
+            width_mm=width_mm,
+            height_mm=height_mm,
+            dpi=dpi,
+            dpmm=dpmm,
+            media_type=media_type,
+            orientation=orient,
+        )
+
+    preset_name = (
+        media_preset
+        if media_preset is not None
+        else ("receipt_80mm" if protocol == "escpos" else "50x70")
+    )
+    return MediaConfig.preset(preset_name, dpi=dpi, dpmm=dpmm, orientation=orient)
+
+
+def _cmd_printing_render(
+    *,
+    input_path: str,
+    protocol: str,
+    media_preset: str | None,
+    width_mm: float | None,
+    height_mm: float | None,
+    dpi: int,
+    dpmm: float | None,
+    orientation: str,
+    out_dir: str | None,
+    include_pdf: bool,
+    include_svg: bool,
+    decode_barcodes: bool,
+    as_json: bool,
+) -> int:
+    from virtrig.printing.backends import PillowEscPosBackend, PillowZplBackend, RenderBackend
+    from virtrig.printing.barcodes import decode_barcodes_from_png, require_printing_extras
+    from virtrig.printing.models import RenderCompleteness, SecurityLimits
+
+    try:
+        require_printing_extras()
+        media = _resolve_cli_media(
+            protocol=protocol,
+            media_preset=media_preset,
+            width_mm=width_mm,
+            height_mm=height_mm,
+            dpi=dpi,
+            dpmm=dpmm,
+            orientation=orientation,
+        )
+        limits = SecurityLimits()
+
+        if input_path == "-":
+            raw = sys.stdin.buffer.read(limits.max_job_bytes + 1)
+            if len(raw) > limits.max_job_bytes:
+                raise ValueError(
+                    f"Input from stdin exceeds maximum job size ({limits.max_job_bytes} bytes)."
+                )
+        else:
+            src = Path(input_path)
+            if not src.exists():
+                raise FileNotFoundError(f"Input file not found: {src}")
+            if not src.is_file():
+                raise ValueError(f"Input path is not a regular file: {src}")
+            file_size = src.stat().st_size
+            if file_size > limits.max_job_bytes:
+                raise ValueError(
+                    f"Input file size ({file_size} bytes) exceeds maximum job size "
+                    f"({limits.max_job_bytes} bytes)."
+                )
+            raw = src.read_bytes()
+
+        if not raw:
+            raise ValueError("Input print payload is empty.")
+
+        backend: RenderBackend = PillowZplBackend() if protocol == "zpl" else PillowEscPosBackend()
+        pages, diagnostics, completeness, copies = backend.render(
+            raw,
+            media,
+            limits=limits,
+            include_pdf=include_pdf,
+            include_svg=include_svg,
+        )
+
+        exported_files: list[str] = []
+        if out_dir is not None and pages:
+            dest_dir = Path(out_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for page in pages:
+                stem = f"page_{page.page_index + 1:03d}"
+                png_path = dest_dir / f"{stem}.png"
+                png_path.write_bytes(page.png_bytes)
+                exported_files.append(str(png_path))
+                if include_pdf and page.pdf_bytes is not None:
+                    pdf_path = dest_dir / f"{stem}.pdf"
+                    pdf_path.write_bytes(page.pdf_bytes)
+                    exported_files.append(str(pdf_path))
+                if include_svg and page.svg_text is not None:
+                    svg_path = dest_dir / f"{stem}.svg"
+                    svg_path.write_text(page.svg_text, encoding="utf-8")
+                    exported_files.append(str(svg_path))
+
+        page_summaries: list[dict[str, Any]] = []
+        for page in pages:
+            entry: dict[str, Any] = {
+                "page_index": page.page_index,
+                "width_px": page.width_px,
+                "height_px": page.height_px,
+                "width_mm": page.width_mm,
+                "height_mm": page.height_mm,
+                "dpi": page.dpi,
+                "clipped": page.clipped,
+                "png_bytes": len(page.png_bytes),
+                "has_pdf": page.pdf_bytes is not None,
+                "has_svg": page.svg_text is not None,
+            }
+            if decode_barcodes:
+                decoded = decode_barcodes_from_png(page.png_bytes)
+                entry["barcodes"] = [
+                    {"format": sym.format_name, "text": sym.text} for sym in decoded
+                ]
+            page_summaries.append(entry)
+
+        payload: dict[str, Any] = {
+            "protocol": protocol,
+            "backend": backend.backend_name,
+            "completeness": completeness.value,
+            "copies": copies,
+            "media": {
+                "name": media.name,
+                "width_mm": media.effective_width_mm,
+                "height_mm": media.effective_height_mm,
+                "orientation": media.orientation.value,
+                "dpi": media.effective_dpi,
+                "dpmm": round(media.dots_per_mm, 6),
+            },
+            "pages": page_summaries,
+            "diagnostics": [d.to_dict() for d in diagnostics],
+            "exported_files": exported_files,
+        }
+    except (OSError, ValueError, RuntimeError, ImportError, ValidationError) as exc:
+        print(f"Render failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"RENDER {completeness.value} protocol={protocol} pages={len(pages)} copies={copies} "
+            f"media={media.name} ({media.effective_width_mm:g}x{media.effective_height_mm:g}mm "
+            f"@ {media.dots_per_mm:.4g} dpmm)"
+        )
+        for p_info in page_summaries:
+            clip_note = " CLIPPED" if p_info["clipped"] else ""
+            print(
+                f"  page {p_info['page_index'] + 1}: "
+                f"{p_info['width_px']}x{p_info['height_px']} px "
+                f"({p_info['width_mm']:g}x{p_info['height_mm']:g} mm){clip_note}"
+            )
+            if decode_barcodes:
+                for bc in p_info.get("barcodes", []):
+                    print(f"    barcode [{bc['format']}]: {bc['text']}")
+        if diagnostics:
+            print(f"  diagnostics ({len(diagnostics)}):")
+            for d in diagnostics:
+                print(f"    [{d.severity.value}] {d.code}: {d.message}")
+        if exported_files:
+            print(f"  exported ({len(exported_files)}):")
+            for path_str in exported_files:
+                print(f"    {path_str}")
+
+    return 1 if completeness == RenderCompleteness.FAILED or not pages else 0
+
+
+async def _run_thermal_printer_async(
+    *,
+    device_id: str,
+    protocol: str,
+    host: str,
+    port: int,
+    media: MediaConfig,
+    out_dir: str | None,
+    include_pdf: bool,
+    include_svg: bool,
+    enable_inspector: bool,
+    inspector_port: int,
+    duration: float | None,
+) -> int:
+    from virtrig.printing import PrintJobInspectorServer, get_printer_store
+
+    if duration is not None and duration < 0:
+        raise ValueError("--duration must be >= 0")
+    if not (0 <= port <= 65535):
+        raise ValueError("--port must be between 0 and 65535")
+    if not (0 <= inspector_port <= 65535):
+        raise ValueError("--inspector-port must be between 0 and 65535")
+
+    proto_name = "zpl_printer" if protocol == "zpl" else "escpos_printer"
+    proto_opts: dict[str, Any] = {
+        "media": media.model_dump(mode="python"),
+        "include_pdf": include_pdf,
+        "include_svg": include_svg,
+    }
+    if out_dir is not None:
+        proto_opts["output_dir"] = out_dir
+
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id=device_id,
+                protocol=proto_name,
+                transport=TransportConfig(type="tcp", host=host, port=port),
+                protocol_options=proto_opts,
+            )
+        ]
+    )
+    engine = SimulationEngine(cfg)
+    loop = asyncio.get_running_loop()
+
+    with contextlib.ExitStack() as cleanup:
+        stop_event = asyncio.Event()
+        for sig_name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    loop.add_signal_handler(sig, stop_event.set)
+                except (NotImplementedError, RuntimeError):
+                    continue
+                cleanup.enter_context(cleanup_on_exit(partial(loop.remove_signal_handler, sig)))
+
+        async with engine:
+            dev = engine.devices.get(device_id)
+            print(
+                f"READY device_id={dev.device_id} endpoint={dev.address} "
+                f"protocol={dev.protocol.protocol_name} media={media.name} "
+                f"size_mm={media.effective_width_mm:g}x{media.effective_height_mm:g} "
+                f"dpmm={media.dots_per_mm:.4g}",
+                flush=True,
+            )
+            if enable_inspector:
+                store = get_printer_store(dev.device_id)
+                if store is None:
+                    raise RuntimeError(
+                        f"Unable to locate active PrintJobStore for device {dev.device_id!r}."
+                    )
+                inspector = cleanup.enter_context(
+                    PrintJobInspectorServer(store, host="127.0.0.1", port=inspector_port)
+                )
+                print(f"INSPECTOR url={inspector.url}", flush=True)
+
+            if duration is not None:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(stop_event.wait(), timeout=duration)
+            else:
+                await stop_event.wait()
+
+    return 0
+
+
+def _cmd_printing_thermal(
+    *,
+    protocol: str,
+    printer_name: str | None,
+    host: str,
+    port: int,
+    media_preset: str | None,
+    width_mm: float | None,
+    height_mm: float | None,
+    dpi: int,
+    dpmm: float | None,
+    orientation: str,
+    out_dir: str | None,
+    include_pdf: bool,
+    include_svg: bool,
+    enable_inspector: bool,
+    inspector_port: int,
+    duration: float | None,
+) -> int:
+    from virtrig.printing.barcodes import require_printing_extras
+
+    try:
+        require_printing_extras()
+        media = _resolve_cli_media(
+            protocol=protocol,
+            media_preset=media_preset,
+            width_mm=width_mm,
+            height_mm=height_mm,
+            dpi=dpi,
+            dpmm=dpmm,
+            orientation=orientation,
+        )
+        device_id = printer_name or f"virtual-{protocol}"
+        return asyncio.run(
+            _run_thermal_printer_async(
+                device_id=device_id,
+                protocol=protocol,
+                host=host,
+                port=port,
+                media=media,
+                out_dir=out_dir,
+                include_pdf=include_pdf,
+                include_svg=include_svg,
+                enable_inspector=enable_inspector,
+                inspector_port=inspector_port,
+                duration=duration,
+            )
+        )
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError, RuntimeError, ImportError, ValidationError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -723,6 +1188,41 @@ def main(argv: Sequence[str] | None = None) -> int:
                 inspector_port=args.inspector_port,
                 register_cups_queue=args.register_cups_queue,
                 duration=args.duration,
+            )
+        if args.print_command == "thermal":
+            return _cmd_printing_thermal(
+                protocol=args.protocol,
+                printer_name=args.name,
+                host=args.host,
+                port=args.port,
+                media_preset=args.media,
+                width_mm=args.width_mm,
+                height_mm=args.height_mm,
+                dpi=args.dpi,
+                dpmm=args.dpmm,
+                orientation=args.orientation,
+                out_dir=args.out_dir,
+                include_pdf=args.pdf,
+                include_svg=args.svg,
+                enable_inspector=args.inspector,
+                inspector_port=args.inspector_port,
+                duration=args.duration,
+            )
+        if args.print_command == "render":
+            return _cmd_printing_render(
+                input_path=args.input,
+                protocol=args.protocol,
+                media_preset=args.media,
+                width_mm=args.width_mm,
+                height_mm=args.height_mm,
+                dpi=args.dpi,
+                dpmm=args.dpmm,
+                orientation=args.orientation,
+                out_dir=args.out_dir,
+                include_pdf=args.pdf,
+                include_svg=args.svg,
+                decode_barcodes=args.decode_barcodes,
+                as_json=args.as_json,
             )
         return 1
     if args.command == "import-trace":
