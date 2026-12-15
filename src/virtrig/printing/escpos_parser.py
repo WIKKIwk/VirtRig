@@ -69,6 +69,13 @@ class EscPosBitmapItem:
     bitmap_bytes: bytes
     align: str = "center"
     mode: int = 0
+    # ESC * column-major layout (see parse_escpos): data is ordered by column,
+    # each column holding ``bytes_per_column`` bytes (1 for 8-dot modes,
+    # 3 for 24-dot modes), MSB at the top. GS v 0 items keep the historical
+    # row-major layout (``column_major=False``, ``width_dots=0``).
+    width_dots: int = 0
+    bytes_per_column: int = 1
+    column_major: bool = False
 
 
 EscPosItem = EscPosLineItem | EscPosFeedItem | EscPosBarcodeItem | EscPosQrItem | EscPosBitmapItem
@@ -125,7 +132,20 @@ def next_stream_command(data: bytearray, offset: int) -> tuple[int, int | None]:
                 return i, i + 3 if i + 3 <= n else None
             i += 1
         elif lead == ESC:
-            i += 5 if cmd == ord("p") else 3 if cmd in b"aE-M!dJt3GR" else 2
+            if cmd == ord("*"):
+                # ESC * <m> <nL> <nH> <data...>: data may contain control
+                # bytes (incl. GS V); skip mode-dependent column payload.
+                if i + 5 > n:
+                    break
+                esc_mode = data[i + 2]
+                if esc_mode in (0, 1, 32, 33):
+                    ncols = data[i + 3] + (data[i + 4] << 8)
+                    bpc = 3 if esc_mode in (32, 33) else 1
+                    i += 5 + ncols * bpc
+                else:
+                    i += 5
+            else:
+                i += 5 if cmd == ord("p") else 3 if cmd in b"aE-M!dJt3GR" else 2
         elif lead == FS:
             i += 2
         elif cmd in b"Vv(k":
@@ -312,6 +332,127 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 width_scale = 2 if (mode & 0x20) else 1
                 underline = 1 if (mode & 0x80) else 0
                 i += 3
+            elif cmd == 0x2A:  # ESC * — Select Bit-Image Mode (Epson)
+                # Five-byte header: ESC * <m> <nL> <nH>, then column data.
+                # m=0: 8-dot single-density (1 byte/column, 8 dots tall);
+                # m=32: 24-dot single-density (3 bytes/column, 24 dots tall).
+                # Double-density modes m=1/33 are explicitly deferred below.
+                _flush_line(emit_blank=False)
+                if i + 4 >= n:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="MALFORMED_RASTER_IMAGE",
+                            command="ESC *",
+                            offset=i,
+                            message=(
+                                "Truncated ESC * header: expected 5-byte header "
+                                "(ESC * m nL nH) before bitmap data."
+                            ),
+                        )
+                    )
+                    i = n
+                    continue
+                mode = raw_bytes[i + 2]
+                ncols = raw_bytes[i + 3] + (raw_bytes[i + 4] << 8)
+                data_start = i + 5
+                if mode in (0, 32):
+                    bytes_per_column = 1 if mode == 0 else 3
+                    height_dots = 8 if mode == 0 else 24
+                    data_len = ncols * bytes_per_column
+                    if ncols <= 0:
+                        result.diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="MALFORMED_RASTER_IMAGE",
+                                command="ESC *",
+                                offset=i,
+                                message=(
+                                    f"Invalid ESC * bitmap width {ncols} columns (mode {mode})."
+                                ),
+                            )
+                        )
+                        i = data_start
+                    elif data_start + data_len > n:
+                        result.diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="MALFORMED_RASTER_IMAGE",
+                                command="ESC *",
+                                offset=i,
+                                message=(
+                                    f"Truncated ESC * bitmap data for mode {mode}: "
+                                    f"expected {data_len} bytes for {ncols} columns, "
+                                    f"got {n - data_start}."
+                                ),
+                            )
+                        )
+                        i = n
+                    else:
+                        bmp = raw_bytes[data_start : data_start + data_len]
+                        _add_item(
+                            EscPosBitmapItem(
+                                width_bytes=(ncols + 7) // 8,
+                                height_dots=height_dots,
+                                bitmap_bytes=bmp,
+                                align=align,
+                                mode=mode,
+                                width_dots=ncols,
+                                bytes_per_column=bytes_per_column,
+                                column_major=True,
+                            )
+                        )
+                        i = data_start + data_len
+                elif mode in (1, 33):
+                    bytes_per_column = 1 if mode == 1 else 3
+                    data_len = ncols * bytes_per_column
+                    if data_start + data_len > n:
+                        result.diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="MALFORMED_RASTER_IMAGE",
+                                command="ESC *",
+                                offset=i,
+                                message=(
+                                    f"Truncated ESC * bitmap data for mode {mode}: "
+                                    f"expected {data_len} bytes for {ncols} columns, "
+                                    f"got {n - data_start}."
+                                ),
+                            )
+                        )
+                        i = n
+                    else:
+                        result.diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="UNSUPPORTED_COMMAND",
+                                command="ESC *",
+                                offset=i,
+                                message=(
+                                    f"Deferred ESC * double-density mode {mode} "
+                                    f"({bytes_per_column} byte(s)/column); "
+                                    "supported modes are 0 (8-dot) and 32 (24-dot) single-density."
+                                ),
+                            )
+                        )
+                        i = data_start + data_len
+                else:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="UNSUPPORTED_COMMAND",
+                            command="ESC *",
+                            offset=i,
+                            message=(
+                                f"Unsupported ESC * bit-image mode {mode}; "
+                                "supported modes are 0 and 32 "
+                                "(following bytes treated as normal data)."
+                            ),
+                        )
+                    )
+                    i = data_start
+                continue
+
             elif cmd == ord("d") and i + 2 < n:  # ESC d n — Feed n lines
                 _flush_line(emit_blank=False)
                 lines = min(20, raw_bytes[i + 2])

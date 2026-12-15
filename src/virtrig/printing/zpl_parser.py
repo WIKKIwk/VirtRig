@@ -48,6 +48,32 @@ class ZplCircleElement:
 
 
 @dataclass(frozen=True)
+class ZplEllipseElement:
+    x: int
+    y: int
+    width: int
+    height: int
+    thickness: int = 1
+    color: str = "B"
+    reverse: bool = False
+
+
+@dataclass(frozen=True)
+class ZplLineElement:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    thickness: int = 1
+    color: str = "B"
+    reverse: bool = False
+    # ^GD diagonal direction: "R" (or "/") = bottom-left to top-right,
+    # "L" (or "\") = top-left to bottom-right. Endpoints above already
+    # reflect this direction; the field records it for SVG/inspection.
+    direction: str = "R"
+
+
+@dataclass(frozen=True)
 class ZplBarcodeElement:
     x: int
     y: int
@@ -75,7 +101,13 @@ class ZplBitmapElement:
 
 
 ZplElement = (
-    ZplTextElement | ZplBoxElement | ZplCircleElement | ZplBarcodeElement | ZplBitmapElement
+    ZplTextElement
+    | ZplBoxElement
+    | ZplCircleElement
+    | ZplEllipseElement
+    | ZplLineElement
+    | ZplBarcodeElement
+    | ZplBitmapElement
 )
 
 
@@ -233,6 +265,8 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
     default_font_w = 24
     by_module_width = 2
     by_height = 60
+    # ^FW default field orientation, retained across fields/labels until changed.
+    default_orient = "N"
 
     # Active field state (reset on ^FS)
     field_x = 0
@@ -258,7 +292,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
         field_reverse = False
         field_fh = None
         field_font = default_font
-        field_orient = "N"
+        field_orient = default_orient
         field_font_h = default_font_h
         field_font_w = default_font_w
         field_fb = None
@@ -508,6 +542,63 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     reverse=field_reverse,
                 )
             )
+        elif cmd == "^GD":
+            # Zebra ^GD<w>,<h>,<t>,<c>,<o>: diagonal across the w x h box whose
+            # top-left corner is the ^FO/^LH field origin. o: R (or "/") =
+            # right-leaning "/" (bottom-left to top-right, default), L (or "\")
+            # = left-leaning "\" (top-left to bottom-right).
+            t = max(1, _parse_int(parts[2] if len(parts) > 2 else "", 1))
+            w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            w = w_raw if w_raw > 0 else max(t, 3)
+            h = h_raw if h_raw > 0 else max(t, 3)
+            col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
+            orient_raw = parts[4][:1].upper() if len(parts) > 4 and parts[4] else "R"
+            direction = "L" if orient_raw in ("L", "\\") else "R"
+            ox = current_label.home_x + field_x
+            oy = current_label.home_y + field_y
+            if direction == "L":
+                x1, y1, x2, y2 = ox, oy, ox + w - 1, oy + h - 1
+            else:
+                x1, y1, x2, y2 = ox, oy + h - 1, ox + w - 1, oy
+            _add_element(
+                ZplLineElement(
+                    x1=x1,
+                    y1=y1,
+                    x2=x2,
+                    y2=y2,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
+                    direction=direction,
+                )
+            )
+        elif cmd == "^GE":
+            # Zebra ^GE<w>,<h>,<t>,<c>: ellipse of width w and height h whose
+            # top-left corner is the ^FO/^LH field origin.
+            t = max(1, min(4095, _parse_int(parts[2] if len(parts) > 2 else "", 1)))
+            w_raw = _parse_int(parts[0] if len(parts) > 0 else "", 0)
+            h_raw = _parse_int(parts[1] if len(parts) > 1 else "", 0)
+            w = max(1, min(4095, w_raw if w_raw > 0 else t))
+            h = max(1, min(4095, h_raw if h_raw > 0 else t))
+            col = "W" if len(parts) > 3 and parts[3][:1].upper() == "W" else "B"
+            _add_element(
+                ZplEllipseElement(
+                    x=current_label.home_x + field_x,
+                    y=current_label.home_y + field_y,
+                    width=w,
+                    height=h,
+                    thickness=t,
+                    color=col,
+                    reverse=field_reverse,
+                )
+            )
+        elif cmd == "^FW":
+            # ^FW<r>[,z] — default field orientation for following fields that
+            # do not specify an orientation explicitly (e.g. bare ^A0).
+            fw_val = parts[0][:1].upper() if parts and parts[0] else "N"
+            default_orient = fw_val if fw_val in ("N", "R", "I", "B") else "N"
+            field_orient = default_orient
         elif cmd == "^GF":
             # ^GF<format>,<binary_byte_count>,<graphic_field_count>,<bytes_per_row>,<data>
             gf_parts = args.split(",", 4)
@@ -567,7 +658,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
             )
         elif cmd == "^BC":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             h = _parse_int(parts[1] if len(parts) > 1 else "", by_height)
             interp = (parts[2][0].upper() if len(parts) > 2 and parts[2] else "Y") != "N"
             above = (parts[3][0].upper() if len(parts) > 3 and parts[3] else "N") == "Y"
@@ -580,7 +671,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 "interpretation_above": above,
             }
         elif cmd == "^B3":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             h = _parse_int(parts[2] if len(parts) > 2 else "", by_height)
             interp = (parts[3][0].upper() if len(parts) > 3 and parts[3] else "Y") != "N"
             above = (parts[4][0].upper() if len(parts) > 4 and parts[4] else "N") == "Y"
@@ -593,7 +684,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 "interpretation_above": above,
             }
         elif cmd == "^BE":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             h = _parse_int(parts[1] if len(parts) > 1 else "", by_height)
             interp = (parts[2][0].upper() if len(parts) > 2 and parts[2] else "Y") != "N"
             above = (parts[3][0].upper() if len(parts) > 3 and parts[3] else "N") == "Y"
@@ -606,7 +697,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 "interpretation_above": above,
             }
         elif cmd == "^BU":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             h = _parse_int(parts[1] if len(parts) > 1 else "", by_height)
             interp = (parts[2][0].upper() if len(parts) > 2 and parts[2] else "Y") != "N"
             above = (parts[3][0].upper() if len(parts) > 3 and parts[3] else "N") == "Y"
@@ -619,7 +710,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 "interpretation_above": above,
             }
         elif cmd == "^BQ":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             mag = max(1, min(10, _parse_int(parts[2] if len(parts) > 2 else "", 4)))
             ecc = parts[3][0].upper() if len(parts) > 3 and parts[3] else "M"
             field_barcode = {
@@ -629,7 +720,7 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 "error_correction": ecc if ecc in ("L", "M", "Q", "H") else "M",
             }
         elif cmd == "^BX":
-            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else "N"
+            orient = parts[0][0].upper() if len(parts) > 0 and parts[0] else default_orient
             mod_h = max(2, min(16, _parse_int(parts[1] if len(parts) > 1 else "", 4)))
             field_barcode = {
                 "symbology": "datamatrix",
