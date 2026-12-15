@@ -865,9 +865,9 @@ class TestTsplMaintainerRequirements:
         real_new = Image.new
         allocs: list[tuple[int, int]] = []
 
-        def _spy_new(mode: str, size: tuple[int, int], color: object = 0) -> Image.Image:
+        def _spy_new(mode: str, size: tuple[int, int], color: Any = 0) -> Image.Image:
             allocs.append(size)
-            return real_new(mode, size, color)  # type: ignore[arg-type]
+            return real_new(mode, size, color)
 
         with patch.object(Image, "new", side_effect=_spy_new):
             p_alloc, d_alloc, _, _ = backend.render(
