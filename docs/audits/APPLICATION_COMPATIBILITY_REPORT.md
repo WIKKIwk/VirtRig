@@ -155,3 +155,20 @@ python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-m
 ### 5.3 Manual CI Integration Architecture
 
 Added [`.github/workflows/app-compat.yml`](../../.github/workflows/app-compat.yml) as a separate, manually triggered (`workflow_dispatch`) workflow rather than a mandatory PR check (~1.1 GB of third-party runtimes should not block routine contributor PRs). The workflow enforces `permissions: contents: read`, zero secrets, bounded `timeout-minutes: 20` per matrix job (`nodered`, `homeassistant`, `fuxa`), `/usr/bin/time -v` + `du -sh` resource telemetry, and sanitized log/JUnit/JSON artifact uploads (`retention-days: 7`).
+
+
+---
+
+## Milestone 27 — InfluxData Telegraf `v1.41.0` (`inputs.modbus`) Integration (2026-12-15)
+
+Added a fourth reproducible, SHA-256-verified third-party application compatibility suite in `scripts/app_compat/telegraf/` (`manifest.json` + `test_telegraf.py`) and standalone user recipe in `examples/app_compat/telegraf/`, wired into `scripts/app_compat/run.py` and `.github/workflows/app-compat.yml` (`suite: telegraf` and `all`).
+
+- **Tested Upstream Binary:** Official unmodified InfluxData Telegraf `v1.41.0` (`git: HEAD@15a44186`, MIT license; `darwin_arm64` SHA-256 `ca7bfcb6baffb39a1fb4f41ab92ded58ea25a1664f6411dff5f58cf3afef88c1`; `linux_amd64` SHA-256 `8e10ad9f5e9fec08050bdefb435fb34618cc86fde6d0fabb0eae1ace3192ccdd`).
+- **Repeated-Run Reliability (`3 / 3 PASS` against published PyPI `virtrig==0.6.0` on macOS `arm64`):** `5.01s`–`6.06s` (median `5.03s`, `6/6` tests per run, `0` flakes, `0` orphan processes).
+- **Verified Scenarios:**
+  1. `UINT16`, signed `INT16` (`-125`), `FLOAT32` in all four byte/word orders (`ABCD`, `CDAB`, `BADC`, `DCBA`), Coils (`BOOL`), Discrete Inputs (`BOOL`), and live VirtRig `set_state` updates.
+  2. Coalescing behavior: `optimization = "max_insert"` against sparse strict VirtRig maps (`allow_unmapped_reads: false`) returns Modbus Exception `0x02` (`Illegal Data Address`), while `optimization = "none"` or a contiguous `holding_register_count: 16` bank succeeds cleanly.
+  3. Timeout and Transaction-ID recovery: `delay` (`450ms` > Telegraf `250ms` timeout) + `drop_response` on persistent TCP (`close_connection_after_gather = false`). Telegraf `v1.41.0` redials on `i/o timeout` and maintains exact post-recovery register alignment (`4444`, `5555`, `6666`) with zero Transaction-ID shift across consecutive polls.
+  4. Forced disconnect + `connection_refused` outage and automatic reconnection delivering fresh post-outage values (`777 -> 888`).
+  5. Two concurrent independent Telegraf processes polling one VirtRig `modbus_tcp` endpoint simultaneously during live state updates.
+  6. Modbus RTU serial polling over a real VirtRig POSIX PTY (`controller = "file://<symlink>"`, `transmission_mode = "RTU"`) with live update and verified symlink teardown.

@@ -2,11 +2,25 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-14
+> **Last updated:** 2026-12-15
 
 ---
 
 ## 1. Current state
+
+### Milestone 27 · Handover, contributor qualification, Telegraf integration & `v0.7.0-rc.3` readiness
+
+[Qualification report](docs/audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md)
+building on `8b9e51545035cc39d2df241c92fd6db7a5f1a88d`.
+
+- **Real InfluxData Telegraf `v1.41.0` (`inputs.modbus`) Integration (`scripts/app_compat/telegraf/`, `examples/app_compat/telegraf/`, `.github/workflows/app-compat.yml`):**
+  Added a fourth reproducible, SHA-256-verified third-party application compatibility suite testing the unmodified Go `telegraf` binary (`UINT16`, signed `INT16`, `FLOAT32` `ABCD`/`CDAB`/`BADC`/`DCBA`, Coils, Discrete Inputs, live updates, `optimization = "max_insert"` vs `"none"`, late-response + `drop_response` Transaction-ID recovery, disconnect + `connection_refused` automatic reconnect, concurrent multi-agent polling, and Modbus RTU over real POSIX PTY). Verified **`3 / 3 PASS`** against published PyPI `virtrig==0.6.0` (`5.01s`–`6.06s`) and **`3 / 3 PASS`** against the checkout wheel (`4.85s`–`5.41s`), alongside `1/1 PASS` checkout-wheel regression checks for Node-RED `5.0.10`, Home Assistant Core `2026.12.1`, and FUXA `v1.3.6-3098`.
+- **Independent Contributor Qualification (isolated worktrees on `8b9e515`):**
+  - [#33](https://github.com/WIKKIwk/VirtRig/pull/33) (`fae8245`, APPROVED): **GO** for maintainer merge (`385 passed, 5 skipped`, Ruff/Mypy/strict docs clean).
+  - [#34](https://github.com/WIKKIwk/VirtRig/pull/34) (`9b21eae`): **REQUEST CHANGES / HOLD** — POSIX process-group cleanup verified `3/3`, but CI `mypy src tests` fails at `tests/test_binarykits_backend.py:670` and `packages.lock.json` pins `SixLabors.ImageSharp 3.1.12` (Six Labors Split License 1.0 + 4 High / 2 Moderate OSV advisories).
+  - [#35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d9e2f41`): **REQUEST CHANGES / HOLD** — all 6 prior M26 items and off-loop worker-thread rendering confirmed fixed, but official TSC TSPL/TSPL2 manual audit found inverted `BITMAP` bit polarity (`1`=black instead of `0`=black/`1`=white) and ignored `BITMAP` composition `mode` (`0=OVERWRITE`, `1=OR`, `2=XOR`).
+  - [#25](https://github.com/WIKKIwk/VirtRig/pull/25) (`e6c9f22`): Draft preserved untouched; Issue `#4` stays assigned to `@yousseffaouzi`. [#24](https://github.com/WIKKIwk/VirtRig/pull/24) stays closed.
+- **Release Readiness:** Stable remains `v0.6.0` (`HOLD` on `v0.7.0` stable). `v0.7.0-rc.3` is conditionally ready pending maintainer merge decision on PR `#33`, version bump (`0.7.0rc3`) + `CHANGELOG.md` update, and release tag authorization.
 
 ### Milestone 26 · Contributor integration and protocol fidelity
 

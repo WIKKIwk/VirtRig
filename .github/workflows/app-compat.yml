@@ -13,6 +13,7 @@ on:
           - nodered
           - homeassistant
           - fuxa
+          - telegraf
       package:
         description: "Published stable release or a wheel built from this checkout"
         required: true
@@ -47,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["nodered","homeassistant","fuxa"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["nodered","homeassistant","fuxa","telegraf"]' || format('["{0}"]', inputs.suite)) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

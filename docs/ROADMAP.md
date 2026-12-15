@@ -235,7 +235,16 @@
   community SVG findings and compare TCP bursts with plain socket controls.
   See the [Milestone 26 audit](audits/M26_CONTRIBUTOR_INTEGRATION_AND_PROTOCOL_FIDELITY.md).
 
-## 25. Next recommended steps
+---
+
+## 25. Milestone 27 · Handover, Contributor Qualification, Telegraf Integration & `v0.7.0-rc.3` Readiness (Completed on `main`)
+
+- [x] Synchronized cleanly to `origin/main` (`8b9e515`) preserving all Milestone 24–26 lifecycle, concurrency, printing, CAN, and supply-chain hardening fixes (`133` targeted regressions green).
+- [x] Independently qualified [PR #33](https://github.com/WIKKIwk/VirtRig/pull/33) (`fae8245`, **GO**), [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) (`9b21eae`, **REQUEST CHANGES**: mypy line 670 + `ImageSharp 3.1.12` CVEs/Split License), and [PR #35](https://github.com/WIKKIwk/VirtRig/pull/35) (`d9e2f41`, **REQUEST CHANGES**: TSPL2 `BITMAP` polarity & `mode` `0/1/2`) in isolated worktrees individually and combined.
+- [x] Implemented real, SHA-256-verified **InfluxData Telegraf `v1.41.0`** (`inputs.modbus`) compatibility suite (`scripts/app_compat/telegraf/`, `examples/app_compat/telegraf/`, `.github/workflows/app-compat.yml`), verified `3/3 PASS` against both published `virtrig==0.6.0` and the checkout wheel, alongside Node-RED, Home Assistant Core, and FUXA.
+- [x] Published [Milestone 27 Audit & Release Readiness Report](audits/M27_PRINTING_CONTRIBUTOR_AND_RELEASE_READINESS.md) assessing `v0.7.0-rc.3` readiness and maintaining `HOLD` on `v0.7.0` stable.
+
+## 26. Next recommended steps
 
 - [ ] **Make the third-party application tests reproducible.** Capture
   platform-specific dependency locks, review upstream advisory fixes and

@@ -5,6 +5,7 @@ Usage:
     python3 scripts/app_compat/run.py nodered
     python3 scripts/app_compat/run.py homeassistant
     python3 scripts/app_compat/run.py fuxa
+    python3 scripts/app_compat/run.py telegraf
     python3 scripts/app_compat/run.py all --repeats 3 --artifacts-dir /tmp/virtrig-compat
 
 Design:
@@ -22,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import statistics
@@ -35,12 +37,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPAT_DIR = Path(__file__).resolve().parent
 EXPECTED_VIRTRIG_VERSION = "0.6.0"
 PYTEST_REQUIREMENT = "pytest>=9.0.3,<10"
-SUITES: tuple[str, ...] = ("nodered", "homeassistant", "fuxa")
+SUITES: tuple[str, ...] = ("nodered", "homeassistant", "fuxa", "telegraf")
 
 SUITE_TEST_FILES: dict[str, Path] = {
     "nodered": COMPAT_DIR / "nodered" / "test_nodered.py",
     "homeassistant": COMPAT_DIR / "homeassistant" / "test_homeassistant.py",
     "fuxa": COMPAT_DIR / "fuxa" / "test_fuxa.py",
+    "telegraf": COMPAT_DIR / "telegraf" / "test_telegraf.py",
 }
 
 
@@ -294,10 +297,85 @@ def provision_fuxa(cache_root: Path, *, reprovision: bool) -> Path:
     return env_dir
 
 
+def _telegraf_platform_key() -> str:
+    os_name = (
+        "darwin"
+        if sys.platform == "darwin"
+        else "linux"
+        if sys.platform.startswith("linux")
+        else sys.platform
+    )
+    machine = platform.machine().lower()
+    arch = (
+        "arm64"
+        if machine in ("arm64", "aarch64")
+        else "amd64"
+        if machine in ("x86_64", "amd64")
+        else machine
+    )
+    return f"{os_name}_{arch}"
+
+
+def provision_telegraf(cache_root: Path, *, reprovision: bool) -> Path:
+    """Provision isolated, SHA-256-verified official InfluxData Telegraf v1.41.0 binary."""
+    _require_tool("curl")
+    _require_tool("tar")
+    manifest_path = COMPAT_DIR / "telegraf" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    plat_key = _telegraf_platform_key()
+    plat_spec = manifest["platforms"].get(plat_key)
+    if not isinstance(plat_spec, dict):
+        supported = ", ".join(sorted(manifest["platforms"]))
+        raise RuntimeError(
+            f"Unsupported platform {plat_key!r} for Telegraf manifest (supported: {supported})."
+        )
+    version = str(manifest["version"])
+    fingerprint = f"{_sha256_file(manifest_path)}|{plat_key}"
+    env_dir = cache_root / f"telegraf-{version}"
+    bin_path = env_dir / "telegraf"
+
+    if reprovision and env_dir.exists():
+        shutil.rmtree(env_dir)
+
+    if not (_is_provisioned(env_dir, fingerprint) and bin_path.is_file()):
+        print(f"[provision] Downloading & verifying Telegraf v{version} ({plat_key})...")
+        if env_dir.exists():
+            shutil.rmtree(env_dir)
+        env_dir.mkdir(parents=True, exist_ok=True)
+        tarball = env_dir / f"telegraf-{version}_{plat_key}.tar.gz"
+        _run_checked(["curl", "-fsSL", str(plat_spec["url"]), "-o", str(tarball)], timeout=180.0)
+        actual_sha = _sha256_file(tarball)
+        expected_sha = str(plat_spec["sha256"])
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"Telegraf tarball SHA-256 mismatch: expected {expected_sha}, got {actual_sha}"
+            )
+        extract_dir = env_dir / "_extract"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        _run_checked(["tar", "-xzf", str(tarball), "-C", str(extract_dir)])
+        tarball.unlink(missing_ok=True)
+        candidates = [
+            p for p in extract_dir.rglob("telegraf") if p.is_file() and os.access(p, os.X_OK)
+        ]
+        if not candidates:
+            raise RuntimeError(f"Could not locate executable 'telegraf' binary in {extract_dir}")
+        shutil.move(str(candidates[0]), str(bin_path))
+        bin_path.chmod(0o755)
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        ver_out = _run_checked([str(bin_path), "--version"]).stdout.strip()
+        _write_marker(
+            env_dir,
+            fingerprint,
+            {"version": version, "platform": plat_key, "version_output": ver_out},
+        )
+    return env_dir
+
+
 PROVISIONERS = {
     "nodered": provision_nodered,
     "homeassistant": provision_homeassistant,
     "fuxa": provision_fuxa,
+    "telegraf": provision_telegraf,
 }
 
 
