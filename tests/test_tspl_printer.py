@@ -878,3 +878,143 @@ class TestTsplMaintainerRequirements:
         assert len(p_alloc) == 1
         assert any(d.code == "RASTER_TOO_LARGE" for d in d_alloc)
         assert all(w * h <= 10_000 for w, h in allocs), f"Oversized allocation: {allocs}"
+
+    def test_bitmap_polarity_and_composition_modes(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image
+
+        from virtrig.printing import MediaConfig
+        from virtrig.printing.backends import PillowTsplBackend
+
+        backend = PillowTsplBackend()
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+
+        # TSPL2 BITMAP polarity: 0 bit = black dot (print), 1 bit = white (no dot)
+        p_black, d_black, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBITMAP 10,10,1,4,0,\x00\x00\x00\x00\nPRINT 1,1\n",
+            media,
+        )
+        assert not d_black
+        assert _scan_ink_bbox(p_black[0].png_bytes) == (10, 10, 18, 14)
+
+        p_white, d_white, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBITMAP 10,10,1,4,0,\xff\xff\xff\xff\nPRINT 1,1\n",
+            media,
+        )
+        assert not d_white
+        assert _scan_ink_bbox(p_white[0].png_bytes) is None
+
+        # MSB-first single black dot (0x7f -> bit 7 is 0, bits 6..0 are 1)
+        p_msb, _, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBITMAP 10,10,1,1,0,\x7f\nPRINT 1,1\n",
+            media,
+        )
+        img_msb = Image.open(BytesIO(p_msb[0].png_bytes)).convert("L")
+        assert img_msb.getpixel((10, 10)) == 0
+        assert img_msb.getpixel((11, 10)) == 255
+
+        # Mode 0 (OVERWRITE): white bits erase underlying black BAR ink
+        p_ow, d_ow, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 10,10,2,8,0,"
+            + (b"\xff" * 16)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        assert not d_ow
+        img_ow = Image.open(BytesIO(p_ow[0].png_bytes)).convert("L")
+        assert img_ow.getpixel((12, 12)) == 255
+        assert _scan_ink_bbox(p_ow[0].png_bytes) is None
+
+        p_ow_mix, _, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 10,10,2,8,0,"
+            + (b"\x0f\xff" * 8)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        img_ow_mix = Image.open(BytesIO(p_ow_mix[0].png_bytes)).convert("L")
+        assert img_ow_mix.getpixel((10, 12)) == 0
+        assert img_ow_mix.getpixel((15, 12)) == 255
+        assert img_ow_mix.getpixel((20, 12)) == 255
+
+        # Mode 1 (OR): white bits preserve underlying ink, black bits add ink
+        p_or, d_or, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 18,10,2,8,1,"
+            + (b"\xff\x00" * 8)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        assert not d_or
+        img_or = Image.open(BytesIO(p_or[0].png_bytes)).convert("L")
+        assert img_or.getpixel((12, 12)) == 0
+        assert img_or.getpixel((20, 12)) == 0
+        assert img_or.getpixel((28, 12)) == 0
+
+        # Mode 2 (XOR): black bits invert canvas pixels, white bits preserve canvas
+        p_xor, d_xor, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 10,10,2,8,2,"
+            + (b"\x00" * 16)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        assert not d_xor
+        img_xor = Image.open(BytesIO(p_xor[0].png_bytes)).convert("L")
+        assert img_xor.getpixel((12, 12)) == 255
+        assert _scan_ink_bbox(p_xor[0].png_bytes) is None
+
+        p_xor_half, _, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 18,10,2,8,2,"
+            + (b"\x00" * 16)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        img_xor_half = Image.open(BytesIO(p_xor_half[0].png_bytes)).convert("L")
+        assert img_xor_half.getpixel((12, 12)) == 0
+        assert img_xor_half.getpixel((20, 12)) == 255
+        assert img_xor_half.getpixel((28, 12)) == 0
+
+        p_xor_white, _, _, _ = backend.render(
+            b"SIZE 40 mm,30 mm\nCLS\nBAR 10,10,16,8\nBITMAP 10,10,2,8,2,"
+            + (b"\xff" * 16)
+            + b"\nPRINT 1,1\n",
+            media,
+        )
+        img_xor_white = Image.open(BytesIO(p_xor_white[0].png_bytes)).convert("L")
+        assert img_xor_white.getpixel((12, 12)) == 0
+
+    def test_qrcode_manual_mode_prefixes_and_warning(self) -> None:
+        from io import BytesIO
+
+        import zxingcpp
+        from PIL import Image
+
+        from virtrig.printing import MediaConfig
+        from virtrig.printing.backends import PillowTsplBackend
+
+        backend = PillowTsplBackend()
+        media = MediaConfig.preset("50x70", dpmm=8.0)
+
+        for raw_payload, expected in (
+            ("AHELLO", "HELLO"),
+            ("N12345", "12345"),
+            ("B0005hello", "hello"),
+        ):
+            pages, diags, _, _ = backend.render(
+                f'CLS\nQRCODE 50,50,M,4,M,0,"{raw_payload}"\nPRINT 1,1\n'.encode(),
+                media,
+            )
+            assert not diags
+            img = Image.open(BytesIO(pages[0].png_bytes)).convert("L")
+            decoded = zxingcpp.read_barcodes(img)
+            assert len(decoded) == 1
+            assert decoded[0].text == expected
+
+        pages_lit, diags_lit, _, _ = backend.render(
+            b'CLS\nQRCODE 50,50,M,4,M,0,"XRAW"\nPRINT 1,1\n',
+            media,
+        )
+        assert any(d.code == "QRCODE_MANUAL_MODE_LITERAL" for d in diags_lit)
+        img_lit = Image.open(BytesIO(pages_lit[0].png_bytes)).convert("L")
+        decoded_lit = zxingcpp.read_barcodes(img_lit)
+        assert len(decoded_lit) == 1
+        assert decoded_lit[0].text == "XRAW"

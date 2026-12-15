@@ -151,10 +151,13 @@ def _composite_bw(
     *,
     reverse: bool = False,
     erase_white: bool = False,
+    overwrite: bool = False,
 ) -> None:
     """Composite a grayscale ``L`` black-on-white ``patch`` onto ``canvas`` at ``(x, y)``.
 
-    When ``erase_white=True``, dark pixels (``< 128``) in ``patch`` act as a knockout
+    When ``overwrite=True``, both black and white pixels in ``patch`` replace the
+    underlying ``canvas`` region directly (TSPL ``BITMAP`` mode ``0``). When
+    ``erase_white=True``, dark pixels (``< 128``) in ``patch`` act as a knockout
     mask that erases existing black ink on ``canvas`` back to white (``255``), matching
     ZPL ``^GB`` / ``^GC`` white-color semantics.
     """
@@ -174,7 +177,9 @@ def _composite_bw(
 
     src_crop = patch.crop((src_x0, src_y0, src_x0 + copy_w, src_y0 + copy_h))
     dst_crop = canvas.crop((dst_x0, dst_y0, dst_x0 + copy_w, dst_y0 + copy_h))
-    if reverse:
+    if overwrite:
+        merged = src_crop
+    elif reverse:
         # Invert canvas wherever patch has dark ink (< 128)
         ink_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
         inverted_dst = ImageChops.invert(dst_crop)
@@ -1641,11 +1646,17 @@ class PillowTsplBackend:
                             break
                         val = elem.bitmap_bytes[idx_b]
                         for bit in range(8):
-                            if val & (0x80 >> bit):
+                            # TSPL2 BITMAP polarity: 0 bit = black dot, 1 bit = white (no dot)
+                            if not (val & (0x80 >> bit)):
                                 px[byte_i * 8 + bit, row] = 0
                 x1 = base_x + elem.x
                 y1 = base_y + elem.y
-                _composite_bw(canvas, patch, x1, y1)
+                if elem.mode == 0:
+                    _composite_bw(canvas, patch, x1, y1, overwrite=True)
+                elif elem.mode == 2:
+                    _composite_bw(canvas, patch, x1, y1, reverse=True)
+                else:
+                    _composite_bw(canvas, patch, x1, y1)
                 box = (x1, y1, x1 + bw, y1 + bh)
                 element_boxes.append(("bitmap", box))
                 if _is_clipped(box, printable):

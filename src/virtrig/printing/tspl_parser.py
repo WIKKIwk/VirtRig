@@ -41,6 +41,7 @@ _BARCODE_SYMOLOGIES: dict[str, str] = {
 }
 
 _TSPL_DEG_TO_QUARTERS: dict[int, int] = {0: 0, 90: 1, 180: 2, 270: 3}
+_QR_ALNUM_CHARS: frozenset[str] = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:")
 
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 _STRICT_INT_RE = re.compile(r"^[+-]?\d+$")
@@ -63,6 +64,31 @@ def _parse_tspl_rotation(value: str) -> int | None:
     if deg is None:
         return None
     return _TSPL_DEG_TO_QUARTERS.get(deg)
+
+
+def _decode_tspl_qr_manual_data(data: str) -> tuple[str, bool]:
+    """Decode single-segment TSPL2 QRCODE manual-mode (``M``) data prefixes.
+
+    Returns ``(payload, recognized)``. When ``recognized`` is ``False``, the raw
+    string is returned unchanged so callers can emit a literal-encoding warning.
+    """
+    if not data:
+        return data, False
+    prefix = data[0]
+    rest = data[1:]
+    if prefix == "N" and rest and rest.isascii() and rest.isdigit():
+        return rest, True
+    if prefix == "A" and rest and all(ch in _QR_ALNUM_CHARS for ch in rest):
+        return rest, True
+    if prefix == "B" and len(rest) >= 4 and rest[:4].isascii() and rest[:4].isdigit():
+        declared = int(rest[:4])
+        payload = rest[4:]
+        if len(payload.encode("utf-8")) == declared:
+            return payload, True
+        return data, False
+    if prefix == "K" and rest and "," not in rest:
+        return rest, True
+    return data, False
 
 
 def _extract_quoted(args: str) -> tuple[str, str]:
@@ -904,8 +930,24 @@ def parse_tspl(
                 continue
             if error_correction not in ("L", "M", "Q", "H"):
                 error_correction = "M"
+            qr_data = data
+            if mask.upper() == "M":
+                qr_data, recognized = _decode_tspl_qr_manual_data(data)
+                if not recognized:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="QRCODE_MANUAL_MODE_LITERAL",
+                            command="QRCODE",
+                            offset=cmd_no,
+                            message=(
+                                "Unrecognized or multi-segment QRCODE manual mode prefix; "
+                                "encoding data literally."
+                            ),
+                        )
+                    )
             _add_element(
-                TsplQrElement(x, y, error_correction, scale, mask, rot_q, data),
+                TsplQrElement(x, y, error_correction, scale, mask, rot_q, qr_data),
                 cmd_no,
                 "QRCODE",
             )
