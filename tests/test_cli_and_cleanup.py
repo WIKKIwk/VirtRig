@@ -10,7 +10,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.framer import FramerType
 
+from virtrig import SimulationHarness
 from virtrig.cli import main as cli_main
 from virtrig.config import EngineConfig
 from virtrig.devices import build_generic_tcp_device_config
@@ -85,7 +88,7 @@ def test_cli_version_and_init_templates(tmp_path: Path, capsys: pytest.CaptureFi
     assert proc.returncode == 0
     assert "virtrig " in proc.stdout
 
-    for proto in ("generic_tcp", "modbus_tcp", "mt_sics"):
+    for proto in ("generic_tcp", "modbus_tcp", "modbus_rtu", "mt_sics"):
         out_file = tmp_path / f"{proto}.yaml"
         assert cli_main(["init", proto, "-o", str(out_file)]) == 0
         assert out_file.exists()
@@ -97,6 +100,32 @@ def test_cli_version_and_init_templates(tmp_path: Path, capsys: pytest.CaptureFi
     assert cli_main(["init", "generic_tcp", "-o", str(existing)]) == 1
     assert "Refusing to overwrite" in capsys.readouterr().err
     assert cli_main(["init", "generic_tcp", "-o", str(existing), "--force"]) == 0
+
+
+async def test_cli_init_modbus_rtu_read_typed_register(tmp_path: Path) -> None:
+    profile = tmp_path / "rtu_plc.yaml"
+    assert cli_main(["init", "modbus_rtu", "-o", str(profile)]) == 0
+    assert cli_main(["validate", str(profile)]) == 0
+
+    cfg = EngineConfig.from_file(profile)
+    plc = cfg.devices[0]
+    assert plc.transport.type == "tcp"
+    assert plc.transport.host == "127.0.0.1"
+    plc.transport.port = 0  # Use an ephemeral port for parallel test runs.
+
+    async with SimulationHarness(cfg) as harness:
+        host, port = harness.get_address(plc.id)
+        client = AsyncModbusTcpClient(host=host, port=port, framer=FramerType.RTU, timeout=2.0)
+        try:
+            assert await client.connect()
+            response = await client.read_holding_registers(10, count=2, device_id=1)
+            assert not response.isError()
+            temperature = client.convert_from_registers(
+                response.registers, client.DATATYPE.FLOAT32, word_order="little"
+            )
+            assert temperature == pytest.approx(23.4)
+        finally:
+            client.close()
 
 
 async def test_resource_cleanup_with_active_clients_and_port_release() -> None:
