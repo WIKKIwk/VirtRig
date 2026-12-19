@@ -62,6 +62,32 @@ devices:
         10: 200
       read_only_holding_registers: [10]
 """,
+    "modbus_rtu": """\
+# VirtRig Modbus RTU-over-TCP starter profile
+# Run: virtrig run modbus_rtu.yaml
+# Use RTU framing (not Modbus TCP) on the client, unit ID 1.
+seed: 42
+devices:
+  - id: rtu-plc
+    protocol: modbus_rtu
+    # On Linux/macOS, replace this transport block with `transport: {type: pty}`
+    # to use a POSIX pseudo-terminal instead of a TCP socket.
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5021
+    protocol_options:
+      unit_ids: [1]
+      holding_registers:
+        0: 100
+      # Read two holding registers starting at address 10 (low word first).
+      typed_holding_registers:
+        - address: 10
+          data_type: float32
+          value: 23.4  # Temperature in degrees Celsius
+          order: CDAB
+          read_only: true
+""",
     "mt_sics": """\
 # VirtRig MT-SICS industrial weighing scale starter profile
 # Run: virtrig run mt_sics.yaml
