@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
+import threading
+import zlib
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from virtrig.printing.models import DiagnosticSeverity, RenderDiagnostic, SecurityLimits
@@ -98,6 +103,156 @@ class ZplBitmapElement:
     total_rows: int
     bitmap_bytes: bytes
     reverse: bool = False
+    scale_x: int = 1
+    scale_y: int = 1
+
+
+@dataclass(frozen=True)
+class ZplStoredGraphic:
+    """Bounded in-memory ZPL graphic stored via ``~DG`` and recalled via ``^XG``."""
+
+    key: str
+    bytes_per_row: int
+    total_rows: int
+    bitmap_bytes: bytes
+
+
+_ALLOWED_ZPL_DEVICES: frozenset[str] = frozenset({"R", "E", "B", "A"})
+_ZPL_GRAPHIC_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def normalize_zpl_graphic_key(raw: str) -> str | None:
+    """Validate and canonicalize a ZPL graphic identifier ``[d:]o[.GRF]``.
+
+    Strictly rejects host path separators, parent directory traversal (``..``),
+    null bytes, non-whitelisted devices, and unsupported extensions.
+    """
+    text = raw.strip()
+    if not text or any(ch in text for ch in ("/", "\\", "\x00", "..")):
+        return None
+    device = "R"
+    rest = text
+    if ":" in text:
+        dev_part, rest = text.split(":", 1)
+        device = dev_part.strip().upper()
+        if device not in _ALLOWED_ZPL_DEVICES or ":" in rest:
+            return None
+    if "." in rest:
+        stem, ext = rest.split(".", 1)
+        if ext.strip().upper() != "GRF":
+            return None
+    else:
+        stem = rest
+    stem = stem.strip()
+    if not _ZPL_GRAPHIC_NAME_RE.match(stem):
+        return None
+    return f"{device}:{stem.upper()}.GRF"
+
+
+class ZplGraphicStore:
+    """Thread-safe, memory-bounded, FIFO-evicting in-memory store for ZPL ``~DG`` graphics.
+
+    Operates exclusively in RAM and never reads or writes the host filesystem.
+    """
+
+    def __init__(self, *, limits: SecurityLimits | None = None) -> None:
+        self._limits = limits or SecurityLimits()
+        self._lock = threading.RLock()
+        self._items: OrderedDict[str, ZplStoredGraphic] = OrderedDict()
+        self._total_bytes: int = 0
+
+    @property
+    def total_bytes(self) -> int:
+        with self._lock:
+            return self._total_bytes
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def keys(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._items.keys())
+
+    def get(self, key: str) -> ZplStoredGraphic | None:
+        canonical = normalize_zpl_graphic_key(key)
+        if canonical is None:
+            return None
+        with self._lock:
+            return self._items.get(canonical)
+
+    def put(self, graphic: ZplStoredGraphic) -> tuple[bool, str | None]:
+        """Store a graphic, enforcing single-item and aggregate RAM limits with FIFO eviction."""
+        size = len(graphic.bitmap_bytes)
+        if size > self._limits.max_stored_graphic_bytes:
+            return (
+                False,
+                f"Graphic {graphic.key} ({size} bytes) exceeds max_stored_graphic_bytes "
+                f"({self._limits.max_stored_graphic_bytes}).",
+            )
+        if size > self._limits.max_total_graphic_store_bytes:
+            return (
+                False,
+                f"Graphic {graphic.key} ({size} bytes) exceeds max_total_graphic_store_bytes "
+                f"({self._limits.max_total_graphic_store_bytes}).",
+            )
+        with self._lock:
+            existing = self._items.pop(graphic.key, None)
+            if existing is not None:
+                self._total_bytes -= len(existing.bitmap_bytes)
+            while self._items and (
+                len(self._items) >= self._limits.max_stored_graphics
+                or self._total_bytes + size > self._limits.max_total_graphic_store_bytes
+            ):
+                _, evicted = self._items.popitem(last=False)
+                self._total_bytes -= len(evicted.bitmap_bytes)
+            self._items[graphic.key] = graphic
+            self._total_bytes += size
+        return True, None
+
+    def delete(self, key: str) -> bool:
+        canonical = normalize_zpl_graphic_key(key)
+        if canonical is None:
+            return False
+        with self._lock:
+            removed = self._items.pop(canonical, None)
+            if removed is not None:
+                self._total_bytes -= len(removed.bitmap_bytes)
+                return True
+            return False
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._total_bytes = 0
+
+    def clone(self) -> ZplGraphicStore:
+        copy_store = ZplGraphicStore(limits=self._limits)
+        with self._lock:
+            for k, g in self._items.items():
+                copy_store._items[k] = g
+            copy_store._total_bytes = self._total_bytes
+        return copy_store
+
+
+def zpl_crc16_ccitt(data: bytes) -> int:
+    """Compute official Zebra ZPL II Z64/B64 CRC-16-CCITT (poly 0x1021, init 0x0000)."""
+    return binascii.crc_hqx(data, 0) & 0xFFFF
+
+
+def encode_zpl_z64(raw_bytes: bytes) -> str:
+    """Encode raw bitmap bytes as Zebra ``:Z64:<base64>:<crc4>``."""
+    compressed = zlib.compress(raw_bytes)
+    b64 = base64.b64encode(compressed)
+    crc = zpl_crc16_ccitt(b64)
+    return f":Z64:{b64.decode('ascii')}:{crc:04X}"
+
+
+def encode_zpl_b64(raw_bytes: bytes) -> str:
+    """Encode raw bitmap bytes as Zebra ``:B64:<base64>:<crc4>``."""
+    b64 = base64.b64encode(raw_bytes)
+    crc = zpl_crc16_ccitt(b64)
+    return f":B64:{b64.decode('ascii')}:{crc:04X}"
 
 
 ZplElement = (
@@ -126,10 +281,11 @@ class ZplLabel:
 class ZplParsedJob:
     labels: list[ZplLabel] = field(default_factory=list)
     diagnostics: list[RenderDiagnostic] = field(default_factory=list)
+    stored_graphics_updated: int = 0
 
 
-_SAFE_CONTROL_COMMANDS: frozenset[str] = frozenset({"~HS", "~HI"})
-_SECURITY_BLOCKED_COMMANDS: frozenset[str] = frozenset({"^DF", "^XF", "^XG", "^ID", "^IL", "^IS"})
+_SAFE_CONTROL_COMMANDS: frozenset[str] = frozenset({"~HS", "~HI", "~JA", "~PP", "~PS"})
+_SECURITY_BLOCKED_COMMANDS: frozenset[str] = frozenset({"^DF", "^XF", "^ID", "^IL", "^IS"})
 
 
 def _parse_int(value: str, default: int) -> int:
@@ -221,6 +377,140 @@ def _tokenize_zpl(source: str) -> list[tuple[int, str, str]]:
 
 
 _HEX_DIGITS = frozenset("0123456789ABCDEFabcdef")
+_CRC4_RE = re.compile(r"^[0-9A-Fa-f]{4}$")
+_UNKNOWN_GF_PREFIX_RE = re.compile(r"^:([A-Za-z0-9]{2,6}):")
+
+
+def _decode_zpl_zb64(
+    stripped: str,
+    *,
+    target_bytes: int,
+    max_input_chars: int,
+) -> tuple[bytes, list[tuple[str, str]]]:
+    """Decode official Zebra ZPL II ``:Z64:<b64>:<crc4>`` or ``:B64:<b64>:<crc4>``.
+
+    Enforces CRC-16-CCITT (``0000`` bypass per Zebra spec), Base64 validation,
+    and bounded streaming zlib decompression so decompression bombs are rejected
+    without allocating unbounded memory.
+    """
+    mode = stripped[1:4]  # "Z64" or "B64"
+    rest = stripped[5:]
+    parts = rest.split(":")
+    if len(parts) != 2:
+        return (
+            b"",
+            [
+                (
+                    "MALFORMED_GF",
+                    f"Malformed :{mode}: payload (expected ':{mode}:<base64>:<4-hex-crc>').",
+                )
+            ],
+        )
+
+    b64_text = "".join(parts[0].split())
+    crc_text = parts[1].strip()
+
+    if not _CRC4_RE.match(crc_text):
+        return (
+            b"",
+            [
+                (
+                    "MALFORMED_GF",
+                    f"Malformed :{mode}: CRC-16 field {crc_text!r} (expected 4 hex digits).",
+                )
+            ],
+        )
+
+    if len(b64_text) > max_input_chars:
+        return (
+            b"",
+            [
+                (
+                    "GF_DECOMPRESSION_LIMIT",
+                    f":{mode}: Base64 payload ({len(b64_text)} chars) exceeds bounded limit.",
+                )
+            ],
+        )
+
+    try:
+        b64_ascii = b64_text.encode("ascii")
+    except UnicodeEncodeError:
+        return (
+            b"",
+            [("MALFORMED_GF", f"Non-ASCII characters in :{mode}: Base64 payload.")],
+        )
+
+    if crc_text.upper() != "0000":
+        expected_crc = zpl_crc16_ccitt(b64_ascii)
+        declared_crc = int(crc_text, 16)
+        if expected_crc != declared_crc:
+            return (
+                b"",
+                [
+                    (
+                        "GF_CRC_MISMATCH",
+                        f":{mode}: CRC-16-CCITT mismatch: declared {declared_crc:04X}, "
+                        f"computed {expected_crc:04X}.",
+                    )
+                ],
+            )
+
+    try:
+        decoded = base64.b64decode(b64_ascii, validate=True)
+    except (binascii.Error, ValueError):
+        return (
+            b"",
+            [("MALFORMED_GF", f"Invalid Base64 data in :{mode}: payload.")],
+        )
+
+    if mode == "B64":
+        if len(decoded) > target_bytes:
+            return (
+                decoded[:target_bytes],
+                [
+                    (
+                        "GF_DECOMPRESSION_LIMIT",
+                        f":B64: decoded payload ({len(decoded)} bytes) exceeded bounded limit "
+                        f"({target_bytes} bytes).",
+                    )
+                ],
+            )
+        return decoded, []
+
+    # mode == "Z64": bounded streaming zlib decompression
+    decomp = zlib.decompressobj()
+    try:
+        raw_out = decomp.decompress(decoded, target_bytes + 1)
+        if len(raw_out) > target_bytes or decomp.unconsumed_tail:
+            return (
+                raw_out[:target_bytes],
+                [
+                    (
+                        "GF_DECOMPRESSION_LIMIT",
+                        f":Z64: decompression exceeded declared/bounded limit "
+                        f"({target_bytes} bytes).",
+                    )
+                ],
+            )
+        tail = decomp.flush(max(1, target_bytes - len(raw_out) + 1))
+        raw_out += tail
+    except zlib.error as exc:
+        return (
+            b"",
+            [("MALFORMED_GF", f"Invalid zlib stream in :Z64: payload: {exc}.")],
+        )
+
+    if len(raw_out) > target_bytes:
+        return (
+            raw_out[:target_bytes],
+            [
+                (
+                    "GF_DECOMPRESSION_LIMIT",
+                    f":Z64: decompression exceeded declared/bounded limit ({target_bytes} bytes).",
+                )
+            ],
+        )
+    return raw_out, []
 
 
 def _decompress_zpl_gfa(
@@ -230,9 +520,11 @@ def _decompress_zpl_gfa(
     bytes_per_row: int,
     max_bytes: int,
 ) -> tuple[bytes, list[tuple[str, str]]]:
-    """Decode uncompressed ASCII hex or Zebra ZPL II Alternative Data Compression (RLE).
+    """Decode ASCII hex, Zebra ZPL II RLE, ``:Z64:``, or ``:B64:`` graphic data.
 
-    Implements the official Zebra ZPL II ``^GFA`` / ``~DG`` RLE scheme:
+    Implements the official Zebra ZPL II ``^GFA`` / ``~DG`` encodings:
+    - ``:Z64:<base64>:<crc4>``: zlib-compressed Base64 with CRC-16-CCITT verification.
+    - ``:B64:<base64>:<crc4>``: uncompressed Base64 with CRC-16-CCITT verification.
     - ``G``..``Y``: repeat counts ``1``..``19`` for the next hex nibble.
     - ``g``..``z``: repeat counts ``20``..``400`` (steps of 20); consecutive count letters sum.
     - ``,``: fill remainder of current row (or full row at column 0) with ``0`` nibbles.
@@ -241,21 +533,28 @@ def _decompress_zpl_gfa(
 
     Strictly bounded by ``min(total_bytes, max_bytes)`` bytes to prevent decompression bombs.
     """
+    target_bytes = min(total_bytes, max_bytes)
     stripped = raw_gf.lstrip()
     if stripped.startswith((":Z64:", ":B64:")):
-        tag = stripped[:5]
+        max_b64_chars = max(256, target_bytes * 2 + 64)
+        return _decode_zpl_zb64(
+            stripped,
+            target_bytes=target_bytes,
+            max_input_chars=max_b64_chars,
+        )
+    unknown_tag = _UNKNOWN_GF_PREFIX_RE.match(stripped)
+    if unknown_tag is not None:
         return (
             b"",
             [
                 (
                     "UNSUPPORTED_COMMAND",
-                    f"Unsupported ^GFA {tag} encoding "
-                    "(supported: uncompressed ASCII hex and Zebra ASCII-Hex RLE).",
+                    f"Unsupported ^GFA :{unknown_tag.group(1)}: encoding "
+                    "(supported: uncompressed ASCII hex, Zebra RLE, :Z64:, :B64:).",
                 )
             ],
         )
 
-    target_bytes = min(total_bytes, max_bytes)
     max_nibbles = target_bytes * 2
     row_nibbles = bytes_per_row * 2
 
@@ -352,9 +651,15 @@ def _decompress_zpl_gfa(
     return bmp, issues
 
 
-def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplParsedJob:
+def parse_zpl(
+    raw_bytes: bytes,
+    *,
+    limits: SecurityLimits | None = None,
+    graphic_store: ZplGraphicStore | None = None,
+) -> ZplParsedJob:
     """Parse a raw ZPL II byte stream into structured labels and explicit diagnostics."""
     sec = limits or SecurityLimits()
+    graphics = graphic_store if graphic_store is not None else ZplGraphicStore(limits=sec)
     result = ZplParsedJob()
 
     if len(raw_bytes) > sec.max_job_bytes:
@@ -541,6 +846,123 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
             continue
 
         if cmd in _SAFE_CONTROL_COMMANDS:
+            continue
+
+        if cmd == "~DG":
+            # ~DG<d:o.x>,<t>,<w>,<data> — valid outside or inside ^XA...^XZ
+            dg_parts = args.split(",", 3)
+            if len(dg_parts) < 4:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="MALFORMED_GF",
+                        command=cmd,
+                        offset=offset,
+                        message="Malformed ~DG command (expected name,total_bytes,bpr,data).",
+                    )
+                )
+                continue
+            key = normalize_zpl_graphic_key(dg_parts[0])
+            if key is None:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="INVALID_GRAPHIC_NAME",
+                        command=cmd,
+                        offset=offset,
+                        message=f"Rejected invalid or unsafe ~DG graphic name {dg_parts[0]!r}.",
+                    )
+                )
+                continue
+            total_bytes = _parse_int(dg_parts[1], 0)
+            bpr = _parse_int(dg_parts[2], 0)
+            raw_dg = dg_parts[3]
+            if bpr <= 0 or total_bytes <= 0 or total_bytes > sec.max_job_bytes:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="INVALID_GF_DIMENSIONS",
+                        command=cmd,
+                        offset=offset,
+                        message=f"Invalid ~DG dimensions: total_bytes={total_bytes}, bpr={bpr}.",
+                    )
+                )
+                continue
+            if total_bytes > sec.max_stored_graphic_bytes:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="GRAPHIC_STORE_LIMIT",
+                        command=cmd,
+                        offset=offset,
+                        message=(
+                            f"~DG graphic {key} ({total_bytes} bytes) exceeds "
+                            f"max_stored_graphic_bytes ({sec.max_stored_graphic_bytes})."
+                        ),
+                    )
+                )
+                continue
+            max_dg_bytes = min(
+                sec.max_stored_graphic_bytes,
+                sec.max_job_bytes,
+                max(1, (sec.max_pixels + 7) // 8),
+            )
+            bmp, dg_issues = _decompress_zpl_gfa(
+                raw_dg,
+                total_bytes=total_bytes,
+                bytes_per_row=bpr,
+                max_bytes=max_dg_bytes,
+            )
+            for issue_code, issue_msg in dg_issues:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code=issue_code,
+                        command=cmd,
+                        offset=offset,
+                        message=issue_msg,
+                    )
+                )
+            if any(
+                code in ("GF_CRC_MISMATCH", "GF_DECOMPRESSION_LIMIT", "MALFORMED_GF")
+                for code, _ in dg_issues
+            ):
+                continue
+            if len(bmp) < total_bytes:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="MALFORMED_GF",
+                        command=cmd,
+                        offset=offset,
+                        message=(
+                            f"Truncated ~DG payload for {key}: got {len(bmp)} of "
+                            f"{total_bytes} bytes."
+                        ),
+                    )
+                )
+                continue
+            rows = max(1, total_bytes // bpr)
+            ok, err_msg = graphics.put(
+                ZplStoredGraphic(
+                    key=key,
+                    bytes_per_row=bpr,
+                    total_rows=rows,
+                    bitmap_bytes=bmp,
+                )
+            )
+            if not ok:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="GRAPHIC_STORE_LIMIT",
+                        command=cmd,
+                        offset=offset,
+                        message=err_msg or f"Failed to store ~DG graphic {key}.",
+                    )
+                )
+                continue
+            result.stored_graphics_updated += 1
             continue
 
         if not in_label or current_label is None:
@@ -792,7 +1214,8 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
                 continue
             if len(bmp) < total_bytes and not any(
-                d.code in ("UNSUPPORTED_COMMAND", "GF_DECOMPRESSION_LIMIT") and d.offset == offset
+                d.code in ("UNSUPPORTED_COMMAND", "GF_DECOMPRESSION_LIMIT", "GF_CRC_MISMATCH")
+                and d.offset == offset
                 for d in result.diagnostics
             ):
                 result.diagnostics.append(
@@ -806,6 +1229,8 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                         ),
                     )
                 )
+            if any(d.code == "GF_CRC_MISMATCH" and d.offset == offset for d in result.diagnostics):
+                continue
             rows = max(1, total_bytes // bpr)
             _add_element(
                 ZplBitmapElement(
@@ -815,6 +1240,47 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     total_rows=rows,
                     bitmap_bytes=bmp,
                     reverse=field_reverse,
+                )
+            )
+        elif cmd == "^XG":
+            # ^XG<d:o.x>[,<mx>[,<my>]] — recall bounded in-memory graphic from ~DG store
+            raw_name = parts[0] if parts else ""
+            key = normalize_zpl_graphic_key(raw_name)
+            if key is None:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="INVALID_GRAPHIC_NAME",
+                        command=cmd,
+                        offset=offset,
+                        message=f"Rejected invalid or unsafe ^XG graphic name {raw_name!r}.",
+                    )
+                )
+                continue
+            stored = graphics.get(key)
+            if stored is None:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="GRAPHIC_NOT_FOUND",
+                        command=cmd,
+                        offset=offset,
+                        message=f"Stored ZPL graphic {key} not found in virtual graphic memory.",
+                    )
+                )
+                continue
+            mx = max(1, min(10, _parse_int(parts[1] if len(parts) > 1 else "", 1)))
+            my = max(1, min(10, _parse_int(parts[2] if len(parts) > 2 else "", 1)))
+            _add_element(
+                ZplBitmapElement(
+                    x=current_label.home_x + field_x,
+                    y=current_label.home_y + field_y,
+                    bytes_per_row=stored.bytes_per_row,
+                    total_rows=stored.total_rows,
+                    bitmap_bytes=stored.bitmap_bytes,
+                    reverse=field_reverse,
+                    scale_x=mx,
+                    scale_y=my,
                 )
             )
         elif cmd == "^BC":

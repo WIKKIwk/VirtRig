@@ -74,6 +74,11 @@ class SecurityLimits(BaseModel):
     max_stored_jobs: int = Field(default=100, ge=1, le=2_000)
     max_store_bytes: int = Field(default=64 * 1024 * 1024, ge=1024 * 1024, le=512 * 1024 * 1024)
     max_render_seconds: float = Field(default=10.0, gt=0.1, le=60.0)
+    max_stored_graphics: int = Field(default=32, ge=1, le=256)
+    max_stored_graphic_bytes: int = Field(default=512 * 1024, ge=1024, le=8 * 1024 * 1024)
+    max_total_graphic_store_bytes: int = Field(
+        default=4 * 1024 * 1024, ge=4096, le=32 * 1024 * 1024
+    )
 
 
 @dataclass(frozen=True)

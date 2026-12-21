@@ -37,6 +37,7 @@ from virtrig.printing.tspl_parser import (
     extract_next_tspl_command,
     is_tspl_terminator,
 )
+from virtrig.printing.zpl_parser import ZplGraphicStore, parse_zpl
 from virtrig.protocols.base import ProtocolAdapter, ProtocolResponse
 from virtrig.state import DeviceStateStore
 from virtrig.transport.base import ConnectionContext
@@ -349,6 +350,10 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
 class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
     """Stateful ZPL II virtual label printer adapter with local rendering.
 
+    Supports bounded in-memory ``~DG``/``^XG`` graphic storage and real-time ZPL
+    host control commands (``~HS`` Host Status Return, ``~HI`` Host Identification,
+    ``~JA`` Cancel All / buffer-full recovery, ``~PP`` Pause, ``~PS`` Print Start).
+
     Distinct from community Issue #11 (which is a zero-dependency ``generic_tcp``
     YAML host-status stub under ``examples/profiles/``). This adapter belongs to
     the optional ``virtrig[printing]`` rendering subsystem.
@@ -361,6 +366,165 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
         opts = dict(options or {})
         backend: RenderBackend = opts.get("backend") or PillowZplBackend()
         super().__init__(opts, backend=backend)
+        self._graphic_store = ZplGraphicStore(limits=self.limits)
+
+    @property
+    def graphic_store(self) -> ZplGraphicStore:
+        """Bounded in-memory ``~DG`` graphic store owned by this virtual printer."""
+        return self._graphic_store
+
+    async def on_stop(self, state: DeviceStateStore) -> None:
+        self._graphic_store.clear()
+        await super().on_stop(state)
+
+    def _build_hs_reply(self, *, partial_format: bool = False) -> bytes:
+        """Build official 3-line Zebra ZPL II ``~HS`` Host Status Return response."""
+        st = self.printer_state.status
+        paper_out = 1 if st == PrinterStatus.MEDIA_OUT else 0
+        paused = 1 if st == PrinterStatus.PAUSED else 0
+        label_len = min(9999, max(1, self.media.height_dots))
+        formats_in_buf = 1 if partial_format else 0
+        buf_full = 1 if st == PrinterStatus.BUFFER_FULL else 0
+        partial_flag = 1 if partial_format else 0
+        head_up = 1 if st == PrinterStatus.COVER_OPEN else 0
+        ribbon_out = 1 if st == PrinterStatus.RIBBON_OUT else 0
+        graphics_count = min(999, len(self._graphic_store))
+
+        line1 = (
+            f"\x02030,{paper_out},{paused},{label_len:04d},{formats_in_buf:03d},"
+            f"{buf_full},0,{partial_flag},000,0,0,0\x03\r\n"
+        )
+        line2 = f"\x02000,0,{head_up},{ribbon_out},1,2,0,0,00000000,1,{graphics_count:03d}\x03\r\n"
+        line3 = "\x021234,0\x03\r\n"
+        return (line1 + line2 + line3).encode("ascii")
+
+    def _build_hi_reply(self) -> bytes:
+        """Build Zebra ZPL II ``~HI`` Host Identification response."""
+        dpmm_int = max(1, round(self.media.dots_per_mm))
+        mem_kb = max(1, self.limits.max_total_graphic_store_bytes // 1024)
+        return f"\x02VirtRig-ZPL,V0.7,{dpmm_int},{mem_kb}KB\x03\r\n".encode("ascii")
+
+    def _extract_immediate_control_commands(self, buf: bytearray, state: DeviceStateStore) -> bytes:
+        """Consume immediate ZPL ``~HS``/``~HI``/``~JA``/``~PP``/``~PS`` commands from ``buf``."""
+        replies = bytearray()
+        i = 0
+        while i < len(buf):
+            if buf[i] != 0x7E:  # '~'
+                i += 1
+                continue
+            if i + 3 > len(buf):
+                break
+            cmd = bytes(buf[i : i + 3]).upper()
+            if cmd == b"~HS":
+                del buf[i : i + 3]
+                partial = b"^XA" in bytes(buf).upper()
+                replies.extend(self._build_hs_reply(partial_format=partial))
+                continue
+            if cmd == b"~HI":
+                del buf[i : i + 3]
+                replies.extend(self._build_hi_reply())
+                continue
+            if cmd == b"~JA":
+                # Cancel all formats in buffer and clear BUFFER_FULL fault
+                del buf[: i + 3]
+                i = 0
+                if self.printer_state.status == PrinterStatus.BUFFER_FULL:
+                    self.printer_state.status = PrinterStatus.READY
+                    self.printer_state.last_error = None
+                self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+                self._publish_state(state)
+                continue
+            if cmd == b"~PP":
+                del buf[i : i + 3]
+                if self.printer_state.status == PrinterStatus.READY:
+                    self.printer_state.status = PrinterStatus.PAUSED
+                    self._publish_state(state)
+                continue
+            if cmd == b"~PS":
+                del buf[i : i + 3]
+                if self.printer_state.status == PrinterStatus.PAUSED:
+                    self.printer_state.status = PrinterStatus.READY
+                    self.printer_state.last_error = None
+                    self._publish_state(state)
+                continue
+            i += 1
+        return bytes(replies)
+
+    def _consume_standalone_dg(self, buf: bytearray, *, eof: bool) -> bool:
+        """Process complete standalone ``~DG`` downloads that precede any ``^XA`` block."""
+        consumed_any = False
+        while True:
+            lead = 0
+            while lead < len(buf) and buf[lead] in (0x0A, 0x0D, 0x20, 0x09):
+                lead += 1
+            if lead > 0:
+                del buf[:lead]
+            if len(buf) < 3 or bytes(buf[:3]).upper() != b"~DG":
+                break
+            # End of ~DG: next '^'/'~' after idx 3, newline after :Z64:/:B64: CRC, or EOF
+            end_idx = -1
+            for pos in range(3, len(buf)):
+                if buf[pos] in (0x5E, 0x7E):  # '^' or '~'
+                    end_idx = pos
+                    break
+            if end_idx == -1:
+                nl = buf.find(b"\n", 3)
+                if nl != -1 and (b":Z64:" in bytes(buf[:nl]) or b":B64:" in bytes(buf[:nl])):
+                    end_idx = nl + 1
+                elif eof:
+                    end_idx = len(buf)
+                else:
+                    break
+            dg_bytes = bytes(buf[:end_idx])
+            del buf[:end_idx]
+            parse_zpl(dg_bytes, limits=self.limits, graphic_store=self._graphic_store)
+            consumed_any = True
+        return consumed_any
+
+    def _render_zpl_snapshot(
+        self,
+        raw_bytes: bytes,
+        graphic_store_snapshot: ZplGraphicStore,
+    ) -> tuple[_RenderResult, float, ZplGraphicStore]:
+        assert isinstance(self.backend, PillowZplBackend)
+        started = time.monotonic()
+        output = self.backend.render(
+            raw_bytes,
+            self.media,
+            limits=self.limits,
+            include_pdf=self.include_pdf,
+            include_svg=self.include_svg,
+            graphic_store=graphic_store_snapshot,
+        )
+        return output, (time.monotonic() - started) * 1000.0, graphic_store_snapshot
+
+    async def _render_job(
+        self, raw_bytes: bytes, state: DeviceStateStore, *, interrupted: bool
+    ) -> None:
+        if not isinstance(self.backend, PillowZplBackend):
+            await super()._render_job(raw_bytes, state, interrupted=interrupted)
+            return
+
+        async def process() -> None:
+            async with self._render_lock:
+                self._refresh_status(state)
+                result: tuple[_RenderResult, float] | None = None
+                updated_graphics: ZplGraphicStore | None = None
+                if not self.printer_state.is_blocked:
+                    output, duration_ms, updated_graphics = await asyncio.to_thread(
+                        self._render_zpl_snapshot,
+                        raw_bytes,
+                        self._graphic_store.clone(),
+                    )
+                    result = (output, duration_ms)
+                self._refresh_status(state)
+                if updated_graphics is not None and not self.printer_state.is_blocked:
+                    self._graphic_store = updated_graphics
+                self._ingest_and_render_job(
+                    raw_bytes, state, interrupted=interrupted, rendered=result
+                )
+
+        await finish_cleanup(process(), prefer_failure=True)
 
     async def handle_frame(
         self,
@@ -383,6 +547,10 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
             return ProtocolResponse()
 
         buf.extend(frame)
+        dg_updated = self._consume_standalone_dg(buf, eof=False)
+        replies = self._extract_immediate_control_commands(buf, state)
+        if self._consume_standalone_dg(buf, eof=False) or dg_updated:
+            self._publish_state(state)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
 
         while True:
@@ -397,8 +565,28 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
                 del buf[0]
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             await self._render_job(raw_job, state, interrupted=False)
+            if self._consume_standalone_dg(buf, eof=False):
+                self._publish_state(state)
 
+        if replies:
+            return ProtocolResponse(payload=replies, encode_frame=False)
         return ProtocolResponse()
+
+    async def on_disconnect(
+        self,
+        state: DeviceStateStore,
+        context: ConnectionContext,
+    ) -> None:
+        self._sync_state_from_store(state)
+        buf = self._buffers.pop(context.connection_id, None)
+        if buf:
+            self._extract_immediate_control_commands(buf, state)
+            self._consume_standalone_dg(buf, eof=True)
+        self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
+        if buf and bytes(buf).strip():
+            await self._render_job(bytes(buf), state, interrupted=True)
+        else:
+            self._publish_state(state)
 
 
 class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
@@ -438,7 +626,11 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
                 base |= 0x04  # Cover open bit 2
             if st == PrinterStatus.MEDIA_OUT:
                 base |= 0x20  # Printing stopped due to paper-end bit 5
-            if st in (PrinterStatus.PAPER_JAM, PrinterStatus.MARK_SENSOR_ERROR):
+            if st in (
+                PrinterStatus.PAPER_JAM,
+                PrinterStatus.MARK_SENSOR_ERROR,
+                PrinterStatus.BUFFER_FULL,
+            ):
                 base |= 0x40  # Error occurred bit 6
         elif n == 3:
             if st == PrinterStatus.PAPER_JAM:
@@ -484,9 +676,29 @@ class EscPosPrinterAdapter(_BaseVirtualPrinterAdapter):
             if end is None:
                 break
             if buf[cursor] == DLE:
-                replies.extend(self._build_dle_eot_reply(buf[cursor + 2]))
-                del buf[cursor:end]
-                continue
+                sub = buf[cursor + 1]
+                arg = buf[cursor + 2]
+                if sub == 0x04:
+                    replies.extend(self._build_dle_eot_reply(arg))
+                    del buf[cursor:end]
+                    continue
+                if sub == 0x05:
+                    # Epson ESC/POS DLE ENQ n recovery (1=resume, 2=clear buffer & recover)
+                    del buf[cursor:end]
+                    if arg == 2:
+                        del buf[:cursor]
+                        cursor = 0
+                        if self.printer_state.status in (
+                            PrinterStatus.BUFFER_FULL,
+                            PrinterStatus.PAUSED,
+                        ):
+                            self.printer_state.status = PrinterStatus.READY
+                            self.printer_state.last_error = None
+                    elif arg == 1 and self.printer_state.status == PrinterStatus.PAUSED:
+                        self.printer_state.status = PrinterStatus.READY
+                        self.printer_state.last_error = None
+                    self._publish_state(state)
+                    continue
             raw_job = bytes(buf[:end])
             del buf[:end]
             cursor = 0
@@ -631,6 +843,23 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
 
         await finish_cleanup(process(), prefer_failure=True)
 
+    def _build_tspl_status_byte(self) -> bytes:
+        """Build official 1-byte TSC TSPL/TSPL2 ``<ESC>!?`` immediate status bitmask."""
+        st = self.printer_state.status
+        mapping = {
+            PrinterStatus.READY: 0x00,
+            PrinterStatus.COVER_OPEN: 0x01,  # Head opened
+            PrinterStatus.PAPER_JAM: 0x02,  # Paper jam
+            PrinterStatus.MEDIA_OUT: 0x04,  # Out of paper
+            PrinterStatus.RIBBON_OUT: 0x08,  # Out of ribbon
+            PrinterStatus.PAUSED: 0x10,  # Pause
+            PrinterStatus.PRINTING: 0x20,  # Printing
+            PrinterStatus.MARK_SENSOR_ERROR: 0x80,  # Other error
+            PrinterStatus.BUFFER_FULL: 0x80,  # Other error
+            PrinterStatus.OFFLINE: 0x80,  # Other error
+        }
+        return bytes([mapping.get(st, 0x80)])
+
     async def handle_frame(
         self,
         frame: bytes,
@@ -655,8 +884,23 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
             return ProtocolResponse()
 
         buf.extend(frame)
+        replies = bytearray()
         offset = 0
         while offset < len(buf):
+            while offset < len(buf) and buf[offset] in (0x0A, 0x0D):
+                offset += 1
+            if offset >= len(buf):
+                break
+            # Immediate TSC TSPL2 <ESC>!? (0x1B 0x21 0x3F) status query at command boundary
+            if buf[offset] == 0x1B:
+                rem = len(buf) - offset
+                if rem < 3:
+                    if bytes(buf[offset:]) in (b"\x1b", b"\x1b!"):
+                        break
+                elif bytes(buf[offset : offset + 3]) == b"\x1b!?":
+                    replies.extend(self._build_tspl_status_byte())
+                    offset += 3
+                    continue
             next_offset, cmd_bytes, is_complete = extract_next_tspl_command(
                 buf,
                 offset,
@@ -683,6 +927,8 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
 
         self.printer_state.buffer_used_bytes = self._total_buffered_bytes()
         self._publish_state(state)
+        if replies:
+            return ProtocolResponse(payload=bytes(replies), encode_frame=False)
         return ProtocolResponse()
 
     async def on_disconnect(

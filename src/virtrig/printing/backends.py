@@ -51,6 +51,7 @@ from virtrig.printing.zpl_parser import (
     ZplBoxElement,
     ZplCircleElement,
     ZplEllipseElement,
+    ZplGraphicStore,
     ZplLabel,
     ZplLineElement,
     ZplTextElement,
@@ -299,6 +300,11 @@ def _completeness_from_diagnostics(
             "SECURITY_BLOCKED_COMMAND",
             "BARCODE_RENDER_ERROR",
             "MALFORMED_GF",
+            "GF_CRC_MISMATCH",
+            "GF_DECOMPRESSION_LIMIT",
+            "INVALID_GRAPHIC_NAME",
+            "GRAPHIC_NOT_FOUND",
+            "GRAPHIC_STORE_LIMIT",
             "MALFORMED_RASTER_IMAGE",
             "UNTERMINATED_LABEL",
         )
@@ -322,13 +328,14 @@ class PillowZplBackend:
         limits: SecurityLimits | None = None,
         include_pdf: bool = False,
         include_svg: bool = False,
+        graphic_store: ZplGraphicStore | None = None,
     ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness, int]:
         image_mod, _, _, _ = require_printing_extras()
         from PIL import ImageDraw
 
         sec = limits or SecurityLimits()
         t_start = time.monotonic()
-        parsed = parse_zpl(raw_bytes, limits=sec)
+        parsed = parse_zpl(raw_bytes, limits=sec, graphic_store=graphic_store)
         diagnostics = list(parsed.diagnostics)
 
         if not parsed.labels:
@@ -670,7 +677,12 @@ class PillowZplBackend:
                 y0 = oy + elem.y
                 bw = elem.bytes_per_row * 8
                 bh = elem.total_rows
-                if not _fits_raster(bw, bh, limits.max_pixels, diags, "^GF"):
+                sx = max(1, min(10, elem.scale_x))
+                sy = max(1, min(10, elem.scale_y))
+                out_w = bw * sx
+                out_h = bh * sy
+                cmd_tag = "^XG" if (sx > 1 or sy > 1) else "^GF"
+                if not _fits_raster(out_w, out_h, limits.max_pixels, diags, cmd_tag):
                     continue
                 patch = image_mod.new("L", (bw, bh), 255)
                 px = patch.load()
@@ -684,8 +696,10 @@ class PillowZplBackend:
                         for bit in range(8):
                             if val & (0x80 >> bit):
                                 px[byte_i * 8 + bit, row] = 0
+                if sx > 1 or sy > 1:
+                    patch = patch.resize((out_w, out_h), resample=image_mod.Resampling.NEAREST)
                 _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
-                box = (x0, y0, x0 + bw, y0 + bh)
+                box = (x0, y0, x0 + out_w, y0 + out_h)
                 element_boxes.append(("bitmap", box))
                 if _is_clipped(box, printable):
                     clipped_any = True
@@ -693,7 +707,7 @@ class PillowZplBackend:
                         RenderDiagnostic(
                             severity=DiagnosticSeverity.WARNING,
                             code="CONTENT_CLIPPED",
-                            command="^GF",
+                            command=cmd_tag,
                             message=f"Graphic bitmap {box} extends outside printable area.",
                         )
                     )

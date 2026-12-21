@@ -104,10 +104,10 @@ def test_zpl_gfa_rle_malformed_and_unsupported_diagnostics() -> None:
     _, d_col_mid = _parse_single_bitmap(b"^XA^FO0,0^GFA,4,4,2,FF:00^FS^XZ")
     assert "MALFORMED_GF" in d_col_mid
 
-    # 6) Explicit UNSUPPORTED_COMMAND on :Z64: / :B64: (never misinterpreted as row repeat)
-    _, d_z64 = _parse_single_bitmap(b"^XA^FO0,0^GFA,16,16,2,:Z64:eJxjYGBgAAAABAAB:0000^FS^XZ")
-    assert "UNSUPPORTED_COMMAND" in d_z64
-    assert "MALFORMED_GF" not in d_z64
+    # 6) Explicit UNSUPPORTED_COMMAND on unknown :XXX: encoding (never misinterpreted as row repeat)
+    _, d_unk = _parse_single_bitmap(b"^XA^FO0,0^GFA,16,16,2,:L64:AAAA:0000^FS^XZ")
+    assert "UNSUPPORTED_COMMAND" in d_unk
+    assert "MALFORMED_GF" not in d_unk
 
 
 def test_zpl_gfa_rle_decompression_bomb_is_strictly_bounded() -> None:

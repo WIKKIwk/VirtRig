@@ -57,7 +57,15 @@ from virtrig.printing.os_integration import (
 from virtrig.printing.store import PrintJobStore
 from virtrig.printing.testing import PrintAssertions, VisualDiffResult, compare_png_images
 from virtrig.printing.tspl_parser import TsplParsedJob, parse_tspl
-from virtrig.printing.zpl_parser import ZplParsedJob, parse_zpl
+from virtrig.printing.zpl_parser import (
+    ZplGraphicStore,
+    ZplParsedJob,
+    ZplStoredGraphic,
+    encode_zpl_b64,
+    encode_zpl_z64,
+    parse_zpl,
+    zpl_crc16_ccitt,
+)
 
 __all__ = [
     "ColorMode",
@@ -92,8 +100,10 @@ __all__ = [
     "TsplPrinterAdapter",
     "VirtualIppPrinter",
     "VisualDiffResult",
+    "ZplGraphicStore",
     "ZplParsedJob",
     "ZplPrinterAdapter",
+    "ZplStoredGraphic",
     "build_synthetic_pdf",
     "compare_png_images",
     "decode_barcodes_from_image",
@@ -102,6 +112,8 @@ __all__ = [
     "detect_os_printing_capabilities",
     "discover_ipp_services_ippfind",
     "encode_pwg_raster_page",
+    "encode_zpl_b64",
+    "encode_zpl_z64",
     "format_os_registration_instructions",
     "generate_ipp_ppd",
     "get_printer_store",
@@ -109,4 +121,5 @@ __all__ = [
     "parse_tspl",
     "parse_zpl",
     "render_document_bytes",
+    "zpl_crc16_ccitt",
 ]

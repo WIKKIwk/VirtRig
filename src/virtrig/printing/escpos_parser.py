@@ -128,7 +128,7 @@ def next_stream_command(data: bytearray, offset: int) -> tuple[int, int | None]:
             break
         cmd = data[i + 1]
         if lead == DLE:
-            if cmd == 4:
+            if cmd in (4, 5):
                 return i, i + 3 if i + 3 <= n else None
             i += 1
         elif lead == ESC:
@@ -691,8 +691,8 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 i += 2
             continue
 
-        if b == DLE and i + 2 < n and raw_bytes[i + 1] == 0x04:
-            # Real-time status query DLE EOT n is handled at protocol adapter layer
+        if b == DLE and i + 2 < n and raw_bytes[i + 1] in (0x04, 0x05):
+            # Real-time DLE EOT n status query / DLE ENQ n recovery handled at adapter layer
             i += 3
             continue
 
