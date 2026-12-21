@@ -1,5 +1,5 @@
 ---
-description: "Complete VirtRig CLI command reference (v0.6.0 stable & v0.7.0-rc.3): virtrig init, validate, run, scenario, plugins, import-trace, hardware list/doctor/show, and printing doctor/ipp/thermal/render."
+description: "Complete VirtRig CLI command reference (v0.6.0 stable & v0.7.0-rc.4): virtrig init, validate, run, scenario, plugins, import-trace, hardware list/doctor/show, and printing doctor/ipp/thermal/render."
 ---
 # CLI Reference (`virtrig`)
 
@@ -11,7 +11,7 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | :--- | :--- | :--- |
 | `virtrig --version` (`-V`) | `v0.5.0` | Print installed VirtRig version |
 | `virtrig plugins [--json]` | `v0.5.0` | List registered protocols, framers, transports, and fault models |
-| `virtrig init <generic_tcp\|modbus_tcp\|modbus_rtu\|mt_sics> [-o FILE] [--force]` | `v0.5.0` (`modbus_rtu`: `main`, post-`v0.7.0-rc.3`) | Scaffold a starter YAML device profile (`modbus_rtu` binds loopback `127.0.0.1:5021` with RTU framing and a `CDAB` `float32` register example) |
+| `virtrig init <generic_tcp\|modbus_tcp\|modbus_rtu\|mt_sics> [-o FILE] [--force]` | `v0.5.0` (`modbus_rtu`: `v0.7.0-rc.4`) | Scaffold a starter YAML device profile (`modbus_rtu` binds loopback `127.0.0.1:5021` with RTU framing and a `CDAB` `float32` register example) |
 | `virtrig validate <config.yaml\|json>` | `v0.5.0` | Strictly validate YAML/JSON syntax, schema (`extra="forbid"`), protocol options, framers, and transport options (exits `1` cleanly with no raw traceback) |
 | `virtrig run <config> [--scenario NAME] [--seed INT] [--duration SEC] [--record FILE] [--redact REGEX] [--json-logs]` | `v0.5.0` | Run configured virtual devices; flushes `READY` immediately on stdout for subprocess harnesses |
 | `virtrig import-trace <capture> -o <out.jsonl> [--format tshark\|candump] [--device-port PORT \| --request-id HEX --response-id HEX] [--redact REGEX]` | `v0.5.0` (`candump`: `v0.7.0-rc.3`) | Convert authorized `tshark -T json` TCP or `candump` CAN/CAN FD captures into bounded, redacted VirtRig JSONL traces |
@@ -20,12 +20,12 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | `virtrig hardware show <solution_id> [--json]` | `v0.6.0` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
 | `virtrig printing doctor [--json]` | `v0.7.0-rc.2` | Read-only check of VirtRig printing extras (`[printing]`, `[printing-ipp]`) and host OS CUPS/IPP tools |
 | `virtrig printing ipp [--name ...] [--port 0] [--media a4] [--dpi 150] [--inspector] [--register-cups-queue NAME] [--duration SEC]` | `v0.7.0-rc.2` | Start a loopback-only virtual IPP printer with optional read-only browser inspector and opt-in temporary CUPS queue |
-| `virtrig printing thermal [--protocol zpl\|escpos\|tspl] [--port 0] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--inspector] [--duration SEC]` | `main` *(post-`v0.7.0-rc.3`)* | Start a loopback TCP virtual thermal printer (`zpl_printer`, `escpos_printer`, or `tspl_printer`) with optional read-only browser inspector and automatic page export |
-| `virtrig printing render <file\|-> [--protocol zpl\|escpos\|tspl] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--decode-barcodes] [--json]` | `main` *(post-`v0.7.0-rc.3`)* | Render a raw ZPL II, ESC/POS, or TSPL/TSPL2 file offline to PNG/PDF/SVG with physical geometry, explicit diagnostics, and optional independent `zxing-cpp` barcode decoding |
+| `virtrig printing thermal [--protocol zpl\|escpos\|tspl] [--port 0] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--inspector] [--duration SEC]` | `v0.7.0-rc.4` | Start a loopback TCP virtual thermal printer (`zpl_printer`, `escpos_printer`, or `tspl_printer`) with optional read-only browser inspector and automatic page export |
+| `virtrig printing render <file\|-> [--protocol zpl\|escpos\|tspl] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--decode-barcodes] [--json]` | `v0.7.0-rc.4` | Render a raw ZPL II, ESC/POS, or TSPL/TSPL2 file offline to PNG/PDF/SVG with physical geometry, explicit diagnostics, and optional independent `zxing-cpp` barcode decoding |
 
-!!! note "Version Separation: Published `v0.7.0-rc.3` vs. `main`"
-    - **Published `v0.7.0-rc.3`** (`pip install --pre "virtrig[printing]==0.7.0rc3"`): registers `zpl_printer` and `escpos_printer` plus `virtrig printing doctor` and `virtrig printing ipp` (`virtrig[printing-ipp]==0.7.0rc3`).
-    - **`main` *(next release after `v0.7.0-rc.3`)*:** adds `tspl_printer` (TSC TSPL/TSPL2, PR `#35`) and the unified `virtrig printing thermal` and `virtrig printing render` CLI commands across ZPL II, ESC/POS, and TSPL/TSPL2.
+!!! note "Optional Virtual Printing Lab (`v0.7.0-rc.4`)"
+    - **Thermal printing (`pip install --pre "virtrig[printing]==0.7.0rc4"`):** registers `zpl_printer`, `escpos_printer`, and `tspl_printer`, and enables `virtrig printing thermal` and `virtrig printing render`.
+    - **Driverless IPP printing (`pip install --pre "virtrig[printing-ipp]==0.7.0rc4"`):** adds `VirtualIppPrinter`, `virtrig printing ipp`, and offline PDF/PWG Raster rendering (`render_document_bytes`).
 
 ## Common CLI Workflows
 

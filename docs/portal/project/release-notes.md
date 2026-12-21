@@ -1,5 +1,5 @@
 ---
-description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.3 (candump, Printing presets & shapes, Lifecycle hardening, Telegraf & Prometheus), v0.7.0-rc.2, v0.7.0-rc.1, v0.5.0, and SHA-256 audits."
+description: "VirtRig release history and verified PyPI / GitHub Releases: current stable v0.6.0, pre-release v0.7.0-rc.4 (TSPL/TSPL2, modbus_rtu init, unified printing CLI, independent printing interop), v0.7.0-rc.3, v0.7.0-rc.2, v0.7.0-rc.1, v0.5.0, and SHA-256 audits."
 ---
 # Release Notes & Version History
 
@@ -9,7 +9,15 @@ VirtRig follows [Semantic Versioning](https://semver.org/) and publishes verifie
 
 ## Current Published Releases
 
-### `v0.7.0-rc.3` (Current Public Pre-Release Candidate — `2026-12-15`)
+### `v0.7.0-rc.4` (Current Public Pre-Release Candidate — `2026-12-21`)
+- **Install:** `pip install --pre "virtrig[printing]==0.7.0rc4"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc4"` *(supersedes `v0.7.0-rc.3`; preserves `v0.6.0` as default stable)*
+- **Links:** [PyPI `0.7.0rc4`](https://pypi.org/project/virtrig/0.7.0rc4/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.4) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.4.md) · [Verification Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/RELEASE_VERIFICATION_V0_7_0_RC4.md) · [Printing Interop Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/PRINTING_INTEROPERABILITY_REPORT.md)
+- **Highlights:**
+  - **Community Contributions:** TSC TSPL/TSPL2 virtual label printer (`tspl_printer`, `PillowTsplBackend`) by [@flaviomartil](https://github.com/flaviomartil) ([#35](https://github.com/WIKKIwk/VirtRig/pull/35)); `virtrig init modbus_rtu` loopback starter profile with `CDAB` `float32` by [@Abolfazlrwm](https://github.com/Abolfazlrwm) ([#36](https://github.com/WIKKIwk/VirtRig/pull/36)).
+  - **Unified Thermal Printing CLI:** `virtrig printing thermal` and `virtrig printing render` supporting `--protocol zpl|escpos|tspl`, physical media presets/custom mm, DPI/`dpmm`, PNG/PDF/SVG export, `--decode-barcodes`, `--max-job-bytes`, and optional read-only `--inspector`.
+  - **Independent Printing Interoperability & Hardening:** Live loopback TCP verification against unmodified MIT-licensed `simple-zpl2==0.3.0`, `python-escpos==3.1`, and Rust `tspl2==0.3.0`; cross-OS font-free golden PNG visual regression (`max_mae=0.0`); explicit `MALFORMED_GF` diagnostics for malformed/truncated ZPL `^GF` bitmaps; `5/5` third-party application compatibility suites green.
+
+### `v0.7.0-rc.3` (Superseded Pre-Release Candidate — `2026-12-15`)
 - **Install:** `pip install --pre "virtrig[printing]==0.7.0rc3"` or `pip install --pre "virtrig[printing-ipp]==0.7.0rc3"` *(supersedes `v0.7.0-rc.2`; preserves `v0.6.0` as default stable)*
 - **Links:** [PyPI `0.7.0rc3`](https://pypi.org/project/virtrig/0.7.0rc3/) · [GitHub Pre-Release](https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.3) · [Release Notes](https://github.com/WIKKIwk/VirtRig/blob/main/docs/releases/v0.7.0-rc.3.md) · [Verification Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/RELEASE_VERIFICATION_V0_7_0_RC3.md) · [Lifecycle Report](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/SIMULATION_LIFECYCLE_RELIABILITY_REPORT.md) · [Supply-Chain Audit](https://github.com/WIKKIwk/VirtRig/blob/main/docs/audits/SUPPLY_CHAIN_AUDIT.md)
 - **Highlights:**

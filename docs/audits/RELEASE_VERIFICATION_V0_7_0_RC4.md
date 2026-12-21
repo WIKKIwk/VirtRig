@@ -1,8 +1,9 @@
 # VirtRig `v0.7.0-rc.4` Release Verification & Qualification Report
 
 - **Date:** 2026-12-21
-- **Candidate Package Version:** `0.7.0rc4` (planned tag `v0.7.0-rc.4` — **NOT tagged or published; awaiting maintainer approval**)
-- **Preserved Published Releases:** Stable `v0.6.0` (`Latest`, `pip install virtrig`); Pre-release `v0.7.0-rc.3` (`996af11`)
+- **Published Package Version:** `0.7.0rc4` · **PyPI:** <https://pypi.org/project/virtrig/0.7.0rc4/> · **GitHub Pre-Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.4>
+- **Immutable Release Tag & Commit:** `v0.7.0-rc.4` -> `9d17237f6357707b754c7e2ee74bd65879c02c50` (CI [`#50749538776`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538776) `16/16`, Docs [`#50749538719`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538719) `2/2`, Tag Push [`#50753341089`](https://github.com/WIKKIwk/VirtRig/actions/runs/50753341089) `success`, OIDC Trusted Publishing [`#50753340001`](https://github.com/WIKKIwk/VirtRig/actions/runs/50753340001) `2/2 success`)
+- **Preserved Stable Release:** `v0.6.0` (`Latest`, default `pip install virtrig` without `--pre`)
 - **Direct Core Runtime Dependencies:** `3` unchanged (`pydantic`, `PyYAML`, `pymodbus` — `8` total installed packages in a clean core-only environment)
 
 ---
@@ -60,18 +61,21 @@ Executed via `python3 scripts/app_compat/run.py all --virtrig-wheel .../virtrig-
 
 ---
 
-## 5. Artifact Checksums (Final Pre-Tag Candidate Build)
-
-*(Authoritative `SHA256SUMS.txt` will be verified against the OIDC Trusted Publishing build after maintainer tag approval.)*
+## 5. Verified Artifact Checksums (`Local == OIDC == PyPI == GitHub == SHA256SUMS.txt`)
 
 - `virtrig-0.7.0rc4-py3-none-any.whl` (`226,808 B`): `f9d990108974c9549d6aaf1689fd5f3046518bff5ed1ce107f8a81a1c98c85bc`
-- `virtrig-0.7.0rc4.tar.gz` *(exact sdist SHA-256 captured on final pre-tag commit)*
+- `virtrig-0.7.0rc4.tar.gz` (`1,254,943 B`): `2c383daca24fc92061f6c0ef8237af79b67a147e602305a654a9fe5e3e20e0a6`
+
+### Live Post-Publication Public Verification (`--no-cache` from PyPI & GitHub)
+- `GitHub == PyPI == SHA256SUMS.txt` verified byte-for-byte on both artifacts.
+- `6/6` live `--no-cache` installs/upgrades passed: default `virtrig` -> `0.6.0`; fresh `virtrig==0.7.0rc4` (`init modbus_rtu` + `validate`); fresh `virtrig[printing]==0.7.0rc4` (ZPL/TSPL/ESC-POS + `3/3` live independent printing clients `simple-zpl2==0.3.0`, `python-escpos==3.1`, Rust `tspl2==0.3.0`); fresh `virtrig[printing,printing-ipp]==0.7.0rc4` (PDFium); live upgrades `0.6.0 -> 0.7.0rc4` & `0.7.0rc3 -> 0.7.0rc4`.
+- `5/5` third-party application suites passed against the downloaded published PyPI wheel (`Node-RED 7.22s`, `Home Assistant Core 29.91s`, `FUXA 21.48s`, `Telegraf 5.37s`, `Prometheus Modbus Exporter 2.44s`).
 
 ---
 
-## 6. Release Readiness Decisions
+## 6. Release Status
 
-| Target | Verdict | Rationale |
+| Target | Status | Rationale |
 | :--- | :---: | :--- |
-| **`v0.7.0-rc.4` Pre-Release** | **GO (awaiting maintainer approval & remote CI `16/16`)** | All local qualification gates (`454` pytest, `6/6` installs/upgrades, `5/5` third-party apps, `3/3` live independent printing clients, `0` OSV CVEs, strict docs) passed. Pending remote cross-platform CI `16/16` (including Docker) and explicit maintainer authorization to tag and publish. |
-| **Stable `v0.7.0` (`Latest`)** | **HOLD** | Preserve `v0.6.0` as stable `Latest` until `v0.7.0-rc.4` (introducing TSPL/TSPL2 and unified printing CLI) receives real-world pre-release verification and final stable sign-off. |
+| **`v0.7.0-rc.4` Pre-Release** | **PUBLISHED & VERIFIED** | Live on PyPI (`0.7.0rc4`) and GitHub Pre-Release (`v0.7.0-rc.4`) via OIDC Trusted Publishing (`#50753340001`), with byte-for-byte SHA-256 parity and `100%` post-publication acceptance. |
+| **Stable `v0.7.0` (`Latest`)** | **HOLD** | See `docs/audits/STABLE_V0_7_0_READINESS.md`; `v0.6.0` remains published `Latest` until maintainer approves final stable publication. |

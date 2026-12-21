@@ -10,17 +10,17 @@ description: "VirtRig Virtual Printing Lab: optional offline ZPL II, Epson ESC/P
 
 ---
 
-## Install Optional Printing Support (`v0.7.0-rc.3` Pre-Release)
+## Install Optional Printing Support (`v0.7.0-rc.4` Pre-Release)
 
 ```bash
-# Industrial thermal label & receipt printing (ZPL II + Epson ESC/POS)
-pip install --pre "virtrig[printing]==0.7.0rc3"
+# Industrial thermal label & receipt printing (ZPL II, Epson ESC/POS & TSC TSPL/TSPL2)
+pip install --pre "virtrig[printing]==0.7.0rc4"
 
 # Driverless network IPP & PDF / PWG Raster document rendering
-pip install --pre "virtrig[printing-ipp]==0.7.0rc3"
+pip install --pre "virtrig[printing-ipp]==0.7.0rc4"
 
 # Both thermal and driverless IPP printing
-pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc3"
+pip install --pre "virtrig[printing,printing-ipp]==0.7.0rc4"
 ```
 
 | Optional Extra | Package | Tested Version | License | Role in Virtual Printing Lab |
@@ -43,13 +43,13 @@ VirtRig distinguishes **verified subsets** from full manufacturer firmware emula
 | :--- | :--- | :--- | :--- | :--- |
 | **`zpl_printer`** (ZPL II subset) | `PillowZplBackend` (`PNG`, `PDF`, `SVG`) | `^XA`/`^XZ`, `^PW`, `^LL`, `^LH`, `^FO`, `^FT`, `^FW` (default field orientation for fields without an explicit orientation), `^CF`, `^A` (`N`/`R`/`I`/`B`), `^FD`, `^FS`, `^FB`, `^FH`, `^FR`, `^GB`, `^GC`, `^GD<w>,<h>,<t>,<c>,<o>` (diagonal in the `w×h` box at `^FO`; `R`/`/` right-leaning default, `L`/`\` left-leaning), `^GE<w>,<h>,<t>,<c>` (ellipse in the `w×h` box at `^FO`; `B` black, `W` white-erases), `^GF` (`A`/`B`), `^BY`, `^BC` (Code 128), `^B3` (Code 39), `^BE` (EAN-13), `^BU` (UPC-A), `^BQ` (QR Code), `^BX` (Data Matrix), `^PQ`, `^CI28` (UTF-8), `^FX` | Raw TCP (`127.0.0.1`), POSIX PTY, unmodified **`simple-zpl2==0.3.0`** | Approximates Zebra fonts with FreeType; host-file commands (`^DF`/`^XG`/`^XF`) rejected for isolation; does not emulate Link-OS firmware or physical printhead burn. |
 | **`escpos_printer`** (Epson ESC/POS subset) | `PillowEscPosBackend` (`PNG`, `PDF`) | `ESC @`, `ESC a` (align), `ESC E` (bold), `ESC -` (underline), `ESC M`, `ESC !`, `GS !` (size), `GS B` (invert), `ESC d`/`LF`/`ESC J` (feed), `ESC t` (codepages), `ESC *` modes `0` (8-dot, 1 byte/column) and `32` (24-dot, 3 bytes/column) single-density column bit-images, `GS v 0` (raster bitmap), `GS h`/`GS w`/`GS H`/`GS k` (Code 128, Code 39, EAN-13, UPC-A), `GS ( k` (QR Code), `GS V` (cut), `DLE EOT 1..4` (real-time status) | Raw TCP (`127.0.0.1`), POSIX PTY, unmodified **`python-escpos==3.1`** (`Network`) | `ESC *` double-density modes `1`/`33` are explicitly deferred (`UNSUPPORTED_COMMAND`, data bytes skipped); dynamic continuous roll height capped by `max_height_mm`; does not emulate model-specific EEPROM NV logos or hardware cutter micro-timing. |
-| **`tspl_printer`** *(TSC TSPL/TSPL2 subset — `main`, post-`v0.7.0-rc.3`)* | `PillowTsplBackend` (`PNG`, `PDF`, `SVG`) | `SIZE` (`mm`/`in`/`dot`), `GAP`, `BLINE`, `DIRECTION` (rotation & mirror), `REFERENCE`, `CLS`, `TEXT` (built-in bitmap metrics + rotation/scale), `BAR`, `BOX`, `BITMAP` (binary framing, `0`=black/`1`=white MSB-first, `OVERWRITE`/`OR`/`XOR`), `BARCODE` (Code 128, Code 39, EAN-13, UPC-A), `QRCODE` (auto + manual `N`/`A`/`Bdddd`), `PRINT m,n`, `END` | Raw TCP (`127.0.0.1`), POSIX PTY, unified `virtrig printing thermal|render --protocol tspl`, unmodified Rust **`tspl2==0.3.0`** (`main`) | **Not included in published `virtrig==0.7.0rc3`** (scheduled for the next release). Commands outside this subset (e.g., `CIRCLE`, `ELLIPSE`, `DIAGONAL`, `DMATRIX`, `DOWNLOAD`) emit explicit `UNSUPPORTED_COMMAND` warnings (`PARTIAL`). Approximates TSC built-in fonts with FreeType; does not emulate printer EEPROM or hardware sensor timing. |
+| **`tspl_printer`** *(TSC TSPL/TSPL2 subset — `v0.7.0-rc.4`)* | `PillowTsplBackend` (`PNG`, `PDF`, `SVG`) | `SIZE` (`mm`/`in`/`dot`), `GAP`, `BLINE`, `DIRECTION` (rotation & mirror), `REFERENCE`, `CLS`, `TEXT` (built-in bitmap metrics + rotation/scale), `BAR`, `BOX`, `BITMAP` (binary framing, `0`=black/`1`=white MSB-first, `OVERWRITE`/`OR`/`XOR`), `BARCODE` (Code 128, Code 39, EAN-13, UPC-A), `QRCODE` (auto + manual `N`/`A`/`Bdddd`), `PRINT m,n`, `END` | Raw TCP (`127.0.0.1`), POSIX PTY, unified `virtrig printing thermal|render --protocol tspl`, unmodified Rust **`tspl2==0.3.0`** | Commands outside this subset (e.g., `CIRCLE`, `ELLIPSE`, `DIAGONAL`, `DMATRIX`, `DOWNLOAD`) emit explicit `UNSUPPORTED_COMMAND` warnings (`PARTIAL`). Approximates TSC built-in fonts with FreeType; does not emulate printer EEPROM or hardware sensor timing. |
 | **`VirtualIppPrinter`** (IPP 2.0 via upstream CUPS `ippeveprinter`) | Process-isolated **`pypdfium2`** (`PDF`) + **`pwg_raster`** (`RaS2`) + **`Pillow`** (`PNG`/`JPEG`/`text/plain`) | `Get-Printer-Attributes`, `Validate-Job`, `Print-Job`, `Create-Job`, `Send-Document`, `Cancel-Job`, `Get-Job-Attributes`, `Get-Jobs`; `A4`, `A5`, `Letter`, `Legal`, custom media; portrait/landscape; color/monochrome; duplex; simulated faults & outages | Loopback IPP (`ipp://localhost:<port>/ipp/print`), CUPS `ipptool` (`2.3.4`), unmodified **`pyipp==0.17.2`** | `ippeveprinter` is POSIX-native (macOS/Linux; WSL2/container on Windows). `application/postscript` rejected safely (no Ghostscript). Does **not** claim PWG IPP Everywhere™ certification or auto-register OS queues. |
 
 > **Out of Scope for Built-in Renderers:** EPL2, CPCL, HP PCL 5/6, PostScript execution, and automatic OS printer queue mutation / LAN mDNS broadcast (mDNS is disabled by default via `-r off`).
 
-!!! tip "Unified Printing CLI (`main`, post-`v0.7.0-rc.3`)"
-    On `main` (not yet in published `0.7.0rc3`), you can render raw ZPL II, ESC/POS, or TSPL/TSPL2 files offline or start loopback TCP virtual printers without writing YAML:
+!!! tip "Unified Printing CLI (`v0.7.0-rc.4`)"
+    With `virtrig[printing]==0.7.0rc4`, you can render raw ZPL II, ESC/POS, or TSPL/TSPL2 files offline or start loopback TCP virtual printers without writing YAML:
     ```bash
     virtrig printing render examples/printing/cli_samples/label_50x70.tspl --protocol tspl --media 50x70 --dpmm 8 --pdf --svg --decode-barcodes --json
     virtrig printing thermal --protocol tspl --port 9100 --media 50x70 --dpmm 8 --inspector
