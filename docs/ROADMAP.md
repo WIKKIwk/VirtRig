@@ -268,10 +268,19 @@
 - [x] Extended `virtrig printing thermal` and `virtrig printing render` to a unified 3-protocol interface (`--protocol zpl|escpos|tspl` + `--max-job-bytes`), updated `PrintJobInspectorServer` `.tspl` raw download extension, added reproducible synthetic samples (`examples/printing/cli_samples/`), and verified all 3 protocols across `203`/`300`/`600` DPI, `8`/`12`/`24` `dpmm`, PNG/PDF/SVG, `zxing-cpp` barcode/QR decoding, live TCP + inspector, and core-only safety (`tests/test_printing_cli.py`: `23 passed`).
 - [x] Preserved `v0.7.0-rc.3` (`996af11`) immutable and clearly separated published `0.7.0rc3` features from post-RC3 `main` changes in all CLI and Virtual Printing Lab documentation.
 
-## 29. Next recommended steps
+---
 
-- [ ] **Qualify & Publish `v0.7.0-rc.4` (Recommended before `v0.7.0` stable):** Package the new post-RC3 `tspl_printer` (`#35`) and unified `virtrig printing thermal|render` CLI so external developers can test TSPL/TSPL2 and the unified CLI from PyPI before locking the `v0.7.0` stable API surface.
-- [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` is resolved (`#34`) and `@yousseffaouzi` marks `#25` ready for review (`#4`).
-- [ ] **Priority Unclaimed Maintainer Work — Virtual Printing Lab & App Interop:** Add a sixth reproducible third-party application compatibility suite (e.g., **OpenPLC / ScadaBR** or **python-tspl / py-tspl** independent client interop against `tspl_printer`, or **OPC UA / MQTT** research without overlapping open community issues `#3`–`#21`, `#29`, `#31`–`#32`), and prepare `v0.7.0` final stable qualification checklist.
+## 29. Milestone 31 · Green CI, PR `#36`/`#25` Qualification, Independent Printing Interop & `v0.7.0-rc.4` Readiness (Completed on `main`)
+
+- [x] Confirmed `main` CI `#49568259693` macOS cancellation was runner capacity exhaustion and restored green `16/16` CI via rerun (attempt 2).
+- [x] Independently audited, tested (`447 passed, 5 skipped`, real PyModbus `FramerType.RTU` + `CDAB` + `RO` FC6/FC16), approved CI (`#50487776862` `16/16`), and submitted `APPROVED` review (`#6435843194`) on [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`@Abolfazlrwm`); re-qualified [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (`@yousseffaouzi`) against `main` (`447 passed, 5 skipped`) and politely clarified its remaining `draft: true` state (`#7903807889`); preserved [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) on Draft/HOLD.
+- [x] Built and verified the independent 3-client printing interoperability suite (`simple-zpl2==0.3.0`, `python-escpos==3.1`, Rust `tspl2==0.3.0` — all MIT, `0` OSV CVEs) with captured fixtures, cross-OS font-free golden visual regression, fragmented streams, malformed diagnostics, concurrency/limits, and disconnect recovery (`64a6c2e`, `tests/test_printing_interoperability.py`, `docs/audits/PRINTING_INTEROPERABILITY_REPORT.md`).
+- [x] Qualified `v0.7.0-rc.4` (`docs/releases/v0.7.0-rc.4.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC4.md`): `454 passed, 5 skipped`, `6/6` clean wheel/sdist installs & upgrades, `5/5` third-party application compatibility suites against `virtrig-0.7.0rc4-py3-none-any.whl`, `0` OSV CVEs, and strict docs (`76` pages, `4579` links) — awaiting maintainer authorization to tag and publish.
+
+## 30. Next recommended steps
+
+- [ ] **Maintainer Merge Decisions:** Merge [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`APPROVED`, `16/16` CI) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (once `@yousseffaouzi` clears Draft) via merge commits preserving original contributor authorship.
+- [ ] **Publish `v0.7.0-rc.4` (Upon Maintainer Approval):** Create & push annotated tag `v0.7.0-rc.4` and publish `virtrig==0.7.0rc4` via OIDC Trusted Publishing while preserving `v0.6.0` as stable `Latest`.
+- [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
+- [ ] **Qualify `v0.7.0` Stable Release** after real-world `v0.7.0-rc.4` feedback and final stable release gates.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
-- [ ] **P2 — Optional Provider Extras (`v0.7.0+`):** Evaluate pure-Python `Apache-2.0` Linux `USB/IP` (`127.0.0.1`), optional `virtrig[bluetooth]` reusing Google `Bumble` (`#21`), and opt-in Linux `/dev/uhid` raw HID-POS.
