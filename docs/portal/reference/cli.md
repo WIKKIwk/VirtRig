@@ -11,7 +11,7 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | :--- | :--- | :--- |
 | `virtrig --version` (`-V`) | `v0.5.0` | Print installed VirtRig version |
 | `virtrig plugins [--json]` | `v0.5.0` | List registered protocols, framers, transports, and fault models |
-| `virtrig init <generic_tcp\|modbus_tcp\|mt_sics> [-o FILE] [--force]` | `v0.5.0` | Scaffold a starter YAML device profile |
+| `virtrig init <generic_tcp\|modbus_tcp\|modbus_rtu\|mt_sics> [-o FILE] [--force]` | `v0.5.0` (`modbus_rtu`: `main`, post-`v0.7.0-rc.3`) | Scaffold a starter YAML device profile (`modbus_rtu` binds loopback `127.0.0.1:5021` with RTU framing and a `CDAB` `float32` register example) |
 | `virtrig validate <config.yaml\|json>` | `v0.5.0` | Strictly validate YAML/JSON syntax, schema (`extra="forbid"`), protocol options, framers, and transport options (exits `1` cleanly with no raw traceback) |
 | `virtrig run <config> [--scenario NAME] [--seed INT] [--duration SEC] [--record FILE] [--redact REGEX] [--json-logs]` | `v0.5.0` | Run configured virtual devices; flushes `READY` immediately on stdout for subprocess harnesses |
 | `virtrig import-trace <capture> -o <out.jsonl> [--format tshark\|candump] [--device-port PORT \| --request-id HEX --response-id HEX] [--redact REGEX]` | `v0.5.0` (`candump`: `v0.7.0-rc.3`) | Convert authorized `tshark -T json` TCP or `candump` CAN/CAN FD captures into bounded, redacted VirtRig JSONL traces |

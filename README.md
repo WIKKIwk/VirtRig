@@ -93,7 +93,8 @@ Thank you to our external contributors:
 - [@qorud02](https://github.com/qorud02) — Modbus V1.1b3 quantity and bit-packing boundary tests ([#9](https://github.com/WIKKIwk/VirtRig/pull/9))
 - [@Tarun160706](https://github.com/Tarun160706) — CLI configuration validation diagnostics and regression tests ([#22](https://github.com/WIKKIwk/VirtRig/pull/22))
 - [@exitliqllm](https://github.com/exitliqllm) — Zero-dependency `candump` Classical CAN & CAN FD log importer ([#26](https://github.com/WIKKIwk/VirtRig/pull/26))
-- [@flaviomartil](https://github.com/flaviomartil) — Expanded Virtual Printing Lab media presets and ZPL II / ESC/POS command coverage ([#33](https://github.com/WIKKIwk/VirtRig/pull/33))
+- [@flaviomartil](https://github.com/flaviomartil) — Expanded Virtual Printing Lab media presets, ZPL II / ESC/POS commands, and TSC TSPL/TSPL2 backend ([#33](https://github.com/WIKKIwk/VirtRig/pull/33), [#35](https://github.com/WIKKIwk/VirtRig/pull/35))
+- [@Abolfazlrwm](https://github.com/Abolfazlrwm) — `virtrig init modbus_rtu` Modbus RTU-over-TCP starter profile template ([#36](https://github.com/WIKKIwk/VirtRig/pull/36))
 
 See all [GitHub Contributors](https://github.com/WIKKIwk/VirtRig/graphs/contributors) and project status in [`STATUS.md`](STATUS.md).
 

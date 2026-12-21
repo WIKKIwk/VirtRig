@@ -275,12 +275,19 @@
 - [x] Confirmed `main` CI `#49568259693` macOS cancellation was runner capacity exhaustion and restored green `16/16` CI via rerun (attempt 2).
 - [x] Independently audited, tested (`447 passed, 5 skipped`, real PyModbus `FramerType.RTU` + `CDAB` + `RO` FC6/FC16), approved CI (`#50487776862` `16/16`), and submitted `APPROVED` review (`#6435843194`) on [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`@Abolfazlrwm`); re-qualified [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (`@yousseffaouzi`) against `main` (`447 passed, 5 skipped`) and politely clarified its remaining `draft: true` state (`#7903807889`); preserved [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) on Draft/HOLD.
 - [x] Built and verified the independent 3-client printing interoperability suite (`simple-zpl2==0.3.0`, `python-escpos==3.1`, Rust `tspl2==0.3.0` — all MIT, `0` OSV CVEs) with captured fixtures, cross-OS font-free golden visual regression, fragmented streams, malformed diagnostics, concurrency/limits, and disconnect recovery (`64a6c2e`, `tests/test_printing_interoperability.py`, `docs/audits/PRINTING_INTEROPERABILITY_REPORT.md`).
-- [x] Qualified `v0.7.0-rc.4` (`docs/releases/v0.7.0-rc.4.md`, `docs/audits/RELEASE_VERIFICATION_V0_7_0_RC4.md`): `454 passed, 5 skipped`, `6/6` clean wheel/sdist installs & upgrades, `5/5` third-party application compatibility suites against `virtrig-0.7.0rc4-py3-none-any.whl`, `0` OSV CVEs, and strict docs (`76` pages, `4579` links) — awaiting maintainer authorization to tag and publish.
+- [x] Qualified `v0.7.0-rc.4` (`d31f75c`, CI [`#50745452480`](https://github.com/WIKKIwk/VirtRig/actions/runs/50745452480) `16/16`, Docs [`#50745452557`](https://github.com/WIKKIwk/VirtRig/actions/runs/50745452557) `2/2`).
 
-## 30. Next recommended steps
+---
 
-- [ ] **Maintainer Merge Decisions:** Merge [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`APPROVED`, `16/16` CI) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (once `@yousseffaouzi` clears Draft) via merge commits preserving original contributor authorship.
+## 30. Milestone 32 · PR `#36` Integration, Printing Hardening & Final `v0.7.0-rc.4` Qualification (Completed on `main`)
+
+- [x] Merged [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`a7f058a`, closing [#3](https://github.com/WIKKIwk/VirtRig/issues/3)) preserving `@Abolfazlrwm`'s original commit authorship (`46e3828`) after isolated pre-merge requalification on `d31f75c` (`455 passed, 5 skipped`).
+- [x] Fixed silent malformed/truncated ZPL `^GF` handling (`286a136`, explicit `MALFORMED_GF` diagnostics), expanded `tests/test_printing_interoperability.py` (`13/13 passed`: 1-byte TCP binary fragmentation, malformed binary payloads, copy limits, 36-client concurrent burst), and re-verified live `simple-zpl2`, `python-escpos`, and Rust `tspl2` (`3/3 PASS`) plus `450`-job 3-protocol benchmark (`184.7 jobs/s`, `FD delta=0`).
+- [x] Rebuilt and re-qualified final `v0.7.0-rc.4` artifacts incorporating PR `#36` and `286a136` across clean installs/upgrades (`0.6.0`/`0.7.0rc3 -> 0.7.0rc4`), `5/5` third-party application compatibility suites, full pytest, Ruff, strict Mypy, security/license audits, and strict docs.
+
+## 31. Next recommended steps
+
 - [ ] **Publish `v0.7.0-rc.4` (Upon Maintainer Approval):** Create & push annotated tag `v0.7.0-rc.4` and publish `virtrig==0.7.0rc4` via OIDC Trusted Publishing while preserving `v0.6.0` as stable `Latest`.
-- [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
+- [ ] **Merge [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) once `@yousseffaouzi` clears Draft** (preserving original contributor authorship; closes [#4](https://github.com/WIKKIwk/VirtRig/issues/4)). Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD until upstream `SixLabors.ImageSharp 3.x` blockers are resolved.
 - [ ] **Qualify `v0.7.0` Stable Release** after real-world `v0.7.0-rc.4` feedback and final stable release gates.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
