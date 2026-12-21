@@ -95,6 +95,7 @@ Thank you to our external contributors:
 - [@exitliqllm](https://github.com/exitliqllm) — Zero-dependency `candump` Classical CAN & CAN FD log importer ([#26](https://github.com/WIKKIwk/VirtRig/pull/26))
 - [@flaviomartil](https://github.com/flaviomartil) — Expanded Virtual Printing Lab media presets, ZPL II / ESC/POS commands, and TSC TSPL/TSPL2 backend ([#33](https://github.com/WIKKIwk/VirtRig/pull/33), [#35](https://github.com/WIKKIwk/VirtRig/pull/35))
 - [@Abolfazlrwm](https://github.com/Abolfazlrwm) — `virtrig init modbus_rtu` Modbus RTU-over-TCP starter profile template ([#36](https://github.com/WIKKIwk/VirtRig/pull/36))
+- [@yousseffaouzi](https://github.com/yousseffaouzi) — Synthetic single-phase Modbus TCP energy meter profile and loopback interoperability tests ([#25](https://github.com/WIKKIwk/VirtRig/pull/25))
 
 See all [GitHub Contributors](https://github.com/WIKKIwk/VirtRig/graphs/contributors) and project status in [`STATUS.md`](STATUS.md).
 

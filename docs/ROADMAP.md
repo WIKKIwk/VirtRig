@@ -293,8 +293,14 @@
 - [x] Implemented bounded Zebra ZPL II `^GFA` RLE decompression (`d214ed6`, `tests/test_zpl_gfa_rle.py`, golden fixture) as a post-RC4 improvement on `main` with decompression-bomb protection (`GF_DECOMPRESSION_LIMIT`) and explicit `:Z64:`/`:B64:` diagnostics.
 - [x] Published [Stable `v0.7.0` Release Readiness Assessment](audits/STABLE_V0_7_0_READINESS.md) confirming zero technical/security blockers while maintaining **HOLD** pending RC4 soak and explicit maintainer release approval.
 
-## 32. Next recommended steps
+## 32. Milestone 34 · PR `#25` Integration, ZPL `:Z64:`/`:B64:` & `~DG`/`^XG`, and Protocol Status/Fault Simulation (Completed on `main`)
 
-- [ ] **Collect `v0.7.0-rc.4` Public Feedback & Approve Stable `v0.7.0`:** Decide whether to include post-RC4 `^GFA` RLE (`d214ed6`) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (if `@yousseffaouzi` clears Draft) in `v0.7.0` stable, then cut and publish `v0.7.0` upon maintainer authorization.
+- [x] Merged [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (`b3b01db`, closing [#4](https://github.com/WIKKIwk/VirtRig/issues/4)) preserving `@yousseffaouzi`'s original commit authorship (`e6c9f22`) after isolated pre-merge qualification (`466 passed, 5 skipped`, independent `pymodbus` FC3/FC4/FC6/FC16 verification, post-merge CI [`#50792437821`](https://github.com/WIKKIwk/VirtRig/actions/runs/50792437821) `16/16`).
+- [x] Implemented official Zebra ZPL II `:Z64:`/`:B64:` decoding (CRC-16-CCITT + bounded streaming zlib), RAM-only bounded `ZplGraphicStore` (`~DG`/`^XG` with `mx`/`my` `1..10`, cross-connection persistence, deterministic cleanup), and live protocol status/fault-recovery handling across ZPL (`~HS`/`~HI`/`~PP`/`~PS`/`~JA`), TSPL (`<ESC>!?`), and ESC/POS (`DLE ENQ 1/2`) (`a631f09`, `tests/test_zpl_zb64_and_stored_graphics.py`, `tests/test_printing_status_and_workloads.py`).
+- [x] Verified identical before/after performance benchmarks (`FD delta = 0`, `task delta = 0`), fresh wheel/sdist build, `477 passed, 5 skipped`, `5/5` unmodified industrial app suites, `3/3` live independent printing clients, `0` OSV advisories, and updated [Stable `v0.7.0` Release Readiness Assessment](audits/STABLE_V0_7_0_READINESS.md).
+
+## 33. Next recommended steps
+
+- [ ] **Collect `v0.7.0-rc.4` Public Feedback & Approve Next Release (`v0.7.0-rc.5` or Stable `v0.7.0`):** Decide whether to soak post-RC4 features (`PR #25`, `^GFA` RLE, `:Z64:`/`:B64:`, `~DG`/`^XG`, live status queries) in `v0.7.0-rc.5` or cut stable `v0.7.0` upon maintainer authorization.
 - [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.

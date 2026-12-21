@@ -2,11 +2,24 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-15
+> **Last updated:** 2026-12-21
 
 ---
 
 ## 1. Current state
+
+### Milestone 34 · PR `#25` Integration, ZPL `:Z64:`/`:B64:` & `~DG`/`^XG` Graphics, and Protocol Status/Fault Simulation (`main`, post-`v0.7.0-rc.4`)
+
+- **Merged External Contribution — PR [#25](https://github.com/WIKKIwk/VirtRig/pull/25) (`b3b01db`, closes [#4](https://github.com/WIKKIwk/VirtRig/issues/4)):** Integrated [@yousseffaouzi](https://github.com/yousseffaouzi)'s synthetic single-phase Modbus TCP energy meter profile (`examples/profiles/modbus_energy_meter.yaml`, `tests/test_modbus_energy_meter_profile.py`, original commit `e6c9f22`) via merge commit preserving original authorship after isolated qualification (`466 passed, 5 skipped`, independent `pymodbus` FC3/FC4/FC6/FC16 verification, `APPROVE` review [`#6439466365`](https://github.com/WIKKIwk/VirtRig/pull/25#pullrequestreview-6439466365), post-merge CI [`#50792437821`](https://github.com/WIKKIwk/VirtRig/actions/runs/50792437821) `16/16`, Docs [`#50792437738`](https://github.com/WIKKIwk/VirtRig/actions/runs/50792437738) `2/2`). Updated contributor acknowledgements in `README.md` and `CHANGELOG.md`.
+- **Advanced Printing Fidelity & Protocol Status/Fault Simulation (`a631f09` — post-`v0.7.0-rc.4` on `main`):**
+  - Implemented official Zebra ZPL II `:Z64:` (zlib + MIME Base64) and `:B64:` graphic decoding with CRC-16-CCITT validation (`0x0000` init, `0000` bypass, `GF_CRC_MISMATCH`) and bounded streaming decompression (`GF_DECOMPRESSION_LIMIT`).
+  - Added RAM-only, FIFO-evicting `ZplGraphicStore` (`~DG` download + `^XG` recall with `mx`/`my` `1..10`, strict key validation rejecting path traversal, `^DF`/`^XF`/`^ID`/`^IL`/`^IS` isolation preserved, cross-connection TCP persistence, deterministic cleanup on stop).
+  - Added protocol-specific live status queries and recovery across all three thermal adapters: Zebra ZPL II `~HS`/`~HI`/`~PP`/`~PS`/`~JA`, TSC TSPL/TSPL2 `<ESC>!?` (`0x1B 0x21 0x3F`, binary `BITMAP`-safe), and Epson ESC/POS `DLE ENQ 1/2` alongside `DLE EOT 1..4` (distinct from community Issue `#11`'s `generic_tcp` YAML profile).
+- **Reliability, Performance & Compatibility Verification (`a631f09`):**
+  - Full `pytest -q`: **`477 passed, 5 skipped`** (`32.24s`); Ruff + strict Mypy (`143` files) + license audit (`39` checked, `0` failures) + OSV security audit (`0` advisories) clean.
+  - Identical 60-job × 4-client before (`b3b01db`) vs. after (`a631f09`) benchmarks: `zpl_printer` `218.2 -> 278.4 jobs/s`, `tspl_printer` `216.9 -> 224.7 jobs/s`, `escpos_printer` `201.4 -> 175.5 jobs/s` (`p50/p95/p99` TCP latency reduced across all three; `FD delta = 0`, `asyncio task delta = 0`).
+  - Clean wheel/sdist build + isolated install + `5/5` third-party industrial apps (**Node-RED**, **Home Assistant Core**, **FUXA**, **Telegraf**, **Prometheus Modbus Exporter**: `12/12` tests) + `3/3` live independent printing clients (`simple-zpl2`, `python-escpos`, Rust `tspl2`) all **PASS**.
+- **Release & Community Status:** Published `v0.6.0` (`Latest` stable) and `v0.7.0-rc.4` (`9d17237`) remain untouched. PR `#34` remains Draft/HOLD. Stable `v0.7.0` is technically **GO** and on publication **HOLD** pending maintainer authorization (`docs/audits/STABLE_V0_7_0_READINESS.md`).
 
 ### Milestone 33 · `v0.7.0-rc.4` Publication, Public Verification, ZPL `^GFA` RLE & Stable `v0.7.0` Readiness
 
