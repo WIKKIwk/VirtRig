@@ -415,3 +415,222 @@ async def test_concurrent_clients_resource_limits_and_abrupt_disconnect_recovery
     # Clean teardown: all printer stores removed
     for dev_id in ("conc-zpl", "conc-tspl", "conc-esc"):
         assert get_printer_store(dev_id) is None
+
+
+@requires_printing
+@pytest.mark.parametrize(
+    ("protocol", "fixture_name", "media_opts", "expected_barcodes"),
+    [
+        (
+            "zpl_printer",
+            "golden_fontfree_zpl_50x70.zpl",
+            {"media_preset": "50x70", "dpmm": 8.0, "include_pdf": True, "include_svg": True},
+            {"G-ZPL-01", "https://virtrig.invalid/golden/zpl"},
+        ),
+        (
+            "tspl_printer",
+            "golden_fontfree_tspl_50x70.tspl",
+            {"media_preset": "50x70", "dpmm": 8.0, "include_pdf": True, "include_svg": True},
+            {"G-TSPL-01", "https://virtrig.invalid/golden/tspl"},
+        ),
+        (
+            "escpos_printer",
+            "python_escpos_3_1_80mm.bin",
+            {"media_preset": "receipt_80mm", "dpi": 203, "include_pdf": True},
+            {"PYESCPOS-80-OK", "https://virtrig.invalid/python-escpos"},
+        ),
+    ],
+)
+async def test_one_byte_tcp_fragmentation_preserves_binary_and_bit_exact_pixels(
+    protocol: str,
+    fixture_name: str,
+    media_opts: dict[str, object],
+    expected_barcodes: set[str],
+) -> None:
+    """1-byte TCP chunks (including binary BITMAP and GS v 0 rasters) match single-shot TCP."""
+    from virtrig.printing import (
+        RenderCompleteness,
+        compare_png_images,
+        decode_barcodes_from_png,
+        get_printer_store,
+    )
+
+    payload = (FIXTURES_DIR / fixture_name).read_bytes()
+    device_id = f"frag1-{protocol}"
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id=device_id,
+                protocol=protocol,
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options=media_opts,
+            )
+        ]
+    )
+
+    async with SimulationEngine(cfg) as engine:
+        dev = engine.devices.get(device_id)
+        assert dev.address is not None
+        await _send_tcp(dev.address.host, dev.address.port, payload)
+        await _send_tcp(dev.address.host, dev.address.port, payload, chunk_size=1)
+
+        await _wait_for_jobs(device_id, 2)
+        store = get_printer_store(device_id)
+        assert store is not None
+        jobs = store.list_jobs()
+        assert len(jobs) == 2
+        assert jobs[0].completeness == RenderCompleteness.COMPLETE
+        assert jobs[1].completeness == RenderCompleteness.COMPLETE
+
+        diff = compare_png_images(
+            jobs[0].pages[0].png_bytes,
+            jobs[1].pages[0].png_bytes,
+            max_mae=0.0,
+            max_diff_ratio=0.0,
+        )
+        assert diff.matches is True
+        assert diff.mean_abs_error == 0.0
+        assert diff.diff_pixel_ratio == 0.0
+        decoded = {sym.text for sym in decode_barcodes_from_png(jobs[1].pages[0].png_bytes)}
+        assert expected_barcodes.issubset(decoded)
+
+    assert get_printer_store(device_id) is None
+
+
+@requires_printing
+async def test_malformed_binary_payloads_and_copy_limits_across_protocols() -> None:
+    """Truncated/corrupt binary bitmaps and excessive copy counts never crash and stay bounded."""
+    from virtrig.printing import (
+        MediaConfig,
+        PillowEscPosBackend,
+        PillowTsplBackend,
+        PillowZplBackend,
+        RenderCompleteness,
+        SecurityLimits,
+    )
+
+    media_label = MediaConfig.preset("50x70", dpmm=8.0)
+    media_receipt = MediaConfig.preset("receipt_80mm", dpi=203)
+    tight_limits = SecurityLimits(max_copies_per_job=5, max_pages_per_job=4)
+
+    # 1) Truncated TSPL BITMAP (declares 2x8 = 16 bytes, provides only 5 bytes)
+    tspl_trunc_bmp = (
+        b"SIZE 50 mm,70 mm\r\nCLS\r\nBITMAP 10,10,2,8,0,\x00\xff\x00\xff\x00\r\nPRINT 1,1\r\n"
+    )
+    _, d_tbmp, c_tbmp, _ = PillowTsplBackend().render(
+        tspl_trunc_bmp, media_label, limits=tight_limits
+    )
+    assert c_tbmp in (RenderCompleteness.PARTIAL, RenderCompleteness.FAILED)
+    assert len(d_tbmp) >= 1
+
+    # 2) Malformed ZPL ^GF (invalid hex & truncated payload)
+    zpl_bad_gf = b"^XA^FO10,10^GFA,16,16,2,ZZZZNOTHEX^FS^XZ"
+    _, d_zgf, c_zgf, _ = PillowZplBackend().render(zpl_bad_gf, media_label, limits=tight_limits)
+    assert c_zgf in (RenderCompleteness.PARTIAL, RenderCompleteness.FAILED)
+    assert len(d_zgf) >= 1
+
+    # 3) Truncated ESC/POS GS v 0 raster bitmap + truncated GS ( k QR header
+    esc_trunc = b"\x1b@Header\n\x1dv0\x00\x04\x00\x04\x00\xaa\xbb\x1d(k\x0a\x00\x31\x50\x30"
+    pages_e, _, c_e, _ = PillowEscPosBackend().render(esc_trunc, media_receipt, limits=tight_limits)
+    assert len(pages_e) >= 1
+    assert c_e in (RenderCompleteness.COMPLETE, RenderCompleteness.PARTIAL)
+
+    # 4) Copy-count limit clamping on ZPL (^PQ250) and TSPL (PRINT 10,25)
+    _, d_zpq, _, z_copies = PillowZplBackend().render(
+        b"^XA^FO10,10^A0N,24,24^FDLIMIT^FS^PQ250^XZ",
+        media_label,
+        limits=tight_limits,
+    )
+    assert z_copies <= tight_limits.max_copies_per_job
+    assert any(d.code == "COPIES_CLAMPED" for d in d_zpq)
+
+    _, d_tpq, _, t_copies = PillowTsplBackend().render(
+        b'SIZE 50 mm,70 mm\r\nCLS\r\nTEXT 10,10,"3",0,1,1,"LIMIT"\r\nPRINT 10,25\r\n',
+        media_label,
+        limits=tight_limits,
+    )
+    assert t_copies <= tight_limits.max_copies_per_job
+    assert len(d_tpq) >= 1
+
+
+@requires_printing
+async def test_high_concurrency_36_clients_across_all_three_protocols() -> None:
+    """36 simultaneous TCP clients (12 per protocol) render cleanly with zero leaks."""
+    from virtrig.printing import RenderCompleteness, get_printer_store
+
+    zpl_ok = (FIXTURES_DIR / "simple_zpl2_0_3_0_50x70.zpl").read_bytes()
+    tspl_ok = (FIXTURES_DIR / "rust_tspl2_0_3_0_50x70.tspl").read_bytes()
+    esc_ok = (FIXTURES_DIR / "python_escpos_3_1_80mm.bin").read_bytes()
+
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="burst-zpl",
+                protocol="zpl_printer",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={
+                    "media_preset": "50x70",
+                    "dpmm": 8.0,
+                    "limits": {"max_stored_jobs": 10},
+                },
+            ),
+            DeviceConfig(
+                id="burst-tspl",
+                protocol="tspl_printer",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={
+                    "media_preset": "50x70",
+                    "dpi": 203,
+                    "limits": {"max_stored_jobs": 10},
+                },
+            ),
+            DeviceConfig(
+                id="burst-esc",
+                protocol="escpos_printer",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={
+                    "media_preset": "receipt_80mm",
+                    "dpi": 203,
+                    "limits": {"max_stored_jobs": 10},
+                },
+            ),
+        ]
+    )
+
+    async with SimulationEngine(cfg) as engine:
+        dz = engine.devices.get("burst-zpl")
+        dt = engine.devices.get("burst-tspl")
+        de = engine.devices.get("burst-esc")
+        assert dz.address is not None and dt.address is not None and de.address is not None
+
+        tasks = []
+        for idx in range(12):
+            chunk = 19 if idx % 2 == 0 else None
+            tasks.append(_send_tcp(dz.address.host, dz.address.port, zpl_ok, chunk_size=chunk))
+            tasks.append(_send_tcp(dt.address.host, dt.address.port, tspl_ok, chunk_size=chunk))
+            tasks.append(_send_tcp(de.address.host, de.address.port, esc_ok, chunk_size=chunk))
+        await asyncio.gather(*tasks)
+
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            if (
+                (dz.state.get("jobs_rendered") or 0) == 12
+                and (dt.state.get("jobs_rendered") or 0) == 12
+                and (de.state.get("jobs_rendered") or 0) == 12
+            ):
+                break
+            await asyncio.sleep(0.02)
+
+        assert dz.state.get("jobs_rendered") == 12
+        assert dt.state.get("jobs_rendered") == 12
+        assert de.state.get("jobs_rendered") == 12
+
+        for dev_id in ("burst-zpl", "burst-tspl", "burst-esc"):
+            store = get_printer_store(dev_id)
+            assert store is not None
+            stored = store.list_jobs()
+            assert len(stored) == 10
+            assert all(j.completeness == RenderCompleteness.COMPLETE for j in stored)
+
+    for dev_id in ("burst-zpl", "burst-tspl", "burst-esc"):
+        assert get_printer_store(dev_id) is None

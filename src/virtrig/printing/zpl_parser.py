@@ -629,6 +629,20 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
                 continue
             if fmt == "A":
+                invalid_gf = re.sub(r"[0-9A-Fa-f\s]", "", raw_gf)
+                if invalid_gf:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="MALFORMED_GF",
+                            command=cmd,
+                            offset=offset,
+                            message=(
+                                "Malformed or unsupported non-hex characters in ^GFA payload "
+                                "(uncompressed ASCII hex only)."
+                            ),
+                        )
+                    )
                 hex_clean = re.sub(r"[^0-9A-Fa-f]", "", raw_gf)
                 if len(hex_clean) % 2 == 1:
                     hex_clean += "0"
@@ -646,6 +660,18 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     )
                 )
                 continue
+            if len(bmp) < total_bytes:
+                result.diagnostics.append(
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        code="MALFORMED_GF",
+                        command=cmd,
+                        offset=offset,
+                        message=(
+                            f"Truncated ^GF{fmt} payload: got {len(bmp)} of {total_bytes} bytes."
+                        ),
+                    )
+                )
             rows = max(1, total_bytes // bpr)
             _add_element(
                 ZplBitmapElement(
