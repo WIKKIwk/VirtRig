@@ -220,6 +220,138 @@ def _tokenize_zpl(source: str) -> list[tuple[int, str, str]]:
     return tokens
 
 
+_HEX_DIGITS = frozenset("0123456789ABCDEFabcdef")
+
+
+def _decompress_zpl_gfa(
+    raw_gf: str,
+    *,
+    total_bytes: int,
+    bytes_per_row: int,
+    max_bytes: int,
+) -> tuple[bytes, list[tuple[str, str]]]:
+    """Decode uncompressed ASCII hex or Zebra ZPL II Alternative Data Compression (RLE).
+
+    Implements the official Zebra ZPL II ``^GFA`` / ``~DG`` RLE scheme:
+    - ``G``..``Y``: repeat counts ``1``..``19`` for the next hex nibble.
+    - ``g``..``z``: repeat counts ``20``..``400`` (steps of 20); consecutive count letters sum.
+    - ``,``: fill remainder of current row (or full row at column 0) with ``0`` nibbles.
+    - ``!``: fill remainder of current row (or full row at column 0) with ``F`` nibbles.
+    - ``:``: repeat the entire previous row verbatim (valid at start of row after row 1).
+
+    Strictly bounded by ``min(total_bytes, max_bytes)`` bytes to prevent decompression bombs.
+    """
+    stripped = raw_gf.lstrip()
+    if stripped.startswith((":Z64:", ":B64:")):
+        tag = stripped[:5]
+        return (
+            b"",
+            [
+                (
+                    "UNSUPPORTED_COMMAND",
+                    f"Unsupported ^GFA {tag} encoding "
+                    "(supported: uncompressed ASCII hex and Zebra ASCII-Hex RLE).",
+                )
+            ],
+        )
+
+    target_bytes = min(total_bytes, max_bytes)
+    max_nibbles = target_bytes * 2
+    row_nibbles = bytes_per_row * 2
+
+    nibbles = bytearray()
+    pending_repeat = 0
+    invalid_seen = False
+    dangling_repeat = False
+    bad_colon = False
+    limit_exceeded = False
+
+    for ch in raw_gf:
+        if ch in " \t\r\n":
+            continue
+        if "G" <= ch <= "Y":
+            pending_repeat += ord(ch) - ord("G") + 1
+            if len(nibbles) + pending_repeat > max_nibbles:
+                limit_exceeded = True
+                break
+        elif "g" <= ch <= "z":
+            pending_repeat += (ord(ch) - ord("g") + 1) * 20
+            if len(nibbles) + pending_repeat > max_nibbles:
+                limit_exceeded = True
+                break
+        elif ch in _HEX_DIGITS:
+            count = pending_repeat if pending_repeat > 0 else 1
+            pending_repeat = 0
+            if len(nibbles) + count > max_nibbles:
+                limit_exceeded = True
+                break
+            nibbles.extend(ch.upper().encode("ascii") * count)
+        elif ch in (",", "!"):
+            if pending_repeat > 0:
+                dangling_repeat = True
+                pending_repeat = 0
+            col = len(nibbles) % row_nibbles
+            rem = row_nibbles - col
+            if len(nibbles) + rem > max_nibbles:
+                limit_exceeded = True
+                break
+            fill_byte = b"0" if ch == "," else b"F"
+            nibbles.extend(fill_byte * rem)
+        elif ch == ":":
+            if pending_repeat > 0:
+                dangling_repeat = True
+                pending_repeat = 0
+            col = len(nibbles) % row_nibbles
+            if col != 0 or len(nibbles) < row_nibbles:
+                bad_colon = True
+                continue
+            if len(nibbles) + row_nibbles > max_nibbles:
+                limit_exceeded = True
+                break
+            nibbles.extend(nibbles[-row_nibbles:])
+        else:
+            invalid_seen = True
+            pending_repeat = 0
+
+    if pending_repeat > 0 and not limit_exceeded:
+        dangling_repeat = True
+
+    issues: list[tuple[str, str]] = []
+    if limit_exceeded:
+        issues.append(
+            (
+                "GF_DECOMPRESSION_LIMIT",
+                f"^GFA decompression exceeded declared/bounded limit ({target_bytes} bytes).",
+            )
+        )
+    if invalid_seen:
+        issues.append(
+            (
+                "MALFORMED_GF",
+                "Malformed or unsupported non-hex/non-RLE characters in ^GFA payload.",
+            )
+        )
+    if dangling_repeat:
+        issues.append(
+            (
+                "MALFORMED_GF",
+                "Dangling ^GFA RLE repeat count without a following hex digit.",
+            )
+        )
+    if bad_colon:
+        issues.append(
+            (
+                "MALFORMED_GF",
+                "Invalid ^GFA ':' row-repeat control on first row or mid-row.",
+            )
+        )
+
+    if len(nibbles) % 2 == 1:
+        nibbles.append(ord("0"))
+    bmp = bytes.fromhex(nibbles.decode("ascii"))[:target_bytes]
+    return bmp, issues
+
+
 def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplParsedJob:
     """Parse a raw ZPL II byte stream into structured labels and explicit diagnostics."""
     sec = limits or SecurityLimits()
@@ -629,24 +761,23 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                 )
                 continue
             if fmt == "A":
-                invalid_gf = re.sub(r"[0-9A-Fa-f\s]", "", raw_gf)
-                if invalid_gf:
+                max_gf_bytes = min(sec.max_job_bytes, max(1, (sec.max_pixels + 7) // 8))
+                bmp, gf_issues = _decompress_zpl_gfa(
+                    raw_gf,
+                    total_bytes=total_bytes,
+                    bytes_per_row=bpr,
+                    max_bytes=max_gf_bytes,
+                )
+                for issue_code, issue_msg in gf_issues:
                     result.diagnostics.append(
                         RenderDiagnostic(
                             severity=DiagnosticSeverity.WARNING,
-                            code="MALFORMED_GF",
+                            code=issue_code,
                             command=cmd,
                             offset=offset,
-                            message=(
-                                "Malformed or unsupported non-hex characters in ^GFA payload "
-                                "(uncompressed ASCII hex only)."
-                            ),
+                            message=issue_msg,
                         )
                     )
-                hex_clean = re.sub(r"[^0-9A-Fa-f]", "", raw_gf)
-                if len(hex_clean) % 2 == 1:
-                    hex_clean += "0"
-                bmp = bytes.fromhex(hex_clean)[:total_bytes]
             elif fmt == "B":
                 bmp = raw_gf.encode("latin-1")[:total_bytes]
             else:
@@ -660,7 +791,10 @@ def parse_zpl(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> ZplP
                     )
                 )
                 continue
-            if len(bmp) < total_bytes:
+            if len(bmp) < total_bytes and not any(
+                d.code in ("UNSUPPORTED_COMMAND", "GF_DECOMPRESSION_LIMIT") and d.offset == offset
+                for d in result.diagnostics
+            ):
                 result.diagnostics.append(
                     RenderDiagnostic(
                         severity=DiagnosticSeverity.WARNING,

@@ -1,0 +1,7 @@
+^XA
+^PW400^LL560
+^FO16,16^GB368,528,3,B^FS
+^FO168,48^GFA,256,256,8,!:::FFR0FF:::::::FFJ0JFJ0FF:::FFR0FF:::::::,:::!:::^FS
+^FO44,140^BY2,3,80^BCN,80,N,N,N^FDRLE-GFA-01^FS
+^FO110,270^BQN,2,5^FDQA,https://virtrig.invalid/zpl/gfa-rle^FS
+^XZ

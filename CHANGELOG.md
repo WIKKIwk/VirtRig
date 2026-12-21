@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.7.0-rc.4] - 2026-12-21 (Pre-Release Candidate — Qualified, Pending Publication Approval)
+### Added
+- **Bounded Zebra ZPL II `^GFA` RLE Decompression (`src/virtrig/printing/zpl_parser.py`, `tests/test_zpl_gfa_rle.py`, `tests/fixtures/printing_interop/zpl_gfa_rle_logo_50x70.{zpl,png}`):** Implemented official Zebra ZPL II Alternative Data Compression Scheme (`G`–`Y` = `1..19`, `g`–`z` = `20..400`, combinable counts, `,` zero-fill row, `!` one-fill row, `:` previous-row repeat) strictly bounded by `min(total_bytes, max_job_bytes, max_pixels // 8)` with explicit `GF_DECOMPRESSION_LIMIT`, `MALFORMED_GF`, and `:Z64:`/`:B64:` `UNSUPPORTED_COMMAND` diagnostics (post-`v0.7.0-rc.4` on `main`).
+
+## [0.7.0-rc.4] - 2026-12-21 (Pre-Release Candidate — Published)
 
 Backward-compatible pre-release candidate superseding `v0.7.0-rc.3` (while preserving `v0.6.0` as the latest stable release). Adds TSC TSPL/TSPL2 virtual label printing ([PR #35](https://github.com/WIKKIwk/VirtRig/pull/35)), the `virtrig init modbus_rtu` starter profile ([PR #36](https://github.com/WIKKIwk/VirtRig/pull/36)), the unified `virtrig printing thermal|render` CLI across ZPL II, ESC/POS, and TSPL/TSPL2, and an independent multi-client printing interoperability & golden visual regression suite, with zero new mandatory core runtime dependencies.
 

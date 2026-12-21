@@ -10,6 +10,7 @@ All payloads in this directory are **100% synthetic** and captured directly from
 | `rust_tspl2_0_3_0_gap_omitted.tspl` | `tspl2==0.3.0` (crates.io, Rust) | MIT | Same Rust client with `gap_offset: None` emitting single-operand `GAP 3 mm` (exercises explicit `UNSUPPORTED_COMMAND` / `PARTIAL` diagnostic) |
 | `golden_fontfree_zpl_50x70.{zpl,png}` | Deterministic font-free ZPL II | Apache-2.0 | Pure vector (`^GB`, `^GE`, `^GD`) + HRI-free Code 128 + QR golden PNG (`50×70 mm @ 8 dpmm`) for cross-OS pixel-exact (`rmse == 0.0`) visual regression |
 | `golden_fontfree_tspl_50x70.{tspl,png}` | Deterministic font-free TSPL2 | Apache-2.0 | Pure vector (`BOX`, `BAR`) + binary `BITMAP` + HRI-free Code 128 + QR golden PNG (`50×70 mm @ 8 dpmm`) for cross-OS pixel-exact (`rmse == 0.0`) visual regression |
+| `zpl_gfa_rle_logo_50x70.{zpl,png}` | Deterministic Zebra ZPL II `^GFA` RLE (`main`, post-`v0.7.0-rc.4`) | Apache-2.0 | 64×32 monochrome bitmap compressed `10×` via official Zebra RLE (`!`, `,`, `:`, `R`, `J`) + HRI-free Code 128 (`RLE-GFA-01`) + QR golden PNG (`max_mae == 0.0`) |
 
 ## Scope Boundary (Simulated vs. Physical Printers)
 
