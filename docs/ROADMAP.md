@@ -283,11 +283,18 @@
 
 - [x] Merged [PR #36](https://github.com/WIKKIwk/VirtRig/pull/36) (`a7f058a`, closing [#3](https://github.com/WIKKIwk/VirtRig/issues/3)) preserving `@Abolfazlrwm`'s original commit authorship (`46e3828`) after isolated pre-merge requalification on `d31f75c` (`455 passed, 5 skipped`).
 - [x] Fixed silent malformed/truncated ZPL `^GF` handling (`286a136`, explicit `MALFORMED_GF` diagnostics), expanded `tests/test_printing_interoperability.py` (`13/13 passed`: 1-byte TCP binary fragmentation, malformed binary payloads, copy limits, 36-client concurrent burst), and re-verified live `simple-zpl2`, `python-escpos`, and Rust `tspl2` (`3/3 PASS`) plus `450`-job 3-protocol benchmark (`184.7 jobs/s`, `FD delta=0`).
-- [x] Rebuilt and re-qualified final `v0.7.0-rc.4` artifacts incorporating PR `#36` and `286a136` across clean installs/upgrades (`0.6.0`/`0.7.0rc3 -> 0.7.0rc4`), `5/5` third-party application compatibility suites, full pytest, Ruff, strict Mypy, security/license audits, and strict docs.
+- [x] Rebuilt and re-qualified final `v0.7.0-rc.4` artifacts (`9d17237`, CI [`#50749538776`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538776) `16/16`, Docs [`#50749538719`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538719) `2/2`).
 
-## 31. Next recommended steps
+---
 
-- [ ] **Publish `v0.7.0-rc.4` (Upon Maintainer Approval):** Create & push annotated tag `v0.7.0-rc.4` and publish `virtrig==0.7.0rc4` via OIDC Trusted Publishing while preserving `v0.6.0` as stable `Latest`.
-- [ ] **Merge [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) once `@yousseffaouzi` clears Draft** (preserving original contributor authorship; closes [#4](https://github.com/WIKKIwk/VirtRig/issues/4)). Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD until upstream `SixLabors.ImageSharp 3.x` blockers are resolved.
-- [ ] **Qualify `v0.7.0` Stable Release** after real-world `v0.7.0-rc.4` feedback and final stable release gates.
+## 31. Milestone 33 · `v0.7.0-rc.4` Publication, Public Verification, ZPL `^GFA` RLE & Stable `v0.7.0` Readiness (Completed)
+
+- [x] Published annotated tag `v0.7.0-rc.4` (`9d17237`), PyPI `virtrig==0.7.0rc4` via OIDC Trusted Publishing ([`#50753340001`](https://github.com/WIKKIwk/VirtRig/actions/runs/50753340001) `2/2`), and GitHub Pre-Release `v0.7.0-rc.4` with byte-for-byte SHA-256 parity (`Local == OIDC == PyPI == GitHub == SHA256SUMS.txt`), `6/6` live `--no-cache` PyPI install/upgrade checks, `5/5` third-party app suites, and `3/3` live independent printing clients while preserving `v0.6.0` as stable `Latest`.
+- [x] Implemented bounded Zebra ZPL II `^GFA` RLE decompression (`d214ed6`, `tests/test_zpl_gfa_rle.py`, golden fixture) as a post-RC4 improvement on `main` with decompression-bomb protection (`GF_DECOMPRESSION_LIMIT`) and explicit `:Z64:`/`:B64:` diagnostics.
+- [x] Published [Stable `v0.7.0` Release Readiness Assessment](audits/STABLE_V0_7_0_READINESS.md) confirming zero technical/security blockers while maintaining **HOLD** pending RC4 soak and explicit maintainer release approval.
+
+## 32. Next recommended steps
+
+- [ ] **Collect `v0.7.0-rc.4` Public Feedback & Approve Stable `v0.7.0`:** Decide whether to include post-RC4 `^GFA` RLE (`d214ed6`) and [PR #25](https://github.com/WIKKIwk/VirtRig/pull/25) (if `@yousseffaouzi` clears Draft) in `v0.7.0` stable, then cut and publish `v0.7.0` upon maintainer authorization.
+- [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.

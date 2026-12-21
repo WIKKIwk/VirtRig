@@ -8,6 +8,20 @@
 
 ## 1. Current state
 
+### Milestone 33 · `v0.7.0-rc.4` Publication, Public Verification, ZPL `^GFA` RLE & Stable `v0.7.0` Readiness
+
+- **Published Public Pre-Release Candidate `v0.7.0-rc.4` (`virtrig==0.7.0rc4`):**
+  - **PyPI Pre-Release:** <https://pypi.org/project/virtrig/0.7.0rc4/> | **GitHub Pre-Release:** <https://github.com/WIKKIwk/VirtRig/releases/tag/v0.7.0-rc.4> *(supersedes `v0.7.0-rc.3`; preserves `v0.6.0` as `Latest` stable)*
+  - **Immutable Tag & Commit:** `v0.7.0-rc.4` -> `9d17237f6357707b754c7e2ee74bd65879c02c50` (CI [`#50749538776`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538776) `16/16`, Docs [`#50749538719`](https://github.com/WIKKIwk/VirtRig/actions/runs/50749538719) `2/2`, Tag Push [`#50753341089`](https://github.com/WIKKIwk/VirtRig/actions/runs/50753341089) `success`, OIDC Trusted Publishing [`#50753340001`](https://github.com/WIKKIwk/VirtRig/actions/runs/50753340001) `2/2 success`).
+  - **Verified SHA-256 (`Local == OIDC == PyPI == GitHub == SHA256SUMS.txt`):**
+    - `virtrig-0.7.0rc4-py3-none-any.whl` (`226,808 B`): `f9d990108974c9549d6aaf1689fd5f3046518bff5ed1ce107f8a81a1c98c85bc`
+    - `virtrig-0.7.0rc4.tar.gz` (`1,254,943 B`): `2c383daca24fc92061f6c0ef8237af79b67a147e602305a654a9fe5e3e20e0a6`
+  - **Independent Public Verification (`--no-cache`):** `6/6` live PyPI installs & upgrades (default `virtrig` -> `0.6.0`, core `0.7.0rc4` + `init modbus_rtu`, `[printing]` + `3/3` live external printing clients, `[printing,printing-ipp]` PDFium, upgrades `0.6.0`/`0.7.0rc3 -> 0.7.0rc4`) + `5/5` third-party application suites on the published wheel (`Node-RED`, `Home Assistant Core`, `FUXA`, `Telegraf`, `Prometheus Modbus Exporter`).
+- **Post-RC4 Engineering (`main` — separate from immutable `v0.7.0-rc.4`):**
+  - Updated `README.md` and live Documentation Portal with verified `v0.7.0-rc.4` links (`18b4150`).
+  - Implemented bounded Zebra ZPL II `^GFA` Alternative Data Compression (RLE) decompression (`d214ed6`: `G`–`Y`, `g`–`z`, `,`, `!`, `:`, strict `min(total_bytes, max_job_bytes, max_pixels // 8)` decompression-bomb guard, explicit `GF_DECOMPRESSION_LIMIT`/`MALFORMED_GF`/`:Z64:` diagnostics, golden `10×`-compressed reference fixture, `tests/test_zpl_gfa_rle.py`).
+- **Stable `v0.7.0` Readiness (`docs/audits/STABLE_V0_7_0_READINESS.md`):** Technically **GO** (`0` backward-compatibility regressions, `0` OSV CVEs, `465 passed, 5 skipped`); publication remains on **HOLD** pending brief RC4 feedback soak, optional PR `#25` Draft resolution, and explicit maintainer authorization. PR `#25` and PR `#34` remain preserved as Draft/HOLD.
+
 ### Milestone 32 · PR `#36` Integration, Printing Interop Hardening & Final `v0.7.0-rc.4` Qualification
 
 - **Merged External Contribution — PR [#36](https://github.com/WIKKIwk/VirtRig/pull/36) (`a7f058a`, closes [#3](https://github.com/WIKKIwk/VirtRig/issues/3)):** Integrated [@Abolfazlrwm](https://github.com/Abolfazlrwm)'s `virtrig init modbus_rtu` starter profile (`46e3828`, CI [`#50487776862`](https://github.com/WIKKIwk/VirtRig/actions/runs/50487776862) `16/16`, Review [`#6435843194`](https://github.com/WIKKIwk/VirtRig/pull/36#pullrequestreview-6435843194) `APPROVED`) via merge commit preserving original contributor authorship (`455 passed, 5 skipped` in isolated pre-merge qualification on `d31f75c`). Updated `docs/portal/reference/cli.md` and `README.md` contributor acknowledgements.
