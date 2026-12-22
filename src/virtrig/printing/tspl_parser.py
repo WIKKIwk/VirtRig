@@ -18,8 +18,12 @@ _SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "TEXT",
         "BARCODE",
         "QRCODE",
+        "DMATRIX",
         "BOX",
         "BAR",
+        "CIRCLE",
+        "ELLIPSE",
+        "DIAGONAL",
         "BITMAP",
         "PRINT",
         "END",
@@ -290,12 +294,54 @@ class TsplBitmapElement:
     mode: int = 0
 
 
+@dataclass(frozen=True)
+class TsplCircleElement:
+    x: int
+    y: int
+    diameter: int
+    thickness: int = 1
+
+
+@dataclass(frozen=True)
+class TsplEllipseElement:
+    x: int
+    y: int
+    width: int
+    height: int
+    thickness: int = 1
+
+
+@dataclass(frozen=True)
+class TsplDiagonalElement:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    thickness: int = 1
+
+
+@dataclass(frozen=True)
+class TsplDataMatrixElement:
+    x: int
+    y: int
+    width: int
+    height: int
+    module_size: int = 4
+    rotation: int = 0
+    rectangular: bool = False
+    data: str = ""
+
+
 TsplElement = (
     TsplTextElement
     | TsplBoxElement
     | TsplBarElement
+    | TsplCircleElement
+    | TsplEllipseElement
+    | TsplDiagonalElement
     | TsplBarcodeElement
     | TsplQrElement
+    | TsplDataMatrixElement
     | TsplBitmapElement
 )
 
@@ -990,6 +1036,191 @@ def parse_tspl(
                 result.diagnostics.append(
                     _unsupported(cmd_no, "BAR", "Malformed BAR (expected x,y,width,height).")
                 )
+            continue
+
+        if cmd == "CIRCLE":
+            parts = [p.strip() for p in args.split(",")]
+            if len(parts) == 4:
+                vals = [_parse_strict_int(p) for p in parts]
+                if all(v is not None for v in vals):
+                    cx, cy, diam, thick = (
+                        vals[0],
+                        vals[1],
+                        vals[2],
+                        vals[3],
+                    )
+                    assert (
+                        cx is not None and cy is not None and diam is not None and thick is not None
+                    )
+                    if diam > 0 and thick > 0:
+                        _add_element(TsplCircleElement(cx, cy, diam, thick), cmd_no, "CIRCLE")
+                        continue
+            result.diagnostics.append(
+                _unsupported(
+                    cmd_no,
+                    "CIRCLE",
+                    "Malformed CIRCLE (expected x,y,diameter,thickness with positive size).",
+                )
+            )
+            continue
+
+        if cmd == "ELLIPSE":
+            parts = [p.strip() for p in args.split(",")]
+            if len(parts) == 5:
+                vals = [_parse_strict_int(p) for p in parts]
+                if all(v is not None for v in vals):
+                    ex, ey, ew, eh, thick = vals[0], vals[1], vals[2], vals[3], vals[4]
+                    assert (
+                        ex is not None
+                        and ey is not None
+                        and ew is not None
+                        and eh is not None
+                        and thick is not None
+                    )
+                    if ew > 0 and eh > 0 and thick > 0:
+                        _add_element(TsplEllipseElement(ex, ey, ew, eh, thick), cmd_no, "ELLIPSE")
+                        continue
+            result.diagnostics.append(
+                _unsupported(
+                    cmd_no,
+                    "ELLIPSE",
+                    "Malformed ELLIPSE (expected x,y,width,height,thickness with positive size).",
+                )
+            )
+            continue
+
+        if cmd == "DIAGONAL":
+            parts = [p.strip() for p in args.split(",")]
+            if len(parts) == 5:
+                vals = [_parse_strict_int(p) for p in parts]
+                if all(v is not None for v in vals):
+                    dx1, dy1, dx2, dy2, thick = vals[0], vals[1], vals[2], vals[3], vals[4]
+                    assert (
+                        dx1 is not None
+                        and dy1 is not None
+                        and dx2 is not None
+                        and dy2 is not None
+                        and thick is not None
+                    )
+                    if thick > 0:
+                        _add_element(
+                            TsplDiagonalElement(dx1, dy1, dx2, dy2, thick),
+                            cmd_no,
+                            "DIAGONAL",
+                        )
+                        continue
+            result.diagnostics.append(
+                _unsupported(
+                    cmd_no,
+                    "DIAGONAL",
+                    "Malformed DIAGONAL (expected x1,y1,x2,y2,thickness with thickness > 0).",
+                )
+            )
+            continue
+
+        if cmd == "DMATRIX":
+            cleaned, data = _extract_quoted(args)
+            if '"' not in args:
+                result.diagnostics.append(
+                    _unsupported(
+                        cmd_no,
+                        "DMATRIX",
+                        'Malformed DMATRIX (expected quoted "content").',
+                    )
+                )
+                continue
+            parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+            if len(parts) < 4:
+                result.diagnostics.append(
+                    _unsupported(
+                        cmd_no,
+                        "DMATRIX",
+                        "Malformed DMATRIX (expected x,y,width,height,[options,]content).",
+                    )
+                )
+                continue
+            head_vals = [_parse_strict_int(p) for p in parts[:4]]
+            if any(v is None for v in head_vals):
+                result.diagnostics.append(
+                    _unsupported(cmd_no, "DMATRIX", "Malformed DMATRIX integer geometry.")
+                )
+                continue
+            dmx, dmy, dmw, dmh = head_vals[0], head_vals[1], head_vals[2], head_vals[3]
+            assert dmx is not None and dmy is not None and dmw is not None and dmh is not None
+            if dmw <= 0 or dmh <= 0:
+                result.diagnostics.append(
+                    _unsupported(cmd_no, "DMATRIX", "DMATRIX width and height must be positive.")
+                )
+                continue
+
+            module_size: int | None = None
+            rot_q = 0
+            rectangular = False
+            escape_enabled = False
+            bad_opt: str | None = None
+            for opt in parts[4:]:
+                low = opt.lower()
+                if low.startswith("x") and len(low) > 1:
+                    mv = _parse_strict_int(low[1:])
+                    if mv is None or mv <= 0 or mv > 32:
+                        bad_opt = f"invalid DMATRIX module size {opt!r}"
+                        break
+                    module_size = mv
+                elif low.startswith("r") and len(low) > 1:
+                    rq = _parse_tspl_rotation(low[1:])
+                    if rq is None:
+                        bad_opt = (
+                            f"unsupported DMATRIX rotation {opt!r} (expected r0/r90/r180/r270)"
+                        )
+                        break
+                    rot_q = rq
+                elif low.startswith("c") and len(low) > 1:
+                    cv = _parse_strict_int(low[1:])
+                    if cv not in (0, 1):
+                        bad_opt = f"invalid DMATRIX escape option {opt!r} (expected c0 or c1)"
+                        break
+                    escape_enabled = cv == 1
+                elif low.startswith("a") and len(low) > 1:
+                    av = _parse_strict_int(low[1:])
+                    if av not in (0, 1):
+                        bad_opt = f"invalid DMATRIX aspect option {opt!r} (expected a0 or a1)"
+                        break
+                    rectangular = av == 1
+                else:
+                    # Optional trailing symbol row/col integers (10..144) per TSPL2 manual
+                    rc_val = _parse_strict_int(opt)
+                    if rc_val is None or rc_val < 8 or rc_val > 144:
+                        bad_opt = f"unsupported DMATRIX parameter {opt!r}"
+                        break
+
+            if bad_opt is not None:
+                result.diagnostics.append(_unsupported(cmd_no, "DMATRIX", bad_opt))
+                continue
+
+            dm_data = data
+            if escape_enabled:
+                dm_data = re.sub(
+                    r"~d(\d{3})",
+                    lambda m: chr(int(m.group(1))) if int(m.group(1)) <= 255 else m.group(0),
+                    dm_data,
+                )
+            resolved_scale = (
+                module_size if module_size is not None else max(2, min(8, min(dmw, dmh) // 24))
+            )
+            _add_element(
+                TsplDataMatrixElement(
+                    dmx,
+                    dmy,
+                    dmw,
+                    dmh,
+                    module_size=resolved_scale,
+                    rotation=rot_q,
+                    rectangular=rectangular,
+                    data=dm_data,
+                ),
+                cmd_no,
+                "DMATRIX",
+            )
             continue
 
         if cmd == "PRINT":

@@ -39,6 +39,10 @@ from virtrig.printing.tspl_parser import (
     TsplBarElement,
     TsplBitmapElement,
     TsplBoxElement,
+    TsplCircleElement,
+    TsplDataMatrixElement,
+    TsplDiagonalElement,
+    TsplEllipseElement,
     TsplLabel,
     TsplParserState,
     TsplQrElement,
@@ -1693,6 +1697,194 @@ class PillowTsplBackend:
                         )
                     )
 
+            elif isinstance(elem, TsplCircleElement):
+                x1 = base_x + elem.x
+                y1 = base_y + elem.y
+                d = max(1, elem.diameter)
+                if d * d > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="CIRCLE",
+                            message=f"Circle {d}x{d} exceeds max_pixels ({limits.max_pixels}).",
+                        )
+                    )
+                    continue
+                t = max(1, min(elem.thickness, d))
+                patch = image_mod.new("L", (d, d), 255)
+                draw = image_draw_mod.Draw(patch)
+                if 2 * t >= d:
+                    draw.ellipse([0, 0, d - 1, d - 1], fill=0, outline=0)
+                else:
+                    draw.ellipse([0, 0, d - 1, d - 1], outline=0, width=t)
+                _composite_bw(canvas, patch, x1, y1)
+                box = (x1, y1, x1 + d, y1 + d)
+                element_boxes.append(("circle", box))
+                if include_svg:
+                    cx_svg = x1 + d / 2.0
+                    cy_svg = y1 + d / 2.0
+                    if 2 * t >= d:
+                        svg_parts.append(
+                            f'<circle cx="{cx_svg:g}" cy="{cy_svg:g}" '
+                            f'r="{d / 2.0:g}" fill="black"/>'
+                        )
+                    else:
+                        svg_parts.append(
+                            f'<circle cx="{cx_svg:g}" cy="{cy_svg:g}" r="{(d - t) / 2.0:g}" '
+                            f'fill="none" stroke="black" stroke-width="{t}"/>'
+                        )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="CIRCLE",
+                            message=f"Circle {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplEllipseElement):
+                x1 = base_x + elem.x
+                y1 = base_y + elem.y
+                w = max(1, elem.width)
+                h = max(1, elem.height)
+                if w * h > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="ELLIPSE",
+                            message=f"Ellipse {w}x{h} exceeds max_pixels ({limits.max_pixels}).",
+                        )
+                    )
+                    continue
+                t = max(1, min(elem.thickness, w, h))
+                patch = image_mod.new("L", (w, h), 255)
+                draw = image_draw_mod.Draw(patch)
+                if 2 * t >= min(w, h):
+                    draw.ellipse([0, 0, w - 1, h - 1], fill=0, outline=0)
+                else:
+                    draw.ellipse([0, 0, w - 1, h - 1], outline=0, width=t)
+                _composite_bw(canvas, patch, x1, y1)
+                box = (x1, y1, x1 + w, y1 + h)
+                element_boxes.append(("ellipse", box))
+                if include_svg:
+                    cx_svg = x1 + w / 2.0
+                    cy_svg = y1 + h / 2.0
+                    if 2 * t >= min(w, h):
+                        svg_parts.append(
+                            f'<ellipse cx="{cx_svg:g}" cy="{cy_svg:g}" '
+                            f'rx="{w / 2.0:g}" ry="{h / 2.0:g}" fill="black"/>'
+                        )
+                    else:
+                        svg_parts.append(
+                            f'<ellipse cx="{cx_svg:g}" cy="{cy_svg:g}" '
+                            f'rx="{(w - t) / 2.0:g}" ry="{(h - t) / 2.0:g}" '
+                            f'fill="none" stroke="black" stroke-width="{t}"/>'
+                        )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="ELLIPSE",
+                            message=f"Ellipse {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplDiagonalElement):
+                ax1 = base_x + elem.x1
+                ay1 = base_y + elem.y1
+                ax2 = base_x + elem.x2
+                ay2 = base_y + elem.y2
+                t = max(1, elem.thickness)
+                pad = t // 2 + 1
+                bx0 = min(ax1, ax2) - pad
+                by0 = min(ay1, ay2) - pad
+                bx1 = max(ax1, ax2) + pad + 1
+                by1 = max(ay1, ay2) + pad + 1
+                pw = max(1, bx1 - bx0)
+                ph = max(1, by1 - by0)
+                if pw * ph > limits.max_pixels:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="RASTER_TOO_LARGE",
+                            command="DIAGONAL",
+                            message=f"Diagonal {pw}x{ph} exceeds max_pixels ({limits.max_pixels}).",
+                        )
+                    )
+                    continue
+                patch = image_mod.new("L", (pw, ph), 255)
+                draw = image_draw_mod.Draw(patch)
+                draw.line([(ax1 - bx0, ay1 - by0), (ax2 - bx0, ay2 - by0)], fill=0, width=t)
+                _composite_bw(canvas, patch, bx0, by0)
+                box = (bx0, by0, bx1, by1)
+                element_boxes.append(("diagonal", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<line x1="{ax1}" y1="{ay1}" x2="{ax2}" y2="{ay2}" '
+                        f'stroke="black" stroke-width="{t}" stroke-linecap="butt"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="DIAGONAL",
+                            message=f"Diagonal {box} extends outside printable area {printable}.",
+                        )
+                    )
+
+            elif isinstance(elem, TsplDataMatrixElement):
+                extracted_texts.append(elem.data)
+                try:
+                    dm_img = render_datamatrix(
+                        elem.data,
+                        scale=elem.module_size,
+                        quiet_zone_px=max(4, elem.module_size * 2),
+                        max_pixels=limits.max_pixels,
+                    )
+                except RasterLimitError as exc:
+                    diags.append(exc.diagnostic("DMATRIX"))
+                    continue
+                except Exception as exc:
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="BARCODE_RENDER_ERROR",
+                            command="DMATRIX",
+                            message=f"Failed to render Data Matrix ({elem.data!r}): {exc}",
+                        )
+                    )
+                    continue
+                rotated = _rotate_zpl_patch(dm_img, _rot_letter(elem.rotation))
+                x0 = base_x + elem.x
+                y0 = base_y + elem.y
+                _composite_bw(canvas, rotated, x0, y0)
+                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                element_boxes.append(("barcode:datamatrix", box))
+                if include_svg:
+                    svg_parts.append(
+                        f'<rect x="{x0}" y="{y0}" width="{rotated.width}" '
+                        f'height="{rotated.height}" fill="none" stroke="#666" '
+                        f'stroke-dasharray="4 2"/>'
+                    )
+                if _is_clipped(box, printable):
+                    clipped_any = True
+                    diags.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            command="DMATRIX",
+                            message=f"Data Matrix {box} extends outside printable area.",
+                        )
+                    )
+
             elif isinstance(elem, TsplBarcodeElement):
                 extracted_texts.append(elem.data)
                 try:
@@ -1702,7 +1894,11 @@ class PillowTsplBackend:
                         module_width=elem.narrow,
                         height_px=elem.height,
                         quiet_zone_px=0,
+                        max_pixels=limits.max_pixels,
                     )
+                except RasterLimitError as exc:
+                    diags.append(exc.diagnostic(f"BARCODE:{elem.symbology}"))
+                    continue
                 except Exception as exc:
                     diags.append(
                         RenderDiagnostic(
@@ -1782,7 +1978,11 @@ class PillowTsplBackend:
                         elem.data,
                         scale=elem.scale,
                         error_correction=elem.error_correction,
+                        max_pixels=limits.max_pixels,
                     )
+                except RasterLimitError as exc:
+                    diags.append(exc.diagnostic("QRCODE"))
+                    continue
                 except Exception as exc:
                     diags.append(
                         RenderDiagnostic(
