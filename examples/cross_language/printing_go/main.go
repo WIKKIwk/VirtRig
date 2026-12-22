@@ -25,6 +25,7 @@ type Result struct {
 	TsplStatus  int    `json:"tspl_status"`
 	EscStatus   int    `json:"esc_status"`
 	EscPaper    int    `json:"esc_paper,omitempty"`
+	Refused     bool   `json:"refused,omitempty"`
 }
 
 func tcpRoundTrip(port int, payload []byte, expectBytes int) ([]byte, error) {
@@ -150,11 +151,15 @@ func main() {
 		tspl := fmt.Sprintf(
 			"SIZE 100 mm,150 mm\r\nGAP 3 mm,0 mm\r\nDIRECTION 1,0\r\nCLS\r\n"+
 				"BOX 20,20,780,1180,4\r\n"+
+				"CIRCLE 640,40,96,6\r\n"+
+				"ELLIPSE 40,760,220,90,6\r\n"+
+				"DIAGONAL 40,880,740,940,4\r\n"+
 				"TEXT 40,40,\"4\",0,1,1,\"SHIP %s\"\r\n"+
 				"BARCODE 60,200,\"128\",120,1,0,3,3,\"SHIP-%s\"\r\n"+
-				"QRCODE 260,440,M,6,A,0,\"https://virtrig.invalid/tspl/%s\"\r\n"+
+				"QRCODE 80,440,M,6,A,0,\"https://virtrig.invalid/tspl/%s\"\r\n"+
+				"DMATRIX 460,440,220,220,x6,r0,\"DM-%s\"\r\n"+
 				"PRINT 1,1\r\n",
-			*lotID, *lotID, *lotID,
+			*lotID, *lotID, *lotID, *lotID,
 		)
 		if _, err := tcpRoundTrip(*tsplPort, []byte(tspl), 0); err != nil {
 			fmt.Fprintf(os.Stderr, "TSPL send error: %v\n", err)
@@ -220,6 +225,14 @@ func main() {
 		}
 		res.ZplPaperOut = paperOut
 		res.ZplPaused = paused
+
+	case "refused-check":
+		_, err := tcpRoundTrip(*zplPort, []byte("~HS"), 60)
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "Expected connection refusal while printer offline\n")
+			os.Exit(1)
+		}
+		res.Refused = true
 
 	case "interrupted":
 		// Send truncated ZPL without ^XZ, disconnect, then send clean recovery label

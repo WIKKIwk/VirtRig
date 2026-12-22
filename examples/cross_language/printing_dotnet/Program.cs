@@ -96,6 +96,7 @@ string zplPaused = "";
 int tsplStatus = 0;
 int escStatus = 0;
 int escPaper = 0;
+bool refused = false;
 
 switch (mode)
 {
@@ -130,9 +131,13 @@ switch (mode)
         string tspl =
             $"SIZE 100 mm,150 mm\r\nGAP 3 mm,0 mm\r\nDIRECTION 1,0\r\nCLS\r\n" +
             $"BOX 20,20,780,1180,4\r\n" +
+            $"CIRCLE 640,40,96,6\r\n" +
+            $"ELLIPSE 40,760,220,90,6\r\n" +
+            $"DIAGONAL 40,880,740,940,4\r\n" +
             $"TEXT 40,40,\"4\",0,1,1,\"SHIP {lotId}\"\r\n" +
             $"BARCODE 60,200,\"128\",120,1,0,3,3,\"SHIP-{lotId}\"\r\n" +
-            $"QRCODE 260,440,M,6,A,0,\"https://virtrig.invalid/tspl/{lotId}\"\r\n" +
+            $"QRCODE 80,440,M,6,A,0,\"https://virtrig.invalid/tspl/{lotId}\"\r\n" +
+            $"DMATRIX 460,440,220,220,x6,r0,\"DM-{lotId}\"\r\n" +
             $"PRINT 1,1\r\n";
         TcpRoundTrip(tsplPort, Encoding.ASCII.GetBytes(tspl), 0);
 
@@ -167,6 +172,19 @@ switch (mode)
         }
         break;
     }
+    case "refused-check":
+    {
+        try
+        {
+            TcpRoundTrip(zplPort, Encoding.ASCII.GetBytes("~HS"), 60);
+            throw new InvalidOperationException("Expected connection refusal while printer offline");
+        }
+        catch (SocketException)
+        {
+            refused = true;
+        }
+        break;
+    }
     case "interrupted":
     {
         TcpRoundTrip(zplPort, Encoding.ASCII.GetBytes("^XA^FO10,10^A0N,20,20^FDTRUNCATED"), 0);
@@ -190,4 +208,5 @@ Console.WriteLine(JsonSerializer.Serialize(new
     tspl_status = tsplStatus,
     esc_status = escStatus,
     esc_paper = escPaper,
+    refused,
 }));

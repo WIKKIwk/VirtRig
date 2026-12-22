@@ -304,6 +304,7 @@ async def run_suite(*, require_all: bool, json_out: Path | None) -> dict[str, An
                 assert {
                     f"SHIP-{canonical_lot}",
                     f"https://virtrig.invalid/tspl/{canonical_lot}",
+                    f"DM-{canonical_lot}",
                 }.issubset(tspl_codes), tspl_codes
                 assert {f"https://virtrig.invalid/esc/{canonical_lot}"}.issubset(esc_codes), (
                     esc_codes
@@ -357,7 +358,21 @@ async def run_suite(*, require_all: bool, json_out: Path | None) -> dict[str, An
                 )
                 assert recover_out["zpl_paused"] == "0", recover_out
 
-                # 4. Interrupted job + clean recovery mode
+                # 4. Outage (connection_refused) -> reconnect & recovery verification
+                await harness.set_refusing_connections("xlang-zpl", True)
+                refused_out = await asyncio.to_thread(
+                    _invoke_client,
+                    client,
+                    zpl_port=zpl_port,
+                    tspl_port=tspl_port,
+                    escpos_port=esc_port,
+                    lot_id=canonical_lot,
+                    mode="refused-check",
+                )
+                assert refused_out.get("refused") is True, refused_out
+                await harness.set_refusing_connections("xlang-zpl", False)
+
+                # 5. Interrupted job + clean recovery mode after reconnect
                 harness.set_state("xlang-zpl", {"printer_status": PrinterStatus.READY.value})
                 await asyncio.to_thread(
                     _invoke_client,
@@ -396,6 +411,7 @@ async def run_suite(*, require_all: bool, json_out: Path | None) -> dict[str, An
                         "escpos_paper_hex": f"0x{int(fault_out['esc_paper']):02x}",
                     },
                     "pause_recovery_verified": True,
+                    "outage_reconnect_verified": True,
                     "interrupted_recovery_verified": True,
                 }
 

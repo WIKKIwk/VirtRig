@@ -23,13 +23,14 @@ compatibility with VirtRig.
 
 ## Verified Protocol Scenarios
 
-Every client implements four modes (`--mode normal|fault-check|recover|interrupted`):
+Every client implements five modes (`--mode normal|fault-check|recover|refused-check|interrupted`):
 
 1. **`normal`**:
    - **ZPL II**: queries `~HI` and `~HS` (verifying ready flags), prints a
      `50 × 70 mm` (`8 dpmm`) label containing a Code 128 barcode and QR Code.
    - **TSPL2**: queries `<ESC>!?` (`0x1B 0x21 0x3F`, verifying `0x00` ready),
-     prints a `100 × 150 mm` (`8 dpmm`) shipping label with Code 128 and QR Code.
+     prints a `100 × 150 mm` (`8 dpmm`) shipping label with `BOX`, `CIRCLE`,
+     `ELLIPSE`, `DIAGONAL`, Code 128, QR Code, and `DMATRIX` Data Matrix.
    - **ESC/POS**: queries `DLE EOT 1` (`0x10 0x04 0x01`, verifying online bit),
      prints an `80 mm` (`203 DPI`) receipt with QR Code and full cut (`GS V 0`).
 2. **`fault-check`**: reads live protocol fault responses when VirtRig injects
@@ -37,7 +38,10 @@ Every client implements four modes (`--mode normal|fault-check|recover|interrupt
    ESC/POS `media_out` (`DLE EOT 4` bits `0x60`).
 3. **`recover`**: sends ZPL `~JA~PS` (cancel all + resume pause) and verifies
    `~HS` transitions back to unpaused (`0`).
-4. **`interrupted`**: transmits a truncated ZPL job missing `^XZ`, disconnects,
+4. **`refused-check`**: verifies TCP connection refusal while VirtRig simulates
+   an offline outage (`set_refusing_connections(True)`), followed by clean
+   reconnection when brought back online.
+5. **`interrupted`**: transmits a truncated ZPL job missing `^XZ`, disconnects,
    and follows with a valid recovery label to verify VirtRig marks the first
    job `interrupted=True` and renders the recovery job cleanly.
 

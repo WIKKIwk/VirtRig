@@ -97,6 +97,7 @@ public final class ThermalPrintingClient {
         int tsplStatus = 0;
         int escStatus = 0;
         int escPaper = 0;
+        boolean refused = false;
 
         switch (mode) {
             case "normal" -> {
@@ -132,9 +133,13 @@ public final class ThermalPrintingClient {
                 String tspl =
                     "SIZE 100 mm,150 mm\r\nGAP 3 mm,0 mm\r\nDIRECTION 1,0\r\nCLS\r\n" +
                     "BOX 20,20,780,1180,4\r\n" +
+                    "CIRCLE 640,40,96,6\r\n" +
+                    "ELLIPSE 40,760,220,90,6\r\n" +
+                    "DIAGONAL 40,880,740,940,4\r\n" +
                     "TEXT 40,40,\"4\",0,1,1,\"SHIP " + lotId + "\"\r\n" +
                     "BARCODE 60,200,\"128\",120,1,0,3,3,\"SHIP-" + lotId + "\"\r\n" +
-                    "QRCODE 260,440,M,6,A,0,\"https://virtrig.invalid/tspl/" + lotId + "\"\r\n" +
+                    "QRCODE 80,440,M,6,A,0,\"https://virtrig.invalid/tspl/" + lotId + "\"\r\n" +
+                    "DMATRIX 460,440,220,220,x6,r0,\"DM-" + lotId + "\"\r\n" +
                     "PRINT 1,1\r\n";
                 tcpRoundTrip(tsplPort, tspl.getBytes(StandardCharsets.US_ASCII), 0);
 
@@ -168,6 +173,14 @@ public final class ThermalPrintingClient {
                     throw new IllegalStateException("ZPL still paused after ~PS");
                 }
             }
+            case "refused-check" -> {
+                try {
+                    tcpRoundTrip(zplPort, "~HS".getBytes(StandardCharsets.US_ASCII), 60);
+                    throw new IllegalStateException("Expected connection refusal while printer offline");
+                } catch (java.io.IOException expected) {
+                    refused = true;
+                }
+            }
             case "interrupted" -> {
                 tcpRoundTrip(zplPort, "^XA^FO10,10^A0N,20,20^FDTRUNCATED".getBytes(StandardCharsets.US_ASCII), 0);
                 Thread.sleep(50);
@@ -179,9 +192,10 @@ public final class ThermalPrintingClient {
 
         System.out.printf(
             "{\"language\":\"java\",\"mode\":\"%s\",\"lot_id\":\"%s\",\"zpl_hi\":\"%s\"," +
-            "\"zpl_paper_out\":\"%s\",\"zpl_paused\":\"%s\",\"tspl_status\":%d,\"esc_status\":%d,\"esc_paper\":%d}%n",
+            "\"zpl_paper_out\":\"%s\",\"zpl_paused\":\"%s\",\"tspl_status\":%d," +
+            "\"esc_status\":%d,\"esc_paper\":%d,\"refused\":%b}%n",
             jsonEscape(mode), jsonEscape(lotId), jsonEscape(zplHi),
-            jsonEscape(zplPaperOut), jsonEscape(zplPaused), tsplStatus, escStatus, escPaper
+            jsonEscape(zplPaperOut), jsonEscape(zplPaused), tsplStatus, escStatus, escPaper, refused
         );
     }
 }
