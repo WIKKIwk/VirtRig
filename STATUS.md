@@ -2,11 +2,22 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-21
+> **Last updated:** 2026-12-22
 
 ---
 
 ## 1. Current state
+
+### Milestone 35 · Green macOS CI Restoration, Post-RC4 Audit Fixes, 1-Hour Mixed-Protocol Soak & `v0.7.0-rc.5` Qualification (On HOLD)
+
+- **Restored Fully Green macOS CI (`#50794364750` attempt 4 -> `16/16 SUCCESS`):** Confirmed prior `Test (macos-latest / Python 3.12)` cancellations were GitHub Actions hosted `macOS arm64` runner capacity exhaustion (`steps: 0`), not a code or workflow defect; attempt 4 acquired a runner and passed all `16/16` checks cleanly.
+- **Independent Post-RC4 Audit & Hardening (`7bfde5a`):** Found and fixed three real post-RC4 edge cases with regression tests (`tests/test_zpl_zb64_and_stored_graphics.py`): (1) concurrent `~DG` vs. `^XA...^XZ` race condition in `ZplPrinterAdapter` (now serialized under `_render_lock` with `ZplGraphicStore.revision` tracking), (2) multi-line wrapped MIME Base64 `~DG` `:Z64:`/`:B64:` framing truncation, and (3) truncated zlib stream (`not decomp.eof`) & case-insensitive `:z64:`/`:b64:` handling.
+- **RC4 vs. RC5 Benchmark & Genuine 1-Hour Mixed-Protocol Soak (`scripts/mixed_protocol_soak.py`, `docs/audits/MIXED_PROTOCOL_SOAK_REPORT_RC5.md`):**
+  - Apples-to-apples 20s A/B compare (`virtrig==0.7.0rc4` PyPI vs. `0.7.0rc5` candidate): aggregate throughput **`432.15 -> 464.65 ops/s`** (`+7.5%`), peak RSS **`79.61 -> 73.09 MB`** (`-6.52 MB`), `0` errors, `FD/task delta = 0`.
+  - Genuine 1-hour (`3,600.639 s`) mixed-protocol soak across ZPL II (`:Z64:`/`~DG`/`^XG`), TSPL2, ESC/POS, Modbus TCP, and Modbus RTU: **`1,508,509` total ops** (`418.96 ops/s`), **`0` errors**, **`23/23`** fault/recovery cycles (`media_out`/`cover_open`/`paused`/`buffer_full`) and cross-device isolation checks, flat steady-state RSS (`43.86 -> 66.69 peak -> 64.41 MB`), `avg CPU 49.01%`, **`FD delta = 0`**, **`task delta = 0`**.
+- **`v0.7.0-rc.5` Qualification (`docs/audits/RELEASE_VERIFICATION_V0_7_0_RC5.md`, `docs/releases/v0.7.0-rc.5.md` — NOT tagged/published):**
+  - Built `0.7.0rc5` wheel (`233,729 B`) & sdist (`1,283,483 B`), passed `6/6` clean installs & upgrades (`core`, `[printing]`, `[printing-ipp]`, `[printing,printing-ipp]`, `0.6.0`/`0.7.0rc4 -> 0.7.0rc5`), `5/5` industrial apps (`12/12`), `3/3` live printing clients, **`479 passed, 5 skipped`**, Ruff, strict Mypy (`144` files), license audit (`0` failures), and strict docs (`76` pages, `4579` links).
+  - **External Security Blocker Detected (`HOLD`):** Live OSV audit (`scripts/audit_security.py`, unweakened) caught freshly published **`GHSA-rr9w-vmjp-9cg9` (`CVE-2026-137940`, `2026-12-22T00:26:04Z`, `MODERATE`)** affecting `pillow <= 13.0.0` (`PIL.ImageMath` unused in VirtRig; core `virtrig` unaffected; upstream fixed in `python-pillow/Pillow#10641`, awaiting PyPI release `> 13.0.0`). Both **`v0.7.0-rc.5`** and **stable `v0.7.0`** remain on **HOLD** until a patched Pillow wheel is published or the maintainer authorizes a scoped waiver.
 
 ### Milestone 34 · PR `#25` Integration, ZPL `:Z64:`/`:B64:` & `~DG`/`^XG` Graphics, and Protocol Status/Fault Simulation (`main`, post-`v0.7.0-rc.4`)
 

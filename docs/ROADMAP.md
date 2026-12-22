@@ -299,8 +299,15 @@
 - [x] Implemented official Zebra ZPL II `:Z64:`/`:B64:` decoding (CRC-16-CCITT + bounded streaming zlib), RAM-only bounded `ZplGraphicStore` (`~DG`/`^XG` with `mx`/`my` `1..10`, cross-connection persistence, deterministic cleanup), and live protocol status/fault-recovery handling across ZPL (`~HS`/`~HI`/`~PP`/`~PS`/`~JA`), TSPL (`<ESC>!?`), and ESC/POS (`DLE ENQ 1/2`) (`a631f09`, `tests/test_zpl_zb64_and_stored_graphics.py`, `tests/test_printing_status_and_workloads.py`).
 - [x] Verified identical before/after performance benchmarks (`FD delta = 0`, `task delta = 0`), fresh wheel/sdist build, `477 passed, 5 skipped`, `5/5` unmodified industrial app suites, `3/3` live independent printing clients, `0` OSV advisories, and updated [Stable `v0.7.0` Release Readiness Assessment](audits/STABLE_V0_7_0_READINESS.md).
 
-## 33. Next recommended steps
+## 33. Milestone 35 · Green macOS CI, Post-RC4 Audit, 1-Hour Mixed-Protocol Soak & `v0.7.0-rc.5` Qualification (Completed — Release On HOLD)
 
-- [ ] **Collect `v0.7.0-rc.4` Public Feedback & Approve Next Release (`v0.7.0-rc.5` or Stable `v0.7.0`):** Decide whether to soak post-RC4 features (`PR #25`, `^GFA` RLE, `:Z64:`/`:B64:`, `~DG`/`^XG`, live status queries) in `v0.7.0-rc.5` or cut stable `v0.7.0` upon maintainer authorization.
+- [x] Restored fully green `16/16` macOS CI on [`#50794364750`](https://github.com/WIKKIwk/VirtRig/actions/runs/50794364750) (attempt 4), confirming attempts 1–3 were GitHub hosted `macOS arm64` runner capacity cancellations (`steps: 0`).
+- [x] Fixed three post-RC4 audit findings (`7bfde5a`): `ZplPrinterAdapter` concurrent `~DG` vs. render race (`_render_lock` + `ZplGraphicStore.revision`), multi-line wrapped MIME Base64 `~DG` framing, and truncated zlib (`not decomp.eof`) / lowercase `:z64:` handling.
+- [x] Built reproducible [`scripts/mixed_protocol_soak.py`](../scripts/mixed_protocol_soak.py), verified RC4 vs. RC5 throughput gain (`432.15 -> 464.65 ops/s`, `-6.52 MB` peak RSS), and completed a genuine 1-hour (`3,600.639 s`) mixed-protocol soak (`1,508,509` ops, `0` errors, `23/23` fault/recovery & isolation cycles, `FD/task delta = 0`).
+- [x] Prepared and qualified `0.7.0rc5` (`479 passed, 5 skipped`, `6/6` clean installs/upgrades, `5/5` industrial apps, `3/3` printing clients); caught freshly disclosed upstream **`GHSA-rr9w-vmjp-9cg9` (`CVE-2026-137940`)** on optional `pillow==13.0.0` via unweakened `scripts/audit_security.py` and placed both `v0.7.0-rc.5` and stable `v0.7.0` on **HOLD** (`docs/audits/RELEASE_VERIFICATION_V0_7_0_RC5.md`).
+
+## 34. Next recommended steps
+
+- [ ] **Resolve Upstream Pillow `GHSA-rr9w-vmjp-9cg9` Blocker:** Update `pillow` in `uv.lock` as soon as upstream publishes a patched PyPI release (`> 13.0.0` containing `python-pillow/Pillow#10641`), confirm `16/16` CI including `Dependency & License Audit`, and request maintainer approval for `v0.7.0-rc.5` / stable `v0.7.0`.
 - [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
 - [ ] **Register Google Search Console Property:** Follow `docs/audits/SEARCH_DISCOVERABILITY_REPORT.md` §4 to verify `https://wikkiwk.github.io/VirtRig/` via `docs/portal/google<token>.html` and submit `sitemap.xml`.
