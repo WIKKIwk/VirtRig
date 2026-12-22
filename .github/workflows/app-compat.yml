@@ -176,24 +176,26 @@ jobs:
           uv python install 3.12
           uv sync --locked --extra printing --python 3.12
 
+      - name: Set up Go 1.26.12 (pinned across Linux, macOS, and Windows)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.12"
+          cache: false
+
       - name: Inspect available Go, Java, and .NET toolchains
         shell: bash
         run: |
-          go version || echo "go: not installed"
-          java -version || echo "java: not installed"
-          javac -version || echo "javac: not installed"
-          dotnet --version || echo "dotnet: not installed"
+          go version
+          java -version
+          javac -version
+          dotnet --version
 
       - name: Run Go, Java, and C#/.NET thermal printing interoperability suite
         shell: bash
         run: |
           mkdir -p "${RUNNER_TEMP}/artifacts/cross_lang_printing_${{ matrix.os }}"
-          EXTRA_ARGS=()
-          if [ "${{ runner.os }}" != "macOS" ]; then
-            EXTRA_ARGS+=(--require-all)
-          fi
           uv run --no-sync python scripts/cross_lang_printing_interop.py \
-            "${EXTRA_ARGS[@]}" \
+            --require-all \
             --json-out "${RUNNER_TEMP}/artifacts/cross_lang_printing_${{ matrix.os }}/summary.json"
           echo "### Cross-Language Thermal Printing Summary (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
