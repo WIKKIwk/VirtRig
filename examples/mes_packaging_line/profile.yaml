@@ -1,0 +1,115 @@
+# Synthetic 7-device ERP/MES industrial packaging & dispatch line.
+# Combines MT-SICS scale, Modbus TCP PLC & energy meter, Modbus RTU-over-TCP
+# temperature controller, and ZPL II / TSPL2 / ESC/POS virtual printers.
+# Run locally (requires virtrig[printing]):
+#   uv run --extra printing python examples/mes_packaging_line/line_controller.py
+seed: 42
+devices:
+  - id: weigh-scale
+    protocol: mt_sics
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9201
+    protocol_options:
+      initial_gross_weight: 12.500
+      unit: kg
+      precision: 3
+      max_capacity: 50.0
+      initial_stable: true
+
+  - id: conveyor-plc
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5201
+    protocol_options:
+      unit_ids: [1]
+      coils:
+        0: false  # conveyor run command
+        1: false  # line fault alarm
+      holding_registers:
+        0: 0      # completed batch counter
+        1: 12500  # target package weight (grams)
+
+  - id: line-energy-meter
+    protocol: modbus_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5202
+    protocol_options:
+      unit_ids: [1]
+      typed_input_registers:
+        - address: 0
+          data_type: float32
+          value: 230.0
+          order: ABCD
+        - address: 2
+          data_type: float32
+          value: 5.0
+          order: CDAB
+        - address: 4
+          data_type: float32
+          value: 50.0
+          order: ABCD
+      typed_holding_registers:
+        - address: 10
+          data_type: float32
+          value: 920.0
+          order: CDAB
+          read_only: true
+        - address: 100
+          data_type: float32
+          value: 1.0
+          order: ABCD
+      read_only_holding_registers: [100, 101]
+
+  - id: sealer-temp-ctrl
+    protocol: modbus_rtu
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 5203
+    protocol_options:
+      unit_ids: [1]
+      typed_holding_registers:
+        - address: 10
+          data_type: float32
+          value: 23.4
+          order: CDAB
+          read_only: true
+
+  - id: product-labeler
+    protocol: zpl_printer
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9210
+    protocol_options:
+      media_preset: 50x70
+      dpmm: 8.0
+      include_pdf: true
+
+  - id: shipping-labeler
+    protocol: tspl_printer
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9211
+    protocol_options:
+      media_preset: 100x150
+      dpmm: 8.0
+      include_pdf: true
+
+  - id: packing-receipt
+    protocol: escpos_printer
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9212
+    protocol_options:
+      media_preset: receipt_80mm
+      dpi: 203
+      include_pdf: true
