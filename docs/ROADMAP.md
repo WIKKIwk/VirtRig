@@ -306,7 +306,13 @@
 - [x] Built reproducible [`scripts/mixed_protocol_soak.py`](../scripts/mixed_protocol_soak.py), verified RC4 vs. RC5 throughput gain (`432.15 -> 464.65 ops/s`, `-6.52 MB` peak RSS), and completed a genuine 1-hour (`3,600.639 s`) mixed-protocol soak (`1,508,509` ops, `0` errors, `23/23` fault/recovery & isolation cycles, `FD/task delta = 0`).
 - [x] Prepared and qualified `0.7.0rc5` (`479 passed, 5 skipped`, `6/6` clean installs/upgrades, `5/5` industrial apps, `3/3` printing clients); caught freshly disclosed upstream **`GHSA-rr9w-vmjp-9cg9` (`CVE-2026-137940`)** on optional `pillow==13.0.0` via unweakened `scripts/audit_security.py` and placed both `v0.7.0-rc.5` and stable `v0.7.0` on **HOLD** (`docs/audits/RELEASE_VERIFICATION_V0_7_0_RC5.md`).
 
-## 34. Next recommended steps
+## 34. Milestone 36 · RC4 `CVE-2026-137940` Security Audit, Pillow Hardening & 7-Device MES Packaging Line (Completed — RC5 On HOLD)
+
+- [x] Completed empirical static & dynamic security impact audit of `CVE-2026-137940` (`GHSA-rr9w-vmjp-9cg9`) against published PyPI `virtrig==0.7.0rc4` (`docs/audits/SECURITY_ASSESSMENT_RC4_CVE_2026_137940.md`), confirming `0%` core exposure, `0` transitive references to `PIL.ImageMath` across all optional dependencies, and preparing draft user mitigation guidance for maintainer approval.
+- [x] Enforced strict `formats=["PNG"]`/`["JPEG"]` Pillow decoder allowlists (`8e3cfa2`) eliminating MIME-spoofed TIFF decoding across `document_renderer.py`, `barcodes.py`, and `testing.py`, and mapped ZPL `~HS` `OFFLINE` and `PAPER_JAM`/`MARK_SENSOR_ERROR` flags.
+- [x] Built runnable 7-device ERP/MES packaging & dispatch line example (`5e85bce`, `examples/mes_packaging_line/`, `tests/test_mes_packaging_line.py`) exercising deterministic jitter, partial responses, disconnect/offline/online recovery, multi-label copies, and cross-device isolation (`483 passed, 5 skipped`, `5/5` industrial apps, `3/3` printing clients, `0` FD/task leaks).
+
+## 35. Next recommended steps
 
 - [ ] **Resolve Upstream Pillow `GHSA-rr9w-vmjp-9cg9` Blocker:** Update `pillow` in `uv.lock` as soon as upstream publishes a patched PyPI release (`> 13.0.0` containing `python-pillow/Pillow#10641`), confirm `16/16` CI including `Dependency & License Audit`, and request maintainer approval for `v0.7.0-rc.5` / stable `v0.7.0`.
 - [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.

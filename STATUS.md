@@ -8,6 +8,15 @@
 
 ## 1. Current state
 
+### Milestone 36 · RC4 `CVE-2026-137940` Security Audit, Pillow Decoder Hardening & 7-Device MES Packaging Line (`main`, RC5 On HOLD)
+
+- **Formal `v0.7.0-rc.4` `CVE-2026-137940` (`GHSA-rr9w-vmjp-9cg9`) Security Impact Assessment ([`SECURITY_ASSESSMENT_RC4_CVE_2026_137940.md`](docs/audits/SECURITY_ASSESSMENT_RC4_CVE_2026_137940.md)):**
+  - Verified directly against published PyPI `virtrig==0.7.0rc4`: core installs do **not** pull Pillow (`PIL_INSTALLED: False`, `0%` exposure); optional `virtrig[printing]` / `virtrig[printing-ipp]` resolve `pillow==13.0.0` (affected range `0..13.0.0`; upstream fix `python-pillow/Pillow#10641` awaiting PyPI release `> 13.0.0`).
+  - Static transitive scan across `virtrig`, `python-barcode`, `segno`, `pypdfium2`, and `PIL` plus dynamic crafted mode-`I` (`INT32_MIN`) TIFF proof confirmed **`PIL.ImageMath` and `PIL._imagingmath` are NEVER imported or reachable** from any VirtRig code path. Draft user mitigation note prepared for maintainer review (not published without approval; RC4 untouched; RC5 & stable `v0.7.0` remain on **HOLD**).
+- **Defense-in-Depth Pillow Format Allowlisting & ZPL Status Hardening (`8e3cfa2`):** Enforced explicit `formats=["PNG"]` / `formats=["JPEG"]` on all `PIL.Image.open(...)` call sites (`document_renderer.py`, `barcodes.py`, `testing.py`) blocking MIME-spoofed TIFF/non-PNG/JPEG decoders, and mapped ZPL `~HS` `OFFLINE` (`c=1`) and `PAPER_JAM`/`MARK_SENSOR_ERROR` (`b=1`).
+- **Runnable 7-Device MES/ERP Packaging & Dispatch Line (`5e85bce`, `examples/mes_packaging_line/`, `tests/test_mes_packaging_line.py`):** Combines `mt_sics` scale, `modbus_tcp` PLC & PR `#25` energy meter, `modbus_rtu` PR `#36` temperature controller, `zpl_printer` (`:Z64:`/`~DG`/`^XG`), `tspl_printer` (`<ESC>!?`), and `escpos_printer` (`DLE EOT`) with deterministic seeded jitter, partial-response, disconnect, offline/online (`connection_refused`), interrupted-job recovery, and cross-device isolation tests (`483 passed, 5 skipped`, `5/5` industrial apps, `3/3` printing clients, `0` FD/task leaks).
+- **macOS CI Root Cause Verified:** Confirmed `#50973233295` cancelled macOS jobs all failed with `steps: 0` due to GitHub Actions hosted `macOS arm64` runner capacity exhaustion (same root cause as `#50794364750` attempts 1–3 which passed `16/16` on attempt 4); zero workflow or code defects.
+
 ### Milestone 35 · Green macOS CI Restoration, Post-RC4 Audit Fixes, 1-Hour Mixed-Protocol Soak & `v0.7.0-rc.5` Qualification (On HOLD)
 
 - **Restored Fully Green macOS CI (`#50794364750` attempt 4 -> `16/16 SUCCESS`):** Confirmed prior `Test (macos-latest / Python 3.12)` cancellations were GitHub Actions hosted `macOS arm64` runner capacity exhaustion (`steps: 0`), not a code or workflow defect; attempt 4 acquired a runner and passed all `16/16` checks cleanly.
