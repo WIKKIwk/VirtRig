@@ -801,9 +801,39 @@ def test_cups_ippeveprinter_mid_processing_cancel_busy_and_disconnect_recovery(
         )
         assert r_cancel.returncode == 0, r_cancel.stdout + r_cancel.stderr
 
-        # 2) Clear delay, inject abrupt TCP disconnect, verify clean subsequent Print-Job
+        # 2) Clear delay and poll printer-state until idle (avoid fixed sleep across CUPS versions)
         printer.set_processing_delay(0.0)
-        time.sleep(0.3)
+        t_idle = tmp_path / "idle.test"
+        t_idle.write_text(
+            """{
+    NAME "Check Printer Idle"
+    OPERATION Get-Printer-Attributes
+    GROUP operation-attributes-tag
+    ATTR charset attributes-charset utf-8
+    ATTR naturalLanguage attributes-natural-language en
+    ATTR uri printer-uri $uri
+    STATUS successful-ok
+    EXPECT printer-state OF-TYPE enum WITH-VALUE 3
+}
+""",
+            encoding="utf-8",
+        )
+        idle_deadline = time.monotonic() + 8.0
+        while time.monotonic() < idle_deadline:
+            r_idle = subprocess.run(
+                [PROVIDER.ipptool_path, "-4", "-t", printer.uri, str(t_idle)],
+                capture_output=True,
+                text=True,
+                env=_NO_PROXY_ENV,
+                timeout=5.0,
+                check=False,
+            )
+            if r_idle.returncode == 0:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("CUPS ippeveprinter did not return to idle after Cancel-Job")
+
         with socket.create_connection(("127.0.0.1", printer.port), timeout=2.0) as s:
             s.sendall(
                 b"POST /ipp/print HTTP/1.1\r\nHost: localhost\r\n"

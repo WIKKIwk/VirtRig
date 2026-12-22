@@ -78,9 +78,15 @@ _HOOK_PYTHON_SCRIPT = r'''"""VirtRig ippeveprinter job ingestion hook (invoked p
 import contextlib
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
+
+def _handle_term(_signum: int, _frame: object) -> None:
+    raise SystemExit(143)
+
+signal.signal(signal.SIGTERM, _handle_term)
 
 def main() -> int:
     if len(sys.argv) < 2:
