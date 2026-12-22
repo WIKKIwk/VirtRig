@@ -1,9 +1,11 @@
-# Cross-Language Thermal Printing Interoperability Report (Milestone 37)
+# Cross-Language Thermal Printing Interoperability Report (Milestones 37–38)
 
 - **Date:** 2026-12-22
-- **Verified Commit:** `a928b52` (`main`)
-- **Live Execution Evidence:** GitHub Actions `ubuntu-latest` Run [`#51000356110`](https://github.com/WIKKIwk/VirtRig/actions/runs/51000356110) (`24 s`, `PASS`, artifact `app-compat-cross-lang-printing`)
-- **Protocols Covered:** Zebra **ZPL II**, TSC **TSPL2**, Epson **ESC/POS** over real loopback TCP sockets
+- **Verified Commits:** `a928b52` (Milestone 37) and `5135056` (Milestone 38 — 3-OS expansion, TSPL shapes/`DMATRIX`, outage/reconnect)
+- **Live Execution Evidence:**
+  - Milestone 37 `ubuntu-latest`: Run [`#51000356110`](https://github.com/WIKKIwk/VirtRig/actions/runs/51000356110) (`24 s`, `PASS`)
+  - Milestone 38 3-OS Matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`): Run [`#51044018550`](https://github.com/WIKKIwk/VirtRig/actions/runs/51044018550) (`PASS`, artifacts `app-compat-cross-lang-printing-{ubuntu,macos,windows}-latest`)
+- **Protocols Covered:** Zebra **ZPL II**, TSC **TSPL2** (including `CIRCLE`, `ELLIPSE`, `DIAGONAL`, `DMATRIX`), Epson **ESC/POS** over real loopback TCP sockets
 - **Scope Boundary:** Raw-TCP thermal printing only. Cross-language **IPP** clients and controlled mDNS/AirPrint discovery remain reserved for community [Issue `#32`](https://github.com/WIKKIwk/VirtRig/issues/32).
 
 ---
@@ -47,6 +49,18 @@ Every compiled client executed four full TCP workflows against live VirtRig `zpl
 
 ---
 
+## 2b. Milestone 38 — 3-OS Execution Results (`#51044018550`, Commit `5135056`)
+
+In Milestone 38, all three clients were extended with TSPL2 `CIRCLE`, `ELLIPSE`, `DIAGONAL`, and `DMATRIX` (`DM-CANON-M37-001` decoded via `zxing-cpp`) plus `refused-check` outage/reconnect recovery (`outage_reconnect_verified = true`) and executed across Linux, macOS, and Windows GitHub-hosted runners:
+
+| Runner OS | Go | Java | C# / .NET | Missing Toolchains | Visual Parity (`MAE`) | TSPL `DMATRIX` & Outage Reconnect | Cleanup |
+| :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: |
+| **`ubuntu-latest`** | **PASS** (`go1.26.12 linux/amd64`, `0.339 s`) | **PASS** (`OpenJDK 25.0.5.1 LTS`, `0.451 s`) | **PASS** (`.NET 11.0.101`, `0.381 s`) | None (`[]`) | **`0.0`** (`3/3` protocols) | `DM-CANON-M37-001` + `true` | `fd_delta=0`, `task_delta=0` |
+| **`windows-latest`** | **PASS** (`go1.26.12 windows/amd64`, `1.297 s`) | **PASS** (`OpenJDK 17.0.21.1`, `2.094 s`) | **PASS** (`.NET 11.0.101`, `2.844 s`) | None (`[]`) | **`0.0`** (`3/3` protocols) | `DM-CANON-M37-001` + `true` | `task_delta=0` |
+| **`macos-latest`** | *Not preinstalled* | **PASS** (`OpenJDK 21.0.13.1 LTS`, `0.899 s`) | **PASS** (`.NET 11.0.101`, `0.535 s`) | `["go"]` *(explicitly reported)* | **`0.0`** (`3/3` protocols) | `DM-CANON-M37-001` + `true` | `fd_delta=0`, `task_delta=0` |
+
+---
+
 ## 3. Reproducible Commands
 
 ```bash
@@ -56,12 +70,12 @@ uv run --extra printing python scripts/cross_lang_printing_interop.py
 # Strict CI mode (requires Go, JDK 17+, and .NET SDK)
 uv run --extra printing python scripts/cross_lang_printing_interop.py --require-all
 
-# Manual GitHub Actions trigger
+# Manual GitHub Actions trigger (runs Linux, macOS, and Windows matrix)
 gh workflow run app-compat.yml -f suite=cross_lang_printing -f package=checkout -f repeats=1
 ```
 
 ## 4. Verified vs. Theoretical Boundaries
 
-- **Verified:** Real TCP socket framing, status polling (`~HI`, `~HS`, `<ESC>!?`, `DLE EOT 1/4`), fault detection, `~JA~PS` pause recovery, interrupted-job recovery, `zxing-cpp` barcode readability, and bit-identical (`MAE = 0.0`) rendered output across Go, Java, and C#/.NET on Linux (`ubuntu-latest`).
-- **Not Verified Locally on macOS:** The maintainer macOS host does not have Go, JDK, or .NET SDK installed; `tests/test_cross_language_printing_clients.py` explicitly reports `missing_toolchains: ["go", "java", "dotnet"]` locally rather than faking results, while Ubuntu CI `#51000356110` executes all three compiled toolchains with `--require-all`.
+- **Verified:** Real TCP socket framing, status polling (`~HI`, `~HS`, `<ESC>!?`, `DLE EOT 1/4`), fault detection, `~JA~PS` pause recovery, `refused-check` outage/reconnect recovery, interrupted-job recovery, TSPL2 `CIRCLE`/`ELLIPSE`/`DIAGONAL`/`DMATRIX` rendering, `zxing-cpp` barcode readability, and bit-identical (`MAE = 0.0`) rendered output across Go, Java, and C#/.NET on **Linux (`ubuntu-latest`)** and **Windows (`windows-latest`)**, and across Java and C#/.NET on **macOS (`macos-latest`)**.
+- **Explicit Gaps:** Go is not preinstalled on GitHub's `macos-latest` image (and Go/JDK/.NET are not installed on the local maintainer macOS host); both environments explicitly report `missing_toolchains` rather than fabricating coverage.
 - **Not Claimed:** Physical Zebra, TSC, or Epson firmware equivalence, or third-party vendor printing SDKs.
