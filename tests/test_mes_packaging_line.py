@@ -271,3 +271,82 @@ async def test_mes_line_fault_injection_offline_online_and_device_isolation() ->
     assert len(asyncio.all_tasks()) == tasks_before
     if fds_before >= 0:
         assert proc.num_fds() <= fds_before + 1
+
+
+@requires_printing
+@requires_ipp_render
+async def test_mes_packaging_line_optional_ipp_manifest_workflow() -> None:
+    """Optional multi-document IPP dispatch manifest works alongside the unchanged 7-device line."""
+    from examples.mes_packaging_line.line_controller import (
+        LineEndpoints,
+        run_packaging_cycle,
+        submit_ipp_dispatch_manifest,
+    )
+
+    from virtrig.printing import (
+        IppJobState,
+        IppServerConfig,
+        PrintAssertions,
+        SyntheticPdfPage,
+        VirtualIppServer,
+        build_synthetic_pdf,
+    )
+
+    cfg = EngineConfig.from_file(MES_DIR / "profile.yaml")
+    async with SimulationHarness(cfg, ephemeral_ports=True) as harness:
+        endpoints = LineEndpoints(
+            weigh_scale=harness.get_address("weigh-scale"),
+            conveyor_plc=harness.get_address("conveyor-plc"),
+            energy_meter=harness.get_address("line-energy-meter"),
+            temp_controller=harness.get_address("sealer-temp-ctrl"),
+            product_labeler=harness.get_address("product-labeler"),
+            shipping_labeler=harness.get_address("shipping-labeler"),
+            packing_receipt=harness.get_address("packing-receipt"),
+        )
+        cycle = await run_packaging_cycle(endpoints, lot_id="LOT-M37-IPP", copies=1)
+
+    bol_pdf = build_synthetic_pdf(
+        [
+            SyntheticPdfPage(
+                width_mm=210.0,
+                height_mm=297.0,
+                title=f"MES BILL OF LADING {cycle.lot_id}",
+                lines=(f"Weight: {cycle.weight_kg:.3f} kg", f"Power: {cycle.power_w:.0f} W"),
+            )
+        ]
+    )
+    qa_pdf = build_synthetic_pdf(
+        [
+            SyntheticPdfPage(
+                width_mm=210.0,
+                height_mm=297.0,
+                title=f"MES QA CERTIFICATE {cycle.lot_id}",
+                lines=(f"Sealer Temp: {cycle.sealer_temp_c:.1f} C",),
+            )
+        ]
+    )
+    with VirtualIppServer(
+        IppServerConfig(
+            device_id="mes-dispatch-ipp",
+            printer_name="MES-Dispatch-IPP",
+            default_media="a4",
+            render_dpi=150,
+            isolate_render_process=False,
+        )
+    ) as ipp_srv:
+        ipp_res = await asyncio.to_thread(
+            submit_ipp_dispatch_manifest,
+            ipp_srv.uri,
+            cycle,
+            [("bill-of-lading.pdf", bol_pdf), ("qa-certificate.pdf", qa_pdf)],
+        )
+        assert ipp_res.job_state == int(IppJobState.COMPLETED)
+        assert ipp_res.documents_submitted == 2
+        assert ipp_res.impressions_completed == 2
+
+        assertions = PrintAssertions(ipp_srv.store, device_id="mes-dispatch-ipp")
+        job = assertions.wait_for_jobs(1, timeout=5.0)[0]
+        assertions.assert_complete(job)
+        assert job.page_count == 2
+        assertions.assert_text_present(job, "MES BILL OF LADING LOT-M37-IPP", page_index=0)
+        assertions.assert_text_present(job, "MES QA CERTIFICATE LOT-M37-IPP", page_index=1)

@@ -20,6 +20,10 @@ uv run --extra printing python examples/mes_packaging_line/line_controller.py
 
 # Export rendered PNG + PDF previews to a directory
 uv run --extra printing python examples/mes_packaging_line/line_controller.py --out /tmp/mes_line_out
+
+# Optional 8th-device RFC 8011 multi-document IPP A4 dispatch manifest workflow
+# (requires virtrig[printing,printing-ipp]; keeps profile.yaml unchanged)
+uv run --extra printing --extra printing-ipp python examples/mes_packaging_line/line_controller.py --with-ipp --out /tmp/mes_line_out
 ```
 
 ## Validate YAML Profile

@@ -101,9 +101,18 @@ def main() -> int:
 
     job_id = os.environ.get("IPP_JOB_ID", str(int(time.time() * 1000)))
     file_size = spool_file.stat().st_size if spool_file.exists() else 0
+    delay_s = (
+        float(fault_info.get("processing_delay_seconds", 0.0))
+        if isinstance(fault_info, dict)
+        else 0.0
+    )
+    if delay_s > 0.0:
+        time.sleep(min(delay_s, 10.0))
 
     envelope = {
         "ipp_job_id": job_id,
+        "document_number": os.environ.get("IPP_DOCUMENT_NUMBER", "1"),
+        "document_name": os.environ.get("IPP_DOCUMENT_NAME", ""),
         "job_name": os.environ.get("IPP_JOB_NAME", "Untitled"),
         "content_type": (
             os.environ.get("CONTENT_TYPE")
@@ -130,7 +139,7 @@ def main() -> int:
     tmp_path.write_text(json.dumps(envelope), encoding="utf-8")
     os.replace(tmp_path, final_path)
 
-    if fault_info is not None:
+    if fault_info is not None and fault_info.get("status"):
         reason = str(fault_info.get("reason", "other-warning"))
         status_name = str(fault_info.get("status", "fault"))
         sys.stderr.write(f"STATE: +{reason}\n")
@@ -731,6 +740,28 @@ class VirtualIppPrinter:
                     encoding="utf-8",
                 )
 
+    def set_processing_delay(self, seconds: float) -> None:
+        """Configure an optional hook delay (0..10 s) for mid-processing cancel/busy tests."""
+        if seconds < 0.0 or seconds > 10.0:
+            raise ValueError("processing_delay_seconds must be within [0.0, 10.0]")
+        with self._lifecycle_lock:
+            if self._fault_file is None:
+                return
+            payload: dict[str, object] = {}
+            if self._fault_file.exists():
+                with contextlib.suppress(OSError, ValueError):
+                    existing = json.loads(self._fault_file.read_text(encoding="utf-8"))
+                    if isinstance(existing, dict):
+                        payload.update(existing)
+            if seconds > 0.0:
+                payload["processing_delay_seconds"] = float(seconds)
+            else:
+                payload.pop("processing_delay_seconds", None)
+            if payload:
+                self._fault_file.write_text(json.dumps(payload), encoding="utf-8")
+            else:
+                self._fault_file.unlink(missing_ok=True)
+
     def _ingest_loop(self) -> None:
         try:
             while not self._stop_event.is_set():
@@ -757,7 +788,14 @@ class VirtualIppPrinter:
     def _process_envelope(self, envelope: dict[str, object]) -> None:
         with self._lock:
             self._job_seq += 1
-            job_id = f"{self.config.device_id}-ipp-{envelope.get('ipp_job_id', self._job_seq)}"
+            raw_ipp_id = envelope.get("ipp_job_id", self._job_seq)
+            doc_num = str(envelope.get("document_number", "1")).strip() or "1"
+            base_id = f"{self.config.device_id}-ipp-{raw_ipp_id}"
+            job_id = (
+                f"{base_id}-d{doc_num}"
+                if doc_num != "1" or self.store.get(base_id) is not None
+                else base_id
+            )
             self.state.jobs_received += 1
 
         spool_raw = str(envelope.get("spool_file", ""))
@@ -817,7 +855,7 @@ class VirtualIppPrinter:
                         )
                     ],
                 )
-            elif isinstance(fault_info, dict):
+            elif isinstance(fault_info, dict) and fault_info.get("status"):
                 raw_bytes = spool_path.read_bytes() if spool_path.exists() else b""
                 fault_status_str = str(fault_info.get("status", "offline"))
                 try:

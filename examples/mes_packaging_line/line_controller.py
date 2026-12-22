@@ -239,7 +239,209 @@ async def run_packaging_cycle(
     )
 
 
-async def _run_demo(output_dir: Path | None) -> int:
+@dataclass(frozen=True)
+class IppManifestResult:
+    ipp_job_id: int
+    job_state: int
+    documents_submitted: int
+    impressions_completed: int
+
+
+def _ipp_pack_attr(buf: bytearray, tag: int, name: str, value: int | bool | str) -> None:
+    nb = name.encode("utf-8")
+    if tag in (0x21, 0x23):
+        vb = struct.pack(">i", int(value))
+    elif tag == 0x22:
+        vb = struct.pack(">B", 1 if value else 0)
+    else:
+        vb = str(value).encode("utf-8")
+    buf.append(tag)
+    buf.extend(struct.pack(">H", len(nb)))
+    buf.extend(nb)
+    buf.extend(struct.pack(">H", len(vb)))
+    buf.extend(vb)
+
+
+def _ipp_post(
+    host: str,
+    port: int,
+    op_id: int,
+    req_id: int,
+    op_attrs: list[tuple[int, str, int | bool | str]],
+    *,
+    job_attrs: list[tuple[int, str, int | bool | str]] | None = None,
+    doc_bytes: bytes = b"",
+) -> tuple[int, dict[str, list[int | bool | str | bytes]]]:
+    import http.client
+
+    buf = bytearray(struct.pack(">BBHI", 2, 0, op_id, req_id))
+    buf.append(0x01)
+    for tag, name, attr_val in op_attrs:
+        _ipp_pack_attr(buf, tag, name, attr_val)
+    if job_attrs:
+        buf.append(0x02)
+        for tag, name, attr_val in job_attrs:
+            _ipp_pack_attr(buf, tag, name, attr_val)
+    buf.append(0x03)
+    if doc_bytes:
+        buf.extend(doc_bytes)
+
+    conn = http.client.HTTPConnection(host, port, timeout=10.0)
+    try:
+        conn.request(
+            "POST", "/ipp/print", body=bytes(buf), headers={"Content-Type": "application/ipp"}
+        )
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise RuntimeError(f"Unexpected HTTP status from IPP printer: {resp.status}")
+    finally:
+        conn.close()
+
+    _maj, _min, status_code, _rid = struct.unpack_from(">BBHI", body, 0)
+    pos = 8
+    attrs: dict[str, list[int | bool | str | bytes]] = {}
+    last_name: str | None = None
+    while pos < len(body):
+        tag = body[pos]
+        pos += 1
+        if tag == 0x03:
+            break
+        if tag < 0x10:
+            last_name = None
+            continue
+        nlen = struct.unpack_from(">H", body, pos)[0]
+        pos += 2
+        name = body[pos : pos + nlen].decode("utf-8", errors="replace")
+        pos += nlen
+        vlen = struct.unpack_from(">H", body, pos)[0]
+        pos += 2
+        raw = body[pos : pos + vlen]
+        pos += vlen
+        eff = name or last_name
+        if name:
+            last_name = name
+        decoded_val: int | bool | str | bytes
+        if tag in (0x21, 0x23) and vlen == 4:
+            decoded_val = struct.unpack(">i", raw)[0]
+        elif tag == 0x22 and vlen == 1:
+            decoded_val = bool(raw[0])
+        elif 0x40 <= tag <= 0x4F:
+            decoded_val = raw.decode("utf-8", errors="replace")
+        else:
+            decoded_val = raw
+        if eff:
+            attrs.setdefault(eff, []).append(decoded_val)
+    return status_code, attrs
+
+
+def _attr_int(attrs: dict[str, list[int | bool | str | bytes]], key: str, default: int = 0) -> int:
+    vals = attrs.get(key)
+    if not vals:
+        return default
+    first = vals[0]
+    if isinstance(first, int):
+        return int(first)
+    return default
+
+
+def submit_ipp_dispatch_manifest(
+    ipp_uri: str,
+    cycle: PackagingCycleResult,
+    documents: list[tuple[str, bytes]],
+    *,
+    poll_timeout: float = 10.0,
+) -> IppManifestResult:
+    """Submit a multi-document A4 MES dispatch manifest over pure RFC 8010/8011 IPP."""
+    import time
+    from urllib.parse import urlparse
+
+    if not documents:
+        raise ValueError("documents must contain at least one (name, pdf_bytes) tuple")
+    parsed = urlparse(ipp_uri)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 631
+
+    # 1. Create-Job (0x0005)
+    st, attrs = _ipp_post(
+        host,
+        port,
+        0x0005,
+        1,
+        [
+            (0x47, "attributes-charset", "utf-8"),
+            (0x48, "attributes-natural-language", "en"),
+            (0x45, "printer-uri", ipp_uri),
+            (0x42, "requesting-user-name", "mes-controller"),
+            (0x42, "job-name", f"MES-Manifest-{cycle.lot_id}"),
+        ],
+        job_attrs=[
+            (0x44, "media", "iso_a4_210x297mm"),
+            (0x44, "print-color-mode", "color"),
+        ],
+    )
+    if st != 0x0000:
+        raise RuntimeError(f"IPP Create-Job failed with status 0x{st:04x}")
+    job_id = _attr_int(attrs, "job-id")
+
+    # 2. Send-Document (0x0006) for each document (last-document=false until final doc)
+    for idx, (doc_name, pdf_bytes) in enumerate(documents, start=1):
+        is_last = idx == len(documents)
+        st, _ = _ipp_post(
+            host,
+            port,
+            0x0006,
+            idx + 1,
+            [
+                (0x47, "attributes-charset", "utf-8"),
+                (0x48, "attributes-natural-language", "en"),
+                (0x45, "printer-uri", ipp_uri),
+                (0x21, "job-id", job_id),
+                (0x42, "requesting-user-name", "mes-controller"),
+                (0x42, "document-name", doc_name),
+                (0x49, "document-format", "application/pdf"),
+                (0x22, "last-document", is_last),
+            ],
+            doc_bytes=pdf_bytes,
+        )
+        if st != 0x0000:
+            raise RuntimeError(f"IPP Send-Document #{idx} failed with status 0x{st:04x}")
+
+    # 3. Poll Get-Job-Attributes (0x0009) until completed (9)
+    deadline = time.monotonic() + poll_timeout
+    final_state = 0
+    impressions = 0
+    while time.monotonic() < deadline:
+        st, jattrs = _ipp_post(
+            host,
+            port,
+            0x0009,
+            100,
+            [
+                (0x47, "attributes-charset", "utf-8"),
+                (0x48, "attributes-natural-language", "en"),
+                (0x45, "printer-uri", ipp_uri),
+                (0x21, "job-id", job_id),
+                (0x42, "requesting-user-name", "mes-controller"),
+            ],
+        )
+        if st != 0x0000:
+            raise RuntimeError(f"IPP Get-Job-Attributes failed with status 0x{st:04x}")
+        final_state = _attr_int(jattrs, "job-state")
+        impressions = _attr_int(jattrs, "job-impressions-completed")
+        if final_state in (7, 8, 9):
+            break
+        time.sleep(0.03)
+
+    return IppManifestResult(
+        ipp_job_id=job_id,
+        job_state=final_state,
+        documents_submitted=len(documents),
+        impressions_completed=impressions,
+    )
+
+
+async def _run_demo(output_dir: Path | None, *, with_ipp: bool = False) -> int:
     from virtrig.config import EngineConfig
     from virtrig.printing import decode_barcodes_from_png, get_printer_store
     from virtrig.testing import SimulationHarness
@@ -270,14 +472,73 @@ async def _run_demo(output_dir: Path | None) -> int:
             print(f"  {dev_id}: {job.completeness.value} | barcodes={decoded}")
             if output_dir is not None:
                 store.export_job(job.job_id, output_dir / dev_id, formats=("png", "pdf"))
+
+        if with_ipp:
+            from virtrig.printing import (
+                IppServerConfig,
+                SyntheticPdfPage,
+                VirtualIppServer,
+                build_synthetic_pdf,
+            )
+
+            bol_pdf = build_synthetic_pdf(
+                [
+                    SyntheticPdfPage(
+                        width_mm=210.0,
+                        height_mm=297.0,
+                        title=f"MES BILL OF LADING {res.lot_id}",
+                        lines=(
+                            f"Gross Weight: {res.weight_kg:.3f} kg",
+                            f"Sealer Temp: {res.sealer_temp_c:.1f} C",
+                            f"Line Power: {res.power_w:.0f} W",
+                            f"PLC Batch#: {res.plc_batch_count}",
+                        ),
+                    )
+                ]
+            )
+            qa_pdf = build_synthetic_pdf(
+                [
+                    SyntheticPdfPage(
+                        width_mm=210.0,
+                        height_mm=297.0,
+                        title=f"MES QA RELEASE CERTIFICATE {res.lot_id}",
+                        lines=("Thermal Label Check: PASSED", "Synthetic Dispatch Release"),
+                    )
+                ]
+            )
+            with VirtualIppServer(
+                IppServerConfig(
+                    device_id="dispatch-ipp-printer",
+                    printer_name="MES-Dispatch-IPP",
+                    default_media="a4",
+                    render_dpi=150,
+                )
+            ) as ipp_srv:
+                ipp_res = await asyncio.to_thread(
+                    submit_ipp_dispatch_manifest,
+                    ipp_srv.uri,
+                    res,
+                    [("bill-of-lading.pdf", bol_pdf), ("qa-certificate.pdf", qa_pdf)],
+                )
+                print(f"  dispatch-ipp-printer: {ipp_res}")
+                if output_dir is not None and ipp_srv.store.list_jobs():
+                    ipp_job = ipp_srv.store.list_jobs()[-1]
+                    ipp_srv.store.export_job(
+                        ipp_job.job_id, output_dir / "dispatch-ipp-printer", formats=("png",)
+                    )
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run VirtRig 7-device MES packaging line demo")
     parser.add_argument("--out", type=Path, default=None, help="Optional PNG/PDF export directory")
+    parser.add_argument(
+        "--with-ipp",
+        action="store_true",
+        help="Also run optional 8th-device multi-document A4 IPP dispatch manifest workflow",
+    )
     args = parser.parse_args()
-    return asyncio.run(_run_demo(args.out))
+    return asyncio.run(_run_demo(args.out, with_ipp=args.with_ipp))
 
 
 if __name__ == "__main__":
