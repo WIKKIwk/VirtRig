@@ -8,6 +8,19 @@
 
 ## 1. Current state
 
+### Milestone 37 · Controlled Performance Investigation, Advanced RFC 8011 IPP Simulation & Cross-Language Thermal Interop (`main`, RC5 On HOLD)
+
+- **Controlled M35 vs. M36 Performance Investigation ([`PERFORMANCE_INVESTIGATION_M35_M36_M37.md`](docs/audits/PERFORMANCE_INVESTIGATION_M35_M36_M37.md)):**
+  - Isolated worktree 10× alternating A/B trials (`7c49f10` vs. `42d8155`, `n=10` pairs = `20` trials) proved **no code regression**: M35 median `409.11 ops/s` (95% CI `[356.44, 427.04]`) vs. M36 median `401.43 ops/s` (95% CI `[340.97, 432.18]`, `-1.88%` with overlapping CIs; CPU cost `2.801` vs. `2.817 ms/op`). In controlled 60s sustained runs, M36 reached **`448.38 ops/s`** vs. M35 `392.93 ops/s` (`+14.1%`). The prior single-run 25% difference was normal macOS scheduling/thermal variance.
+  - M37 20s compare achieved **`502.19 ops/s`** (`0` errors), and the genuine **1-hour (`3,600.663 s`) mixed-protocol soak** completed **`1,510,703` ops** (`419.56 ops/s`, `0` errors, `23/23` fault/isolation cycles, flat steady-state RSS `62.00–63.55 MB`, `fd_delta = 0`, `task_delta = 0`).
+- **Advanced RFC 8010/8011 IPP Simulation & Optional MES IPP Workflow (`891ad5c`, `a5a9bba`, `src/virtrig/printing/ipp_server.py`, `tests/test_ipp_advanced.py`):**
+  - Added cross-platform loopback `VirtualIppServer` (zero new dependencies) supporting multi-document jobs (`Create-Job` + multiple `Send-Document` + `Close-Job`), concurrent bounded queues (`server-error-busy`), immediate `Get-Printer-Attributes` fault states (`media-empty-error`, `cover-open-error`, `paused`, `spool-area-full-warning`), `Cancel-Job` during submission and mid-rendering, abrupt TCP disconnect recovery, and official upstream CUPS `ipptool` validation (plus native Windows CI execution).
+  - Hardened `VirtualIppPrinter` (`ippeveprinter` hook `SIGTERM` handling, `set_processing_delay`, `IPP_DOCUMENT_NUMBER` disambiguation) and added optional `--with-ipp` multi-document A4 manifest support to `examples/mes_packaging_line/line_controller.py` without changing `profile.yaml`.
+- **Cross-Language Thermal Printing Interoperability (`c87b229`, `a928b52`, `examples/cross_language/`, `scripts/cross_lang_printing_interop.py`, [`CROSS_LANGUAGE_PRINTING_INTEROP_M37.md`](docs/audits/CROSS_LANGUAGE_PRINTING_INTEROP_M37.md)):**
+  - Built pure-stdlib, zero-external-dependency Apache-2.0 clients in **Go** (`go1.26.12`), **Java** (`OpenJDK 25.0.5.1 LTS`), and **C#/.NET** (`.NET SDK 11.0.101`) targeting ZPL II, TSPL2, and ESC/POS over real loopback TCP (preserving community Issue `#32` for cross-language IPP & mDNS).
+  - Executed all 3 compiled toolchains live on Ubuntu CI ([`#51000356110`](https://github.com/WIKKIwk/VirtRig/actions/runs/51000356110), `24 s`, `PASS`): `100%` `zxing-cpp` barcode decoding, bit-identical cross-language visual parity (`MAE = 0.0`), fault detection, `~JA~PS` pause recovery, interrupted-job recovery, and `fd_delta = 0` / `task_delta = 0`.
+- **Qualification & Release Gate (`a5a9bba`):** CI [`#51001071000`](https://github.com/WIKKIwk/VirtRig/actions/runs/51001071000) passed **15/16** jobs across Linux/macOS/Windows × Python 3.11–3.13 + all 3 Optional Printing Extras + Docker + Build + Lint/Typecheck (`493 passed, 5 skipped` locally; `5/5` external industrial apps; `3/3` Python/Rust + `3/3` Go/Java/C# printing clients). Only `Dependency & License Audit` fails due to upstream `pillow==13.0.0` (`GHSA-rr9w-vmjp-9cg9`, still latest on PyPI; `13.1.0` not yet released). Both **`v0.7.0-rc.5`** and **stable `v0.7.0`** remain strictly on **HOLD**; PR `#34` remains Draft/HOLD.
+
 ### Milestone 36 · RC4 `CVE-2026-137940` Security Audit, Pillow Decoder Hardening & 7-Device MES Packaging Line (`main`, RC5 On HOLD)
 
 - **Formal `v0.7.0-rc.4` `CVE-2026-137940` (`GHSA-rr9w-vmjp-9cg9`) Security Impact Assessment ([`SECURITY_ASSESSMENT_RC4_CVE_2026_137940.md`](docs/audits/SECURITY_ASSESSMENT_RC4_CVE_2026_137940.md)):**

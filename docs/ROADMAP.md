@@ -312,7 +312,13 @@
 - [x] Enforced strict `formats=["PNG"]`/`["JPEG"]` Pillow decoder allowlists (`8e3cfa2`) eliminating MIME-spoofed TIFF decoding across `document_renderer.py`, `barcodes.py`, and `testing.py`, and mapped ZPL `~HS` `OFFLINE` and `PAPER_JAM`/`MARK_SENSOR_ERROR` flags.
 - [x] Built runnable 7-device ERP/MES packaging & dispatch line example (`5e85bce`, `examples/mes_packaging_line/`, `tests/test_mes_packaging_line.py`) exercising deterministic jitter, partial responses, disconnect/offline/online recovery, multi-label copies, and cross-device isolation (`483 passed, 5 skipped`, `5/5` industrial apps, `3/3` printing clients, `0` FD/task leaks).
 
-## 35. Next recommended steps
+## 35. Milestone 37 · Controlled Performance Investigation, Advanced IPP Simulation & Cross-Language Thermal Interop (Completed — RC5 On HOLD)
+
+- [x] Conducted controlled 10× alternating A/B (`n=20` trials) and `60 s` sustained benchmarks comparing M35 (`7c49f10`) vs. M36 (`42d8155`) in isolated Git worktrees (`docs/audits/PERFORMANCE_INVESTIGATION_M35_M36_M37.md`), proving no code regression (`-1.88%` median, overlapping 95% CIs, identical `2.801` vs. `2.817 ms/op`, M36 `+14.1%` in 60s sustained) and completing a genuine 1-hour M37 soak (`1,510,703` ops, `419.56 ops/s`, `0` errors, `23/23` fault/isolation cycles, peak RSS `63.55 MB`, `FD/task delta = 0`).
+- [x] Implemented cross-platform RFC 8010/8011 `VirtualIppServer` (`891ad5c`, `src/virtrig/printing/ipp_server.py`, `tests/test_ipp_advanced.py`) with multi-document jobs (`Create-Job` + `Send-Document` + `Close-Job`), concurrent bounded queues (`server-error-busy`), live fault states, cancellation during submission & mid-rendering, abrupt disconnect recovery, official CUPS `ipptool` validation, optional `--with-ipp` MES dispatch manifest workflow, and CUPS `ippeveprinter` hook `SIGTERM` hardening (`a5a9bba`).
+- [x] Built and executed pure-stdlib **Go**, **Java**, and **C#/.NET** thermal printing clients (`c87b229`, `a928b52`, `examples/cross_language/`, `scripts/cross_lang_printing_interop.py`, `docs/audits/CROSS_LANGUAGE_PRINTING_INTEROP_M37.md`) verified live on Ubuntu CI (`#51000356110`, `MAE = 0.0` cross-language parity, `zxing-cpp` barcodes, fault/pause/interrupted recovery, `FD/task delta = 0`) while preserving Issue `#32` (IPP/mDNS) and keeping `v0.7.0-rc.5` / stable `v0.7.0` on **HOLD** pending upstream Pillow `> 13.0.0`.
+
+## 36. Next recommended steps
 
 - [ ] **Resolve Upstream Pillow `GHSA-rr9w-vmjp-9cg9` Blocker:** Update `pillow` in `uv.lock` as soon as upstream publishes a patched PyPI release (`> 13.0.0` containing `python-pillow/Pillow#10641`), confirm `16/16` CI including `Dependency & License Audit`, and request maintainer approval for `v0.7.0-rc.5` / stable `v0.7.0`.
 - [ ] **Keep [PR #34](https://github.com/WIKKIwk/VirtRig/pull/34) in Draft/HOLD** until upstream `SixLabors.ImageSharp 3.x` CVE and Split License blockers are resolved.
