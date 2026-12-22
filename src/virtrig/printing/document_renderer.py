@@ -432,12 +432,14 @@ def _render_image_in_process(
     raw_bytes: bytes,
     options: DocumentRenderOptions,
     limits: SecurityLimits,
+    *,
+    allowed_formats: tuple[str, ...] = ("PNG", "JPEG"),
 ) -> tuple[list[RenderedPage], list[RenderDiagnostic], RenderCompleteness]:
     image_mod = _require_pillow()
     image_mod.MAX_IMAGE_PIXELS = limits.max_pixels
     diagnostics: list[RenderDiagnostic] = []
     try:
-        with image_mod.open(BytesIO(raw_bytes)) as opened:
+        with image_mod.open(BytesIO(raw_bytes), formats=list(allowed_formats)) as opened:
             opened.load()
             if opened.width * opened.height > limits.max_pixels:
                 diagnostics.append(
@@ -846,7 +848,10 @@ def render_document_in_process(
         pages, sub_diags, completeness = _render_pdf_in_process(raw_bytes, opts, lim)
     elif effective_type in ("image/jpeg", "image/png"):
         backend_name = "pillow_image"
-        pages, sub_diags, completeness = _render_image_in_process(raw_bytes, opts, lim)
+        allowed_fmts = ("PNG",) if effective_type == "image/png" else ("JPEG",)
+        pages, sub_diags, completeness = _render_image_in_process(
+            raw_bytes, opts, lim, allowed_formats=allowed_fmts
+        )
     elif effective_type == "image/pwg-raster":
         backend_name = "pwg_raster"
         pages, sub_diags, completeness = _render_pwg_raster_in_process(raw_bytes, opts, lim)

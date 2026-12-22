@@ -387,8 +387,17 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
     def _build_hs_reply(self, *, partial_format: bool = False) -> bytes:
         """Build official 3-line Zebra ZPL II ``~HS`` Host Status Return response."""
         st = self.printer_state.status
-        paper_out = 1 if st == PrinterStatus.MEDIA_OUT else 0
-        paused = 1 if st == PrinterStatus.PAUSED else 0
+        paper_out = (
+            1
+            if st
+            in (
+                PrinterStatus.MEDIA_OUT,
+                PrinterStatus.PAPER_JAM,
+                PrinterStatus.MARK_SENSOR_ERROR,
+            )
+            else 0
+        )
+        paused = 1 if st in (PrinterStatus.PAUSED, PrinterStatus.OFFLINE) else 0
         label_len = min(9999, max(1, self.media.height_dots))
         formats_in_buf = 1 if partial_format else 0
         buf_full = 1 if st == PrinterStatus.BUFFER_FULL else 0

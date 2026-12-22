@@ -40,8 +40,8 @@ def compare_png_images(
         ) from exc
 
     with (
-        Image.open(BytesIO(actual_png)) as a_raw,
-        Image.open(BytesIO(expected_png)) as e_raw,
+        Image.open(BytesIO(actual_png), formats=["PNG"]) as a_raw,
+        Image.open(BytesIO(expected_png), formats=["PNG"]) as e_raw,
     ):
         actual = a_raw.convert("L")
         expected = e_raw.convert("L")

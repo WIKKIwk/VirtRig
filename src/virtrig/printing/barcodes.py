@@ -125,7 +125,7 @@ def render_qr_code(
     buf = BytesIO()
     qr.save(buf, kind="png", scale=scale, border=border)
     buf.seek(0)
-    return image_mod.open(buf).convert("L")
+    return image_mod.open(buf, formats=["PNG"]).convert("L")
 
 
 def render_datamatrix(
@@ -176,5 +176,5 @@ def decode_barcodes_from_image(pil_image: Any) -> list[DecodedBarcode]:
 def decode_barcodes_from_png(png_bytes: bytes) -> list[DecodedBarcode]:
     """Independently decode all 1D/2D barcodes from PNG bytes using ``zxing-cpp``."""
     image_mod, _, _, _ = require_printing_extras()
-    with image_mod.open(BytesIO(png_bytes)) as img:
+    with image_mod.open(BytesIO(png_bytes), formats=["PNG"]) as img:
         return decode_barcodes_from_image(img.convert("L"))
