@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import threading
 import time
 import uuid
@@ -347,6 +348,12 @@ class _BaseVirtualPrinterAdapter(ProtocolAdapter):
             self._publish_state(state)
 
 
+_ZB64_COMPLETE_RE = re.compile(
+    rb":(?:Z64|B64):.*:[0-9A-Fa-f]{4}[ \t\r]*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
     """Stateful ZPL II virtual label printer adapter with local rendering.
 
@@ -450,8 +457,8 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
             i += 1
         return bytes(replies)
 
-    def _consume_standalone_dg(self, buf: bytearray, *, eof: bool) -> bool:
-        """Process complete standalone ``~DG`` downloads that precede any ``^XA`` block."""
+    async def _consume_standalone_dg(self, buf: bytearray, *, eof: bool) -> bool:
+        """Process complete standalone ``~DG`` downloads safely under ``_render_lock``."""
         consumed_any = False
         while True:
             lead = 0
@@ -461,23 +468,33 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
                 del buf[:lead]
             if len(buf) < 3 or bytes(buf[:3]).upper() != b"~DG":
                 break
-            # End of ~DG: next '^'/'~' after idx 3, newline after :Z64:/:B64: CRC, or EOF
+            # End of ~DG: next '^'/'~', newline after complete :Z64:/:B64:...:CRC, or EOF
             end_idx = -1
             for pos in range(3, len(buf)):
                 if buf[pos] in (0x5E, 0x7E):  # '^' or '~'
                     end_idx = pos
                     break
             if end_idx == -1:
-                nl = buf.find(b"\n", 3)
-                if nl != -1 and (b":Z64:" in bytes(buf[:nl]) or b":B64:" in bytes(buf[:nl])):
-                    end_idx = nl + 1
-                elif eof:
-                    end_idx = len(buf)
-                else:
-                    break
+                search_from = 3
+                while True:
+                    nl = buf.find(b"\n", search_from)
+                    if nl == -1:
+                        break
+                    if _ZB64_COMPLETE_RE.search(bytes(buf[:nl])):
+                        end_idx = nl + 1
+                        break
+                    search_from = nl + 1
+                if end_idx == -1:
+                    if eof:
+                        end_idx = len(buf)
+                    else:
+                        break
             dg_bytes = bytes(buf[:end_idx])
             del buf[:end_idx]
-            parse_zpl(dg_bytes, limits=self.limits, graphic_store=self._graphic_store)
+            async with self._render_lock:
+                parsed = parse_zpl(dg_bytes, limits=self.limits, graphic_store=self._graphic_store)
+                if parsed.diagnostics:
+                    self.printer_state.last_error = parsed.diagnostics[-1].message
             consumed_any = True
         return consumed_any
 
@@ -510,6 +527,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
                 self._refresh_status(state)
                 result: tuple[_RenderResult, float] | None = None
                 updated_graphics: ZplGraphicStore | None = None
+                rev_before = self._graphic_store.revision
                 if not self.printer_state.is_blocked:
                     output, duration_ms, updated_graphics = await asyncio.to_thread(
                         self._render_zpl_snapshot,
@@ -518,7 +536,11 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
                     )
                     result = (output, duration_ms)
                 self._refresh_status(state)
-                if updated_graphics is not None and not self.printer_state.is_blocked:
+                if (
+                    updated_graphics is not None
+                    and updated_graphics.revision != rev_before
+                    and not self.printer_state.is_blocked
+                ):
                     self._graphic_store = updated_graphics
                 self._ingest_and_render_job(
                     raw_bytes, state, interrupted=interrupted, rendered=result
@@ -547,9 +569,9 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
             return ProtocolResponse()
 
         buf.extend(frame)
-        dg_updated = self._consume_standalone_dg(buf, eof=False)
+        dg_updated = await self._consume_standalone_dg(buf, eof=False)
         replies = self._extract_immediate_control_commands(buf, state)
-        if self._consume_standalone_dg(buf, eof=False) or dg_updated:
+        if (await self._consume_standalone_dg(buf, eof=False)) or dg_updated:
             self._publish_state(state)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
 
@@ -565,7 +587,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
                 del buf[0]
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             await self._render_job(raw_job, state, interrupted=False)
-            if self._consume_standalone_dg(buf, eof=False):
+            if await self._consume_standalone_dg(buf, eof=False):
                 self._publish_state(state)
 
         if replies:
@@ -581,7 +603,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
         buf = self._buffers.pop(context.connection_id, None)
         if buf:
             self._extract_immediate_control_commands(buf, state)
-            self._consume_standalone_dg(buf, eof=True)
+            await self._consume_standalone_dg(buf, eof=True)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and bytes(buf).strip():
             await self._render_job(bytes(buf), state, interrupted=True)

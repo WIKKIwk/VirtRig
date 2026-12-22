@@ -287,3 +287,96 @@ async def test_zpl_dg_xg_cross_connection_tcp_persistence_and_cleanup() -> None:
 
     # Shutdown deterministically clears adapter graphic store and registry
     assert get_printer_store("dg-zpl") is None
+
+
+def test_zpl_zb64_lowercase_tag_and_truncated_zlib_rejected() -> None:
+    raw, bpr, _ = _sample_logo_bytes()
+    total = len(raw)
+    z64 = encode_zpl_z64(raw)
+    # Lowercase :z64: prefix is accepted cleanly
+    lower_z64 = ":z64:" + z64[5:]
+    parsed_ok = parse_zpl(f"^XA^FO0,0^GFA,{total},{total},{bpr},{lower_z64}^FS^XZ".encode("ascii"))
+    assert parsed_ok.diagnostics == []
+    bmps = [e for e in parsed_ok.labels[0].elements if isinstance(e, ZplBitmapElement)]
+    assert len(bmps) == 1 and bmps[0].bitmap_bytes == raw
+
+    # Truncated zlib stream (missing Adler-32 trailer -> decomp.eof == False) must fail cleanly
+    full_comp = zlib.compress(raw)
+    trunc_b64 = base64.b64encode(full_comp[:-4])
+    trunc_crc = zpl_crc16_ccitt(trunc_b64)
+    trunc_zpl = (
+        f"^XA^FO0,0^GFA,{total},{total},{bpr},:Z64:{trunc_b64.decode('ascii')}:{trunc_crc:04X}^FS^XZ"
+    ).encode("ascii")
+    parsed_trunc = parse_zpl(trunc_zpl)
+    assert any(d.code == "MALFORMED_GF" for d in parsed_trunc.diagnostics)
+
+
+@requires_printing
+async def test_zpl_multiline_mime_base64_dg_and_concurrent_dg_render_race() -> None:
+    from virtrig.printing import get_printer_store
+
+    raw, bpr, rows = _sample_logo_bytes()
+    total = len(raw)
+    z64 = encode_zpl_z64(raw)
+    parts = z64.split(":")
+    # Wrap Base64 across multiple CRLF lines (MIME-style)
+    b64_wrapped = "\r\n".join(parts[2][i : i + 12] for i in range(0, len(parts[2]), 12))
+    dg_multiline = f"~DGR:WRAP.GRF,{total},{bpr},:Z64:{b64_wrapped}:{parts[3]}\r\n".encode("ascii")
+    concurrent_label = b"^XA^FO10,10^A0N,20,20^FDCONCURRENT^FS^XZ"
+
+    cfg = EngineConfig(
+        devices=[
+            DeviceConfig(
+                id="race-zpl",
+                protocol="zpl_printer",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"media_preset": "50x70", "dpmm": 8.0},
+            )
+        ]
+    )
+    async with SimulationEngine(cfg) as engine:
+        dev = engine.devices.get("race-zpl")
+        assert dev.address is not None
+        host, port = dev.address.host, dev.address.port
+
+        async def _send_raw(payload: bytes, chunk: int = 16) -> None:
+            _r, w = await asyncio.open_connection(host, port)
+            try:
+                for off in range(0, len(payload), chunk):
+                    w.write(payload[off : off + chunk])
+                    await w.drain()
+                    await asyncio.sleep(0.002)
+            finally:
+                w.close()
+                await w.wait_closed()
+
+        # Run multiple concurrent labels alongside multi-line ~DG download
+        await asyncio.gather(
+            _send_raw(concurrent_label),
+            _send_raw(dg_multiline, chunk=9),
+            _send_raw(concurrent_label),
+            _send_raw(concurrent_label),
+        )
+
+        # Wait for the 3 concurrent labels, then recall WRAP.GRF — must NOT have been wiped!
+        store = get_printer_store("race-zpl")
+        assert store is not None
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if len(store.list_jobs()) >= 3:
+                break
+            await asyncio.sleep(0.02)
+
+        await _send_raw(b"^XA^FO15,15^XGR:WRAP.GRF,2,1^FS^XZ")
+        deadline2 = time.monotonic() + 5.0
+        while time.monotonic() < deadline2:
+            if len(store.list_jobs()) >= 4:
+                break
+            await asyncio.sleep(0.02)
+
+        last_job = store.list_jobs()[-1]
+        assert last_job.completeness == RenderCompleteness.COMPLETE, last_job.diagnostics
+        assert last_job.diagnostics == []
+        assert last_job.pages[0].element_boxes == (
+            ("bitmap", (15, 15, 15 + bpr * 8 * 2, 15 + rows)),
+        )

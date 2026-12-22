@@ -160,6 +160,12 @@ class ZplGraphicStore:
         self._lock = threading.RLock()
         self._items: OrderedDict[str, ZplStoredGraphic] = OrderedDict()
         self._total_bytes: int = 0
+        self._revision: int = 0
+
+    @property
+    def revision(self) -> int:
+        with self._lock:
+            return self._revision
 
     @property
     def total_bytes(self) -> int:
@@ -208,6 +214,7 @@ class ZplGraphicStore:
                 self._total_bytes -= len(evicted.bitmap_bytes)
             self._items[graphic.key] = graphic
             self._total_bytes += size
+            self._revision += 1
         return True, None
 
     def delete(self, key: str) -> bool:
@@ -218,6 +225,7 @@ class ZplGraphicStore:
             removed = self._items.pop(canonical, None)
             if removed is not None:
                 self._total_bytes -= len(removed.bitmap_bytes)
+                self._revision += 1
                 return True
             return False
 
@@ -225,6 +233,7 @@ class ZplGraphicStore:
         with self._lock:
             self._items.clear()
             self._total_bytes = 0
+            self._revision += 1
 
     def clone(self) -> ZplGraphicStore:
         copy_store = ZplGraphicStore(limits=self._limits)
@@ -232,6 +241,7 @@ class ZplGraphicStore:
             for k, g in self._items.items():
                 copy_store._items[k] = g
             copy_store._total_bytes = self._total_bytes
+            copy_store._revision = self._revision
         return copy_store
 
 
@@ -393,7 +403,7 @@ def _decode_zpl_zb64(
     and bounded streaming zlib decompression so decompression bombs are rejected
     without allocating unbounded memory.
     """
-    mode = stripped[1:4]  # "Z64" or "B64"
+    mode = stripped[1:4].upper()  # "Z64" or "B64"
     rest = stripped[5:]
     parts = rest.split(":")
     if len(parts) != 2:
@@ -500,6 +510,12 @@ def _decode_zpl_zb64(
             [("MALFORMED_GF", f"Invalid zlib stream in :Z64: payload: {exc}.")],
         )
 
+    if not decomp.eof:
+        return (
+            b"",
+            [("MALFORMED_GF", "Truncated or incomplete zlib stream in :Z64: payload.")],
+        )
+
     if len(raw_out) > target_bytes:
         return (
             raw_out[:target_bytes],
@@ -535,7 +551,7 @@ def _decompress_zpl_gfa(
     """
     target_bytes = min(total_bytes, max_bytes)
     stripped = raw_gf.lstrip()
-    if stripped.startswith((":Z64:", ":B64:")):
+    if stripped[:5].upper() in (":Z64:", ":B64:"):
         max_b64_chars = max(256, target_bytes * 2 + 64)
         return _decode_zpl_zb64(
             stripped,
