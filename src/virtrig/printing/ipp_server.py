@@ -74,7 +74,23 @@ _PRESET_PWG_KEYWORDS: dict[str, str] = {
 }
 
 _MAX_HTTP_HEADER_BYTES = 16 * 1024
+_MAX_HTTP_HEADER_LINES = 64
 _MAX_IPP_ATTRS = 256
+_MAX_IPP_COLLECTION_DEPTH = 8
+_VALID_WHICH_JOBS: frozenset[str] = frozenset(
+    {
+        "not-completed",
+        "completed",
+        "all",
+        "canceled",
+        "aborted",
+        "pending",
+        "pending-held",
+        "processing",
+        "processing-stopped",
+    }
+)
+_SUPPORTED_CHARSETS: frozenset[str] = frozenset({"utf-8", "us-ascii"})
 
 
 class IppOperation(IntEnum):
@@ -101,9 +117,12 @@ class IppStatus(IntEnum):
     CLIENT_ERROR_NOT_FOUND = 0x0406
     CLIENT_ERROR_DOCUMENT_FORMAT_NOT_SUPPORTED = 0x040A
     CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED = 0x040B
+    CLIENT_ERROR_CHARSET_NOT_SUPPORTED = 0x040D
     CLIENT_ERROR_REQUEST_ENTITY_TOO_LARGE = 0x0408
     SERVER_ERROR_INTERNAL_ERROR = 0x0500
     SERVER_ERROR_OPERATION_NOT_SUPPORTED = 0x0501
+    SERVER_ERROR_VERSION_NOT_SUPPORTED = 0x0503
+    SERVER_ERROR_NOT_ACCEPTING_JOBS = 0x0506
     SERVER_ERROR_BUSY = 0x0507
     SERVER_ERROR_JOB_CANCELED = 0x0508
 
@@ -154,6 +173,10 @@ _TAG_BOOLEAN = 0x22
 _TAG_ENUM = 0x23
 _TAG_RESOLUTION = 0x32
 _TAG_RANGE_OF_INTEGER = 0x33
+_TAG_BEG_COLLECTION = 0x34
+_TAG_TEXT_WITH_LANG = 0x35
+_TAG_NAME_WITH_LANG = 0x36
+_TAG_END_COLLECTION = 0x37
 _TAG_TEXT_WITHOUT_LANG = 0x41
 _TAG_NAME_WITHOUT_LANG = 0x42
 _TAG_KEYWORD = 0x44
@@ -161,10 +184,20 @@ _TAG_URI = 0x45
 _TAG_CHARSET = 0x47
 _TAG_NATURAL_LANGUAGE = 0x48
 _TAG_MIME_MEDIA_TYPE = 0x49
+_TAG_MEMBER_ATTR_NAME = 0x4A
 
 
 class IppProtocolError(ValueError):
     """Raised when an incoming IPP binary request cannot be decoded cleanly."""
+
+
+class _HttpRequestError(ValueError):
+    """Structured HTTP framing error carrying an explicit status code."""
+
+    def __init__(self, status_code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.status_code = status_code
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -177,6 +210,41 @@ class IppRequest:
     operation_attrs: dict[str, list[Any]]
     job_attrs: dict[str, list[Any]]
     document_data: bytes
+    has_operation_group: bool = True
+
+
+def _decode_ipp_value(tag: int, raw_val: bytes) -> Any:
+    val_len = len(raw_val)
+    if tag in (_TAG_INTEGER, _TAG_ENUM):
+        if val_len != 4:
+            raise IppProtocolError(f"Invalid length {val_len} for integer/enum tag 0x{tag:02x}")
+        return struct.unpack(">i", raw_val)[0]
+    if tag == _TAG_BOOLEAN:
+        if val_len != 1 or raw_val[0] not in (0, 1):
+            raise IppProtocolError(f"Invalid boolean value {raw_val!r}")
+        return bool(raw_val[0])
+    if tag == _TAG_RESOLUTION:
+        if val_len != 9:
+            raise IppProtocolError(f"Invalid resolution length {val_len}")
+        return struct.unpack(">iiB", raw_val)
+    if tag == _TAG_RANGE_OF_INTEGER:
+        if val_len != 8:
+            raise IppProtocolError(f"Invalid rangeOfInteger length {val_len}")
+        return struct.unpack(">ii", raw_val)
+    if tag in (_TAG_TEXT_WITH_LANG, _TAG_NAME_WITH_LANG):
+        if val_len < 4:
+            raise IppProtocolError("Truncated string-with-language value")
+        lang_len = struct.unpack_from(">H", raw_val, 0)[0]
+        if 2 + lang_len + 2 > val_len:
+            raise IppProtocolError("Malformed string-with-language length")
+        txt_len = struct.unpack_from(">H", raw_val, 2 + lang_len)[0]
+        txt_start = 4 + lang_len
+        if txt_start + txt_len != val_len:
+            raise IppProtocolError("Malformed string-with-language text length")
+        return raw_val[txt_start : txt_start + txt_len].decode("utf-8", errors="replace")
+    if 0x40 <= tag <= 0x4F:
+        return raw_val.decode("utf-8", errors="replace")
+    return raw_val
 
 
 def decode_ipp_request(payload: bytes) -> IppRequest:
@@ -188,13 +256,18 @@ def decode_ipp_request(payload: bytes) -> IppRequest:
     op_attrs: dict[str, list[Any]] = {}
     job_attrs: dict[str, list[Any]] = {}
     current_group: dict[str, list[Any]] | None = None
+    has_op_group = False
     last_name: str | None = None
     attr_count = 0
+    # Stack of (target_dict, pending_member_name) for RFC 8010 collections (0x34/0x4A/0x37).
+    coll_stack: list[tuple[dict[str, list[Any]], str | None]] = []
 
     while pos < len(payload):
         tag = payload[pos]
         pos += 1
         if tag == _TAG_END_OF_ATTRS:
+            if coll_stack:
+                raise IppProtocolError("Unclosed RFC 8010 collection attribute")
             return IppRequest(
                 version=(major, minor),
                 operation_id=op_id,
@@ -202,16 +275,23 @@ def decode_ipp_request(payload: bytes) -> IppRequest:
                 operation_attrs=op_attrs,
                 job_attrs=job_attrs,
                 document_data=payload[pos:],
+                has_operation_group=has_op_group,
             )
         if tag < 0x10:
+            if coll_stack:
+                raise IppProtocolError("Delimiter tag encountered inside open IPP collection")
             last_name = None
             if tag == _TAG_OPERATION_ATTRS:
+                has_op_group = True
                 current_group = op_attrs
             elif tag == _TAG_JOB_ATTRS:
                 current_group = job_attrs
             else:
                 current_group = {}
             continue
+
+        if current_group is None:
+            raise IppProtocolError("IPP attribute encountered before any group delimiter tag")
 
         attr_count += 1
         if attr_count > _MAX_IPP_ATTRS:
@@ -231,26 +311,52 @@ def decode_ipp_request(payload: bytes) -> IppRequest:
         raw_val = payload[pos : pos + val_len]
         pos += val_len
 
-        effective_name = name if name else last_name
-        if name:
-            last_name = name
+        if tag == _TAG_BEG_COLLECTION:
+            if len(coll_stack) >= _MAX_IPP_COLLECTION_DEPTH:
+                raise IppProtocolError("IPP collection nesting depth exceeds safety limit")
+            new_coll: dict[str, list[Any]] = {}
+            if coll_stack:
+                parent_dict, member_name = coll_stack[-1]
+                if not member_name:
+                    raise IppProtocolError("Nested collection missing memberAttrName")
+                parent_dict.setdefault(member_name, []).append(new_coll)
+            else:
+                effective_name = name if name else last_name
+                if name:
+                    last_name = name
+                if not effective_name:
+                    raise IppProtocolError("Collection attribute missing name")
+                current_group.setdefault(effective_name, []).append(new_coll)
+            coll_stack.append((new_coll, None))
+            continue
 
-        val: Any
-        if tag in (_TAG_INTEGER, _TAG_ENUM) and val_len == 4:
-            val = struct.unpack(">i", raw_val)[0]
-        elif tag == _TAG_BOOLEAN and val_len == 1:
-            val = bool(raw_val[0])
-        elif tag == _TAG_RESOLUTION and val_len == 9:
-            x_res, y_res, units = struct.unpack(">iiB", raw_val)
-            val = (x_res, y_res, units)
-        elif tag == _TAG_RANGE_OF_INTEGER and val_len == 8:
-            val = struct.unpack(">ii", raw_val)
-        elif 0x40 <= tag <= 0x4F:
-            val = raw_val.decode("utf-8", errors="replace")
+        if tag == _TAG_END_COLLECTION:
+            if not coll_stack:
+                raise IppProtocolError("Unexpected endCollection (0x37) outside collection")
+            coll_stack.pop()
+            continue
+
+        if tag == _TAG_MEMBER_ATTR_NAME:
+            if not coll_stack:
+                raise IppProtocolError("Unexpected memberAttrName (0x4A) outside collection")
+            member_name = raw_val.decode("utf-8", errors="replace")
+            if not member_name:
+                raise IppProtocolError("Empty memberAttrName inside collection")
+            coll_stack[-1] = (coll_stack[-1][0], member_name)
+            continue
+
+        val = _decode_ipp_value(tag, raw_val)
+        if coll_stack:
+            parent_dict, member_name = coll_stack[-1]
+            if not member_name:
+                raise IppProtocolError("Collection member value missing memberAttrName")
+            parent_dict.setdefault(member_name, []).append(val)
         else:
-            val = raw_val
-
-        if current_group is not None and effective_name:
+            effective_name = name if name else last_name
+            if name:
+                last_name = name
+            if not effective_name:
+                raise IppProtocolError("IPP attribute value missing attribute name")
             current_group.setdefault(effective_name, []).append(val)
 
     raise IppProtocolError("Missing IPP end-of-attributes tag (0x03)")
@@ -417,6 +523,8 @@ class IppServerConfig(BaseModel):
     max_queued_jobs: int = Field(default=16, ge=1, le=256)
     max_documents_per_job: int = Field(default=16, ge=1, le=64)
     max_retained_job_records: int = Field(default=200, ge=10, le=2000)
+    max_concurrent_connections: int = Field(default=64, ge=1, le=512)
+    request_timeout_seconds: float = Field(default=15.0, gt=0.2, le=120.0)
     processing_delay_seconds: float = Field(default=0.0, ge=0.0, le=10.0)
     abort_jobs_on_fault: bool = Field(default=False)
     isolate_render_process: bool = Field(default=True)
@@ -489,6 +597,7 @@ class IppJobRecord:
     state: IppJobState = IppJobState.PENDING_HELD
     state_reasons: list[str] = field(default_factory=lambda: ["job-data-insufficient"])
     documents: list[_SubmittedDocument] = field(default_factory=list)
+    document_count: int = 0
     closed: bool = False
     impressions_completed: int = 0
     created_at_s: int = 0
@@ -570,6 +679,7 @@ class VirtualIppServer:
         self._start_mono = time.monotonic()
         self._processing_delay = self.config.processing_delay_seconds
 
+        self._lifecycle_lock = threading.RLock()
         self._lock = threading.RLock()
         self._state_cv = threading.Condition(self._lock)
         self._jobs: dict[int, IppJobRecord] = {}
@@ -698,27 +808,51 @@ class VirtualIppServer:
 
     def set_status(self, status: PrinterStatus) -> None:
         """Transition simulated printer state and wake queued jobs upon recovery."""
-        with self._state_cv:
-            self.state.status = status
-            self._busy_override = status in (PrinterStatus.PRINTING, PrinterStatus.BUFFER_FULL)
-            if status == PrinterStatus.OFFLINE:
-                self._set_offline_locked(True)
-            else:
-                if self._offline:
-                    self._set_offline_locked(False)
-            self._state_cv.notify_all()
+        toggle_offline: bool | None = None
+        with self._lifecycle_lock:
+            with self._state_cv:
+                self.state.status = status
+                self._busy_override = status in (PrinterStatus.PRINTING, PrinterStatus.BUFFER_FULL)
+                if status == PrinterStatus.OFFLINE:
+                    if not self._offline:
+                        self._offline = True
+                        toggle_offline = True
+                else:
+                    if self._offline:
+                        self._offline = False
+                        toggle_offline = False
+                    if status == PrinterStatus.READY:
+                        for qid in self._queue:
+                            qrec = self._jobs.get(qid)
+                            if qrec is not None and qrec.state == IppJobState.PROCESSING_STOPPED:
+                                qrec.state = IppJobState.PENDING
+                                qrec.state_reasons = ["none"]
+                self._state_cv.notify_all()
+            if toggle_offline is not None:
+                self._apply_listener_offline_state(toggle_offline)
 
     def set_offline(self, offline: bool) -> None:
         """Simulate network outage (refuse TCP connections) and recovery on the exact same port."""
-        with self._state_cv:
-            self._set_offline_locked(offline)
-            self.state.status = PrinterStatus.OFFLINE if offline else PrinterStatus.READY
-            self._state_cv.notify_all()
+        changed = False
+        with self._lifecycle_lock:
+            with self._state_cv:
+                if offline != self._offline:
+                    self._offline = offline
+                    changed = True
+                self.state.status = PrinterStatus.OFFLINE if offline else PrinterStatus.READY
+                if not offline:
+                    self._busy_override = False
+                    for qid in self._queue:
+                        qrec = self._jobs.get(qid)
+                        if qrec is not None and qrec.state == IppJobState.PROCESSING_STOPPED:
+                            qrec.state = IppJobState.PENDING
+                            qrec.state_reasons = ["none"]
+                self._state_cv.notify_all()
+            if changed:
+                self._apply_listener_offline_state(offline)
 
-    def _set_offline_locked(self, offline: bool) -> None:
-        if offline == self._offline:
-            return
-        self._offline = offline
+    def _apply_listener_offline_state(self, offline: bool) -> None:
+        """Toggle the asyncio listener outside ``self._lock`` to prevent ABBA deadlocks."""
         loop = self._loop
         if loop is None or not loop.is_running():
             return
@@ -798,50 +932,94 @@ class VirtualIppServer:
     def _on_client_connected(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        if len(self._active_connections) >= self.config.max_concurrent_connections:
+            task = asyncio.create_task(self._reject_connection_overloaded(writer))
+            self._active_connections.add(task)
+            task.add_done_callback(self._active_connections.discard)
+            return
         task = asyncio.create_task(self._handle_connection(reader, writer))
         self._active_connections.add(task)
         task.add_done_callback(self._active_connections.discard)
+
+    async def _reject_connection_overloaded(self, writer: asyncio.StreamWriter) -> None:
+        try:
+            writer.write(
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            await writer.drain()
+            if writer.can_write_eof():
+                with contextlib.suppress(OSError):
+                    writer.write_eof()
+            await asyncio.sleep(0.01)
+        except OSError:
+            pass
+        finally:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
 
     async def _read_http_request(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> tuple[str, str, dict[str, str], bytes] | None:
         header_buf = bytearray()
         while b"\r\n\r\n" not in header_buf:
-            chunk = await asyncio.wait_for(reader.read(4096), timeout=10.0)
+            chunk = await reader.read(4096)
             if not chunk:
                 return None
             header_buf.extend(chunk)
             if len(header_buf) > _MAX_HTTP_HEADER_BYTES:
-                raise ValueError("HTTP_HEADERS_TOO_LARGE")
+                raise _HttpRequestError(431, "Request Header Fields Too Large")
 
         sep_idx = header_buf.index(b"\r\n\r\n")
         raw_head = bytes(header_buf[:sep_idx])
         remainder = bytes(header_buf[sep_idx + 4 :])
         head_lines = raw_head.decode("iso-8859-1").split("\r\n")
-        if not head_lines or len(head_lines[0].split(" ")) < 3:
-            raise ValueError("BAD_HTTP_REQUEST")
-        method, path, _proto = head_lines[0].split(" ", 2)
+        if not head_lines or len(head_lines[0].split(" ")) != 3:
+            raise _HttpRequestError(400, "Bad Request")
+        if len(head_lines) > _MAX_HTTP_HEADER_LINES:
+            raise _HttpRequestError(431, "Request Header Fields Too Large")
+        method, path, proto = head_lines[0].split(" ", 2)
+        if not proto.startswith("HTTP/1."):
+            raise _HttpRequestError(400, "Bad Request")
         headers: dict[str, str] = {}
+        content_lengths: list[str] = []
         for line in head_lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
+            if not line:
+                continue
+            if ":" not in line:
+                raise _HttpRequestError(400, "Bad Request")
+            k, v = line.split(":", 1)
+            key = k.strip().lower()
+            val = v.strip()
+            if key == "content-length":
+                content_lengths.append(val)
+            headers[key] = val
+
+        has_chunked = "chunked" in headers.get("transfer-encoding", "").lower()
+        if has_chunked and content_lengths:
+            raise _HttpRequestError(400, "Conflicting Content-Length and Transfer-Encoding")
+        if len(set(content_lengths)) > 1:
+            raise _HttpRequestError(400, "Conflicting duplicate Content-Length headers")
 
         if headers.get("expect", "").lower() == "100-continue":
             writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
             await writer.drain()
 
         max_body = self.config.limits.max_job_bytes + 65536
-        if "chunked" in headers.get("transfer-encoding", "").lower():
+        if has_chunked:
             body = await self._read_chunked_body(reader, remainder, max_body)
         else:
-            content_length = int(headers.get("content-length", "0"))
-            if content_length < 0 or content_length > max_body:
+            cl_raw = content_lengths[0] if content_lengths else "0"
+            if not cl_raw.isdigit():
+                raise _HttpRequestError(400, "Invalid Content-Length")
+            content_length = int(cl_raw)
+            if content_length > max_body:
                 raise OverflowError("PAYLOAD_TOO_LARGE")
             body_buf = bytearray(remainder)
             while len(body_buf) < content_length:
                 need = min(65536, content_length - len(body_buf))
-                chunk = await asyncio.wait_for(reader.read(need), timeout=10.0)
+                chunk = await reader.read(need)
                 if not chunk:
                     raise EOFError("Client disconnected mid-request")
                 body_buf.extend(chunk)
@@ -856,23 +1034,29 @@ class VirtualIppServer:
         out = bytearray()
         while True:
             while b"\r\n" not in buf:
-                chunk = await asyncio.wait_for(reader.read(4096), timeout=10.0)
+                chunk = await reader.read(4096)
                 if not chunk:
                     raise EOFError("Client disconnected during chunked body")
                 buf.extend(chunk)
+                if len(buf) > 4096:
+                    raise _HttpRequestError(400, "Oversized chunk size line")
             nl = buf.index(b"\r\n")
             size_line = bytes(buf[:nl]).split(b";", 1)[0].strip()
             del buf[: nl + 2]
+            if not size_line or not all(c in b"0123456789abcdefABCDEF" for c in size_line):
+                raise _HttpRequestError(400, "Invalid chunk size")
             chunk_size = int(size_line, 16)
             if chunk_size == 0:
                 break
             if len(out) + chunk_size > max_body:
                 raise OverflowError("PAYLOAD_TOO_LARGE")
             while len(buf) < chunk_size + 2:
-                chunk = await asyncio.wait_for(reader.read(65536), timeout=10.0)
+                chunk = await reader.read(65536)
                 if not chunk:
                     raise EOFError("Client disconnected inside chunk")
                 buf.extend(chunk)
+            if buf[chunk_size : chunk_size + 2] != b"\r\n":
+                raise _HttpRequestError(400, "Missing CRLF chunk terminator")
             out.extend(buf[:chunk_size])
             del buf[: chunk_size + 2]
         return bytes(out)
@@ -881,7 +1065,8 @@ class VirtualIppServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         try:
-            req_tuple = await self._read_http_request(reader, writer)
+            async with asyncio.timeout(self.config.request_timeout_seconds):
+                req_tuple = await self._read_http_request(reader, writer)
             if req_tuple is None:
                 return
             method, _path, _headers, body = req_tuple
@@ -914,6 +1099,20 @@ class VirtualIppServer:
             ).encode("ascii") + ipp_resp
             writer.write(http_resp)
             await writer.drain()
+        except _HttpRequestError as exc:
+            with contextlib.suppress(OSError):
+                writer.write(
+                    f"HTTP/1.1 {exc.status_code} {exc.reason}\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n".encode("ascii")
+                )
+                await writer.drain()
+        except TimeoutError:
+            with contextlib.suppress(OSError):
+                writer.write(
+                    b"HTTP/1.1 408 Request Timeout\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                await writer.drain()
         except OverflowError:
             with contextlib.suppress(OSError):
                 writer.write(
@@ -921,8 +1120,8 @@ class VirtualIppServer:
                     b"Content-Length: 0\r\nConnection: close\r\n\r\n"
                 )
                 await writer.drain()
-        except (EOFError, TimeoutError, ValueError, OSError, asyncio.CancelledError):
-            # Abrupt client disconnect or malformed HTTP framing: clean teardown, no crash.
+        except (EOFError, ValueError, OSError, asyncio.CancelledError):
+            # Abrupt client disconnect or closed socket: clean teardown, no crash.
             pass
         finally:
             writer.close()
@@ -990,7 +1189,7 @@ class VirtualIppServer:
             (_TAG_NAME_WITHOUT_LANG, "job-originating-user-name", rec.originating_user),
             (_TAG_ENUM, "job-state", int(rec.state)),
             (_TAG_KEYWORD, "job-state-reasons", list(rec.state_reasons)),
-            (_TAG_INTEGER, "number-of-documents", len(rec.documents)),
+            (_TAG_INTEGER, "number-of-documents", rec.document_count),
             (_TAG_INTEGER, "job-impressions-completed", rec.impressions_completed),
             (_TAG_INTEGER, "copies", rec.copies),
             (_TAG_KEYWORD, "media", rec.media_keyword),
@@ -1002,6 +1201,19 @@ class VirtualIppServer:
             attrs.append((_TAG_INTEGER, "time-at-completed", rec.completed_at_s))
         return (_TAG_JOB_ATTRS, attrs)
 
+    def _extract_requested_media(self, job_attrs: dict[str, list[Any]]) -> str:
+        media_req = _first_str(job_attrs, "media", "")
+        if media_req:
+            return media_req
+        media_cols = job_attrs.get("media-col")
+        if media_cols and isinstance(media_cols[0], dict):
+            col: dict[str, list[Any]] = media_cols[0]
+            for key in ("media-size-name", "media-key"):
+                vals = col.get(key)
+                if vals and isinstance(vals[0], str):
+                    return vals[0]
+        return ""
+
     def _validate_job_params(self, req: IppRequest) -> tuple[IppStatus, str] | None:
         doc_fmt = _first_str(req.operation_attrs, "document-format", "")
         if doc_fmt and doc_fmt not in _SUPPORTED_DOC_FORMATS:
@@ -1009,11 +1221,17 @@ class VirtualIppServer:
                 IppStatus.CLIENT_ERROR_DOCUMENT_FORMAT_NOT_SUPPORTED,
                 f"Unsupported document-format: {doc_fmt}",
             )
-        media_req = _first_str(req.job_attrs, "media", "")
+        media_req = self._extract_requested_media(req.job_attrs)
         if media_req and self._resolve_media_keyword(media_req) is None:
             return (
                 IppStatus.CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED,
                 f"Unsupported media: {media_req}",
+            )
+        orient_vals = req.job_attrs.get("orientation-requested")
+        if orient_vals and _parse_orientation(orient_vals[0]) is None:
+            return (
+                IppStatus.CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED,
+                f"Unsupported orientation-requested: {orient_vals[0]!r}",
             )
         copies = _first_int(req.job_attrs, "copies", 1)
         if copies < 1 or copies > self.config.limits.max_copies_per_job:
@@ -1034,7 +1252,53 @@ class VirtualIppServer:
 
     def _dispatch_ipp_request(self, req: IppRequest) -> bytes:
         op = req.operation_id
+        if req.version[0] not in (1, 2):
+            return encode_ipp_response(
+                version=(2, 0),
+                status_code=IppStatus.SERVER_ERROR_VERSION_NOT_SUPPORTED,
+                request_id=max(1, req.request_id),
+                status_message=f"Unsupported IPP version {req.version[0]}.{req.version[1]}",
+            )
         ver = req.version if req.version in ((1, 1), (2, 0)) else (2, 0)
+        if req.request_id < 1 or not req.has_operation_group:
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=max(1, req.request_id),
+                status_message="Missing operation-attributes-tag or invalid request-id",
+            )
+        charset = _first_str(req.operation_attrs, "attributes-charset", "").lower()
+        if not charset:
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=req.request_id,
+                status_message="Missing required attributes-charset",
+            )
+        if charset not in _SUPPORTED_CHARSETS:
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_CHARSET_NOT_SUPPORTED,
+                request_id=req.request_id,
+                status_message=f"Unsupported attributes-charset: {charset}",
+            )
+        if not _first_str(req.operation_attrs, "attributes-natural-language", ""):
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=req.request_id,
+                status_message="Missing required attributes-natural-language",
+            )
+        if not (
+            _first_str(req.operation_attrs, "printer-uri", "")
+            or _first_str(req.operation_attrs, "job-uri", "")
+        ):
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=req.request_id,
+                status_message="Missing required printer-uri or job-uri",
+            )
 
         if op == IppOperation.GET_PRINTER_ATTRIBUTES:
             return self._handle_get_printer_attributes(req, ver)
@@ -1165,6 +1429,13 @@ class VirtualIppServer:
             )
 
         with self._state_cv:
+            if self._offline or self.state.status == PrinterStatus.OFFLINE:
+                return encode_ipp_response(
+                    version=ver,
+                    status_code=IppStatus.SERVER_ERROR_NOT_ACCEPTING_JOBS,
+                    request_id=req.request_id,
+                    status_message="Printer is offline and not accepting jobs",
+                )
             if (
                 self.state.status == PrinterStatus.BUFFER_FULL
                 or self._busy_override
@@ -1188,6 +1459,7 @@ class VirtualIppServer:
                     data=req.document_data,
                 )
             )
+            rec.document_count = 1
             rec.closed = True
             self._enqueue_job_locked(rec)
             group = self._job_attrs_group(rec)
@@ -1206,6 +1478,13 @@ class VirtualIppServer:
                 version=ver, status_code=err[0], request_id=req.request_id, status_message=err[1]
             )
         with self._state_cv:
+            if self._offline or self.state.status == PrinterStatus.OFFLINE:
+                return encode_ipp_response(
+                    version=ver,
+                    status_code=IppStatus.SERVER_ERROR_NOT_ACCEPTING_JOBS,
+                    request_id=req.request_id,
+                    status_message="Printer is offline and not accepting jobs",
+                )
             if (
                 self.state.status == PrinterStatus.BUFFER_FULL
                 or self._busy_override
@@ -1231,6 +1510,13 @@ class VirtualIppServer:
         job_id = _first_int(req.operation_attrs, "job-id", -1)
         last_doc = _first_bool(req.operation_attrs, "last-document", False)
         doc_fmt = _first_str(req.operation_attrs, "document-format", "application/pdf")
+        if not req.document_data and not last_doc:
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=req.request_id,
+                status_message="Send-Document with empty data requires last-document=true",
+            )
         if req.document_data and doc_fmt not in _SUPPORTED_DOC_FORMATS:
             return encode_ipp_response(
                 version=ver,
@@ -1277,7 +1563,7 @@ class VirtualIppServer:
                 )
 
             if req.document_data:
-                doc_num = len(rec.documents) + 1
+                doc_num = rec.document_count + 1
                 doc_name = _first_str(
                     req.operation_attrs, "document-name", f"{rec.job_name}-doc-{doc_num}"
                 )
@@ -1289,6 +1575,7 @@ class VirtualIppServer:
                         data=req.document_data,
                     )
                 )
+                rec.document_count = doc_num
 
             if last_doc:
                 rec.closed = True
@@ -1370,6 +1657,7 @@ class VirtualIppServer:
             rec.state = IppJobState.CANCELED
             rec.state_reasons = ["job-canceled-by-user"]
             rec.completed_at_s = self._uptime_seconds()
+            rec.documents.clear()
             self._state_cv.notify_all()
             group = self._job_attrs_group(rec)
         return encode_ipp_response(
@@ -1402,6 +1690,13 @@ class VirtualIppServer:
 
     def _handle_get_jobs(self, req: IppRequest, ver: tuple[int, int]) -> bytes:
         which = _first_str(req.operation_attrs, "which-jobs", "not-completed").lower()
+        if which not in _VALID_WHICH_JOBS:
+            return encode_ipp_response(
+                version=ver,
+                status_code=IppStatus.CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED,
+                request_id=req.request_id,
+                status_message=f"Unsupported which-jobs value: {which}",
+            )
         limit = _first_int(req.operation_attrs, "limit", 0)
         groups: list[tuple[int, list[tuple[int, str, Any]]]] = []
         with self._lock:
@@ -1436,7 +1731,7 @@ class VirtualIppServer:
     def _create_job_record_locked(self, req: IppRequest) -> IppJobRecord:
         jid = self._next_job_id
         self._next_job_id += 1
-        media_req = _first_str(req.job_attrs, "media", "")
+        media_req = self._extract_requested_media(req.job_attrs)
         media_kw = self._resolve_media_keyword(media_req) or self._default_media_kw
         orient_vals = req.job_attrs.get("orientation-requested")
         orientation = _parse_orientation(orient_vals[0] if orient_vals else None)
@@ -1534,11 +1829,14 @@ class VirtualIppServer:
         delay_s: float,
         fault_status: PrinterStatus | None,
     ) -> None:
+        with self._lock:
+            docs_snapshot = list(rec.documents)
+
         media = MediaConfig.from_pwg_media_keyword(rec.media_keyword, dpi=rec.dpi)
         store_job_id = f"{self.config.device_id}-ipp-{rec.job_id}"
 
         if fault_status is not None:
-            raw_joined = b"".join(d.data for d in rec.documents)
+            raw_joined = b"".join(d.data for d in docs_snapshot)
             job = PrintJob(
                 job_id=store_job_id,
                 device_id=self.config.device_id,
@@ -1566,6 +1864,7 @@ class VirtualIppServer:
                 rec.state = IppJobState.ABORTED
                 rec.state_reasons = ["aborted-by-system"]
                 rec.completed_at_s = self._uptime_seconds()
+                rec.documents.clear()
             return
 
         if delay_s > 0.0 and rec.cancel_event.wait(timeout=delay_s):
@@ -1583,7 +1882,9 @@ class VirtualIppServer:
         backend_used = "virtrig_ipp_server"
         total_pixels = 0
 
-        for doc in rec.documents:
+        for doc in docs_snapshot:
+            if not self._wait_if_faulted_during_processing(rec):
+                return
             if rec.cancel_event.is_set():
                 return
             remaining_pages = self.config.limits.max_pages_per_job - len(combined_pages)
@@ -1620,6 +1921,7 @@ class VirtualIppServer:
                 job_id=f"{store_job_id}-d{doc.document_number}",
                 limits=doc_limits,
                 options=opts,
+                cancel_event=rec.cancel_event,
             )
             if rec.cancel_event.is_set():
                 return
@@ -1711,6 +2013,7 @@ class VirtualIppServer:
             rec.store_job_id = store_job_id
             rec.impressions_completed = len(combined_pages) * rec.copies
             rec.completed_at_s = self._uptime_seconds()
+            rec.documents.clear()
             if completeness == RenderCompleteness.FAILED:
                 self.state.jobs_failed += 1
                 self.state.last_error = (
@@ -1723,3 +2026,30 @@ class VirtualIppServer:
                 self.state.pages_printed += len(combined_pages) * rec.copies
                 rec.state = IppJobState.COMPLETED
                 rec.state_reasons = ["job-completed-successfully"]
+
+    def _wait_if_faulted_during_processing(self, rec: IppJobRecord) -> bool:
+        """Pause active job cleanly if a blocking fault is injected mid-processing."""
+        with self._state_cv:
+            while (
+                not self._stop_event.is_set()
+                and not rec.cancel_event.is_set()
+                and self.state.status in BLOCKING_PRINTER_STATUSES
+                and self.state.status != PrinterStatus.BUFFER_FULL
+            ):
+                if self.config.abort_jobs_on_fault:
+                    rec.state = IppJobState.ABORTED
+                    rec.state_reasons = ["aborted-by-system"]
+                    rec.completed_at_s = self._uptime_seconds()
+                    rec.documents.clear()
+                    self.state.jobs_failed += 1
+                    self.state.last_error = f"Job aborted mid-processing: {self.state.status.value}"
+                    return False
+                rec.state = IppJobState.PROCESSING_STOPPED
+                rec.state_reasons = ["printer-stopped"]
+                self._state_cv.wait(timeout=0.1)
+            if self._stop_event.is_set() or rec.cancel_event.is_set():
+                return False
+            if rec.state == IppJobState.PROCESSING_STOPPED:
+                rec.state = IppJobState.PROCESSING
+                rec.state_reasons = ["job-printing"]
+            return True

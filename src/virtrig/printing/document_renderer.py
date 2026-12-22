@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -916,10 +917,30 @@ def render_document_bytes(
     job_id: str = "ipp-job-1",
     limits: SecurityLimits | None = None,
     options: DocumentRenderOptions | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> PrintJob:
     """Safely render an untrusted document payload, using an isolated subprocess by default."""
     lim = limits or SecurityLimits()
     opts = options or DocumentRenderOptions()
+    if cancel_event is not None and cancel_event.is_set():
+        media = opts.media or MediaConfig.preset("a4", dpi=opts.dpi)
+        return PrintJob(
+            job_id=job_id,
+            device_id=device_id,
+            language="ipp",
+            backend_name="isolated_render_worker",
+            media=media,
+            raw_bytes=b"",
+            completeness=RenderCompleteness.FAILED,
+            copies=min(max(1, opts.copies), lim.max_copies_per_job),
+            diagnostics=[
+                RenderDiagnostic(
+                    severity=DiagnosticSeverity.INFO,
+                    code="RENDER_CANCELED",
+                    message="Document rendering canceled before start.",
+                )
+            ],
+        )
     if len(raw_bytes) > lim.max_job_bytes or not opts.isolate_process:
         return render_document_in_process(
             raw_bytes,
@@ -958,25 +979,69 @@ def render_document_bytes(
         req_path.write_text(json.dumps(req_payload), encoding="utf-8")
 
         clean_env = {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_ENV_KEYS}
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "virtrig.printing._render_worker",
+                str(req_path),
+                str(resp_path),
+            ],
+            # The bounded response file is the worker protocol. Native library
+            # output is untrusted and must not be accumulated in the parent.
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=clean_env,
+        )
+        deadline = time.monotonic() + lim.max_render_seconds
+        timed_out = False
+        canceled = False
         try:
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "virtrig.printing._render_worker",
-                    str(req_path),
-                    str(resp_path),
+            while proc.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    canceled = True
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                if cancel_event is not None:
+                    cancel_event.wait(timeout=0.02)
+                else:
+                    time.sleep(0.02)
+            if canceled or timed_out:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2.0)
+
+        if canceled:
+            return PrintJob(
+                job_id=job_id,
+                device_id=device_id,
+                language="ipp",
+                backend_name="isolated_render_worker",
+                media=media,
+                raw_bytes=b"",
+                completeness=RenderCompleteness.FAILED,
+                copies=min(max(1, opts.copies), lim.max_copies_per_job),
+                diagnostics=[
+                    RenderDiagnostic(
+                        severity=DiagnosticSeverity.INFO,
+                        code="RENDER_CANCELED",
+                        message="Isolated document renderer terminated due to job cancellation.",
+                    )
                 ],
-                # The bounded response file is the worker protocol. Native library
-                # output is untrusted and must not be accumulated in the parent.
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=clean_env,
-                timeout=lim.max_render_seconds,
-                check=False,
+                render_duration_ms=(time.perf_counter() - t0) * 1000.0,
             )
-        except subprocess.TimeoutExpired:
+
+        if timed_out:
             return PrintJob(
                 job_id=job_id,
                 device_id=device_id,

@@ -10,6 +10,7 @@ and real independent CUPS ``ipptool`` verification.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import http.client
 import importlib.util
 import os
@@ -853,3 +854,315 @@ def test_cups_ippeveprinter_mid_processing_cancel_busy_and_disconnect_recovery(
         assertions = PrintAssertions(printer.store, device_id="cups-adv-1")
         jobs = assertions.wait_for_jobs(1, timeout=10.0)
         assert jobs[-1].completeness == RenderCompleteness.COMPLETE
+
+
+# ---------------------------------------------------------------------------
+# Milestone 38 Phase 3: Deep VirtualIppServer RFC 8010/8011 & Security Hardening
+# ---------------------------------------------------------------------------
+
+
+def _raw_http_exchange(port: int, raw: bytes, *, chunk_size: int = 0) -> bytes:
+    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
+        sock.settimeout(5.0)
+        if chunk_size > 0:
+            for i in range(0, len(raw), chunk_size):
+                sock.sendall(raw[i : i + chunk_size])
+        else:
+            sock.sendall(raw)
+        out = bytearray()
+        while True:
+            try:
+                data = sock.recv(4096)
+            except (TimeoutError, ConnectionResetError):
+                break
+            if not data:
+                break
+            out.extend(data)
+        return bytes(out)
+
+
+@requires_ipp_render
+def test_ipp_server_rfc8010_collections_malformed_attrs_and_http_smuggling_guards() -> None:
+    """Regression for IPP-DEF-1, IPP-DEF-2, IPP-DEF-3: collections, RFC 8011 validation & HTTP."""
+    from virtrig.printing.ipp_server import decode_ipp_request
+
+    # 1) RFC 8010 media-col collection attribute (begCollection 0x34 / memberAttrName 0x4A / 0x37)
+    def _pack_raw(tag: int, name: bytes, val: bytes) -> bytes:
+        return (
+            bytes([tag]) + len(name).to_bytes(2, "big") + name + len(val).to_bytes(2, "big") + val
+        )
+
+    pdf = build_synthetic_pdf([SyntheticPdfPage(148.0, 210.0, title="MEDIA-COL A5")])
+    with VirtualIppServer(
+        IppServerConfig(device_id="ipp-harden-1", isolate_render_process=False)
+    ) as srv:
+        ipp_buf = bytearray(b"\x02\x00\x00\x02\x00\x00\x00\x01\x01")
+        ipp_buf.extend(_pack_raw(0x47, b"attributes-charset", b"utf-8"))
+        ipp_buf.extend(_pack_raw(0x48, b"attributes-natural-language", b"en"))
+        ipp_buf.extend(_pack_raw(0x45, b"printer-uri", srv.uri.encode("ascii")))
+        ipp_buf.extend(_pack_raw(0x49, b"document-format", b"application/pdf"))
+        ipp_buf.append(0x02)  # job-attributes-tag
+        ipp_buf.extend(_pack_raw(0x34, b"media-col", b""))
+        ipp_buf.extend(_pack_raw(0x4A, b"", b"media-size-name"))
+        ipp_buf.extend(_pack_raw(0x44, b"", b"iso_a5_148x210mm"))
+        ipp_buf.extend(_pack_raw(0x37, b"", b""))
+        ipp_buf.append(0x03)
+        ipp_buf.extend(pdf)
+
+        parsed = decode_ipp_request(bytes(ipp_buf))
+        assert parsed.job_attrs["media-col"] == [{"media-size-name": ["iso_a5_148x210mm"]}]
+
+        # Deliver over 1-byte fragmented TCP HTTP request!
+        http_req = (
+            f"POST /ipp/print HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            f"Content-Type: application/ipp\r\nContent-Length: {len(ipp_buf)}\r\n\r\n"
+        ).encode("ascii") + bytes(ipp_buf)
+        raw_resp = _raw_http_exchange(srv.port, http_req, chunk_size=1)
+        assert raw_resp.startswith(b"HTTP/1.1 200 OK\r\n")
+        resp_body = raw_resp.split(b"\r\n\r\n", 1)[1]
+        st, _rid, _op, groups = decode_ipp_response(resp_body)
+        assert st == IppStatus.SUCCESSFUL_OK
+        assert groups[0]["media"] == ["iso_a5_148x210mm"]
+        jid = int(groups[0]["job-id"][0])
+        _wait_job_state(srv.uri, jid, {int(IppJobState.COMPLETED)})
+
+        # IPP-DEF-7: completed job clears raw document buffers while preserving document_count
+        rec = srv.get_job_record(jid)
+        assert rec is not None
+        assert rec.document_count == 1
+        assert rec.documents == []
+
+        # 2) Reject unsupported IPP major version (9.0), unsupported charset, missing attrs, bad op
+        bad_ver = build_ipp_request_bytes(
+            int(IppOperation.GET_PRINTER_ATTRIBUTES),
+            version=(9, 0),
+            operation_attrs=[
+                (0x47, "attributes-charset", "utf-8"),
+                (0x48, "attributes-natural-language", "en"),
+                (0x45, "printer-uri", srv.uri),
+            ],
+        )
+        r_ver = _raw_http_exchange(
+            srv.port,
+            f"POST /ipp/print HTTP/1.1\r\nContent-Length: {len(bad_ver)}\r\n\r\n".encode("ascii")
+            + bad_ver,
+        )
+        assert decode_ipp_response(r_ver.split(b"\r\n\r\n", 1)[1])[0] == (
+            IppStatus.SERVER_ERROR_VERSION_NOT_SUPPORTED
+        )
+
+        bad_cs = build_ipp_request_bytes(
+            int(IppOperation.GET_PRINTER_ATTRIBUTES),
+            operation_attrs=[
+                (0x47, "attributes-charset", "iso-8859-1"),
+                (0x48, "attributes-natural-language", "en"),
+                (0x45, "printer-uri", srv.uri),
+            ],
+        )
+        r_cs = _raw_http_exchange(
+            srv.port,
+            f"POST /ipp/print HTTP/1.1\r\nContent-Length: {len(bad_cs)}\r\n\r\n".encode("ascii")
+            + bad_cs,
+        )
+        assert decode_ipp_response(r_cs.split(b"\r\n\r\n", 1)[1])[0] == (
+            IppStatus.CLIENT_ERROR_CHARSET_NOT_SUPPORTED
+        )
+
+        # Invalid orientation-requested & invalid which-jobs
+        st_ori, _, _ = _send_ipp(
+            srv.uri,
+            IppOperation.VALIDATE_JOB,
+            job_attrs=[(0x23, "orientation-requested", 99)],
+        )
+        assert st_ori == IppStatus.CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED
+
+        st_wj, _, _ = _send_ipp(
+            srv.uri,
+            IppOperation.GET_JOBS,
+            op_attrs=[(0x44, "which-jobs", "bogus-filter")],
+        )
+        assert st_wj == IppStatus.CLIENT_ERROR_ATTRIBUTES_OR_VALUES_NOT_SUPPORTED
+
+        # Empty Send-Document with last-document=false rejected per RFC 8011
+        st_cj, _, cg = _send_ipp(srv.uri, IppOperation.CREATE_JOB)
+        assert st_cj == IppStatus.SUCCESSFUL_OK
+        cjid = int(cg[0]["job-id"][0])
+        st_empty, _, _ = _send_ipp(
+            srv.uri,
+            IppOperation.SEND_DOCUMENT,
+            op_attrs=[(0x21, "job-id", cjid), (0x22, "last-document", False)],
+            document_data=b"",
+        )
+        assert st_empty == IppStatus.CLIENT_ERROR_BAD_REQUEST
+        _send_ipp(srv.uri, IppOperation.CANCEL_JOB, op_attrs=[(0x21, "job-id", cjid)])
+
+        # 3) HTTP smuggling & malformed chunked / header framing guards
+        for bad_http, expected_prefix in (
+            (
+                b"POST /ipp/print HTTP/1.1\r\nContent-Length: 10\r\nContent-Length: 20\r\n\r\n",
+                b"HTTP/1.1 400",
+            ),
+            (
+                b"POST /ipp/print HTTP/1.1\r\n"
+                b"Transfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
+                b"HTTP/1.1 400",
+            ),
+            (
+                b"POST /ipp/print HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nabcde\r\n",
+                b"HTTP/1.1 400",
+            ),
+            (
+                b"POST /ipp/print HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcdXX",
+                b"HTTP/1.1 400",
+            ),
+            (
+                b"POST /ipp/print HTTP/1.1\r\n" + b"X-Pad: " + b"A" * 17000 + b"\r\n\r\n",
+                b"HTTP/1.1 431",
+            ),
+        ):
+            resp = _raw_http_exchange(srv.port, bad_http)
+            assert resp.startswith(expected_prefix), (bad_http[:60], resp[:80])
+
+
+@requires_ipp_render
+def test_ipp_server_slow_client_timeout_connection_cap_and_graceful_shutdown() -> None:
+    """Regression for IPP-DEF-2 & IPP-DEF-8: slowloris 408, connection cap 503, offline/shutdown."""
+    pdf = build_synthetic_pdf([SyntheticPdfPage(210.0, 297.0, title="Slowloris Survivor")])
+
+    with VirtualIppServer(
+        IppServerConfig(
+            device_id="ipp-harden-slow",
+            max_concurrent_connections=2,
+            request_timeout_seconds=0.4,
+            isolate_render_process=False,
+        )
+    ) as srv:
+        # 1) Hold 2 slow sockets -> 3rd connection rejected with 503 Service Unavailable
+        s1 = socket.create_connection(("127.0.0.1", srv.port), timeout=2.0)
+        s2 = socket.create_connection(("127.0.0.1", srv.port), timeout=2.0)
+        try:
+            s1.sendall(b"POST /ipp/print HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            s2.sendall(b"POST /ipp/print HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            time.sleep(0.05)
+
+            r503 = _raw_http_exchange(
+                srv.port, b"POST /ipp/print HTTP/1.1\r\nContent-Length: 0\r\n\r\n"
+            )
+            assert r503.startswith(b"HTTP/1.1 503"), r503[:80]
+
+            # Wait for slow clients to hit total request_timeout_seconds -> 408 Request Timeout
+            s1.settimeout(2.0)
+            s1_reply = s1.recv(256)
+            assert s1_reply.startswith(b"HTTP/1.1 408"), s1_reply
+        finally:
+            s1.close()
+            s2.close()
+
+        time.sleep(0.1)
+        # Server recovers cleanly and processes Print-Job
+        st, _, pg = _send_ipp(
+            srv.uri,
+            IppOperation.PRINT_JOB,
+            op_attrs=[(0x49, "document-format", "application/pdf")],
+            document_data=pdf,
+        )
+        assert st == IppStatus.SUCCESSFUL_OK
+        _wait_job_state(srv.uri, int(pg[0]["job-id"][0]), {int(IppJobState.COMPLETED)})
+
+        # IPP-DEF-8: concurrent set_offline toggling alongside active polling must not deadlock
+        def _poll_loop() -> None:
+            for _ in range(10):
+                with contextlib.suppress(OSError):
+                    _send_ipp(srv.uri, IppOperation.GET_PRINTER_ATTRIBUTES)
+                time.sleep(0.01)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_poll_loop)
+            srv.set_offline(True)
+            time.sleep(0.05)
+            srv.set_offline(False)
+            f1.result(timeout=5.0)
+
+        st_ok, _, _ = _send_ipp(srv.uri, IppOperation.GET_PRINTER_ATTRIBUTES)
+        assert st_ok == IppStatus.SUCCESSFUL_OK
+
+
+@requires_ipp_render
+def test_ipp_server_subprocess_cancel_concurrent_fault_resume_and_multi_printer_isolation() -> None:
+    """Regression for IPP-DEF-4, IPP-DEF-5 & multi-printer isolation with isolated PDFium."""
+    pdf = build_synthetic_pdf(
+        [SyntheticPdfPage(210.0, 297.0, title=f"Page {i}") for i in range(1, 5)]
+    )
+    with (
+        VirtualIppServer(
+            IppServerConfig(
+                device_id="ipp-iso-a",
+                printer_name="PrinterA",
+                isolate_render_process=True,
+            )
+        ) as srv_a,
+        VirtualIppServer(
+            IppServerConfig(
+                device_id="ipp-iso-b",
+                printer_name="PrinterB",
+                isolate_render_process=True,
+            )
+        ) as srv_b,
+    ):
+        assert srv_a.port != srv_b.port
+
+        # 1) Fault on PrinterA pauses 2 queued jobs in PROCESSING_STOPPED; PrinterB stays IDLE
+        srv_a.set_status(PrinterStatus.MEDIA_OUT)
+        st1, _, g1 = _send_ipp(
+            srv_a.uri,
+            IppOperation.PRINT_JOB,
+            op_attrs=[(0x49, "document-format", "application/pdf")],
+            document_data=pdf,
+        )
+        st2, _, g2 = _send_ipp(
+            srv_a.uri,
+            IppOperation.PRINT_JOB,
+            op_attrs=[(0x49, "document-format", "application/pdf")],
+            document_data=pdf,
+        )
+        assert st1 == IppStatus.SUCCESSFUL_OK and st2 == IppStatus.SUCCESSFUL_OK
+        jid1, jid2 = int(g1[0]["job-id"][0]), int(g2[0]["job-id"][0])
+        _wait_job_state(srv_a.uri, jid1, {int(IppJobState.PROCESSING_STOPPED)})
+        _wait_job_state(srv_a.uri, jid2, {int(IppJobState.PROCESSING_STOPPED)})
+
+        # PrinterB completes jobs independently while PrinterA is faulted
+        st_b, _, gb = _send_ipp(
+            srv_b.uri,
+            IppOperation.PRINT_JOB,
+            op_attrs=[(0x49, "document-format", "application/pdf")],
+            document_data=pdf,
+        )
+        assert st_b == IppStatus.SUCCESSFUL_OK
+        _wait_job_state(srv_b.uri, int(gb[0]["job-id"][0]), {int(IppJobState.COMPLETED)})
+        assert len(srv_b.store.list_jobs()) == 1
+        assert len(srv_a.store.list_jobs()) == 0
+
+        # Recover PrinterA -> BOTH queued jobs transition out of PROCESSING_STOPPED and complete
+        srv_a.set_status(PrinterStatus.READY)
+        _wait_job_state(srv_a.uri, jid1, {int(IppJobState.COMPLETED)}, timeout=15.0)
+        _wait_job_state(srv_a.uri, jid2, {int(IppJobState.COMPLETED)}, timeout=15.0)
+        assert len(srv_a.store.list_jobs()) == 2
+
+        # 2) Isolated subprocess Cancel-Job + graceful shutdown during active delayed workload
+        srv_b.set_processing_delay(1.5)
+        st_c, _, gc = _send_ipp(
+            srv_b.uri,
+            IppOperation.PRINT_JOB,
+            op_attrs=[(0x49, "document-format", "application/pdf")],
+            document_data=pdf,
+        )
+        assert st_c == IppStatus.SUCCESSFUL_OK
+        jid_c = int(gc[0]["job-id"][0])
+        _wait_job_state(srv_b.uri, jid_c, {int(IppJobState.PROCESSING)})
+        t0 = time.monotonic()
+        st_can, _, _ = _send_ipp(
+            srv_b.uri, IppOperation.CANCEL_JOB, op_attrs=[(0x21, "job-id", jid_c)]
+        )
+        assert st_can == IppStatus.SUCCESSFUL_OK
+        assert time.monotonic() - t0 < 1.0
+        assert len(srv_b.store.list_jobs()) == 1
