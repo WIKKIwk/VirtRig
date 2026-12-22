@@ -114,14 +114,23 @@ def _compile_clients(
     else:
         missing.append("java")
 
-    # 3. C# / .NET
+    # 3. C# / .NET (build inside temp copy to keep repo clean & match installed SDK TFM)
     dotnet_bin = shutil.which("dotnet")
     dotnet_ver = _tool_version([dotnet_bin, "--version"]) if dotnet_bin else None
     if dotnet_bin and dotnet_ver is not None:
         major_str = dotnet_ver.split(".", 1)[0]
         tfm = f"net{major_str}.0" if major_str.isdigit() else "net8.0"
+        dotnet_src = build_dir / "dotnet_src"
+        shutil.copytree(XLANG_ROOT / "printing_dotnet", dotnet_src)
+        csproj = dotnet_src / "PrintingClient.csproj"
+        csproj.write_text(
+            csproj.read_text(encoding="utf-8").replace(
+                "<TargetFramework>net8.0</TargetFramework>",
+                f"<TargetFramework>{tfm}</TargetFramework>",
+            ),
+            encoding="utf-8",
+        )
         dotnet_out = build_dir / "dotnet_out"
-        csproj = XLANG_ROOT / "printing_dotnet" / "PrintingClient.csproj"
         res = subprocess.run(
             [
                 dotnet_bin,
@@ -129,9 +138,9 @@ def _compile_clients(
                 str(csproj),
                 "-c",
                 "Release",
-                f"-p:TargetFramework={tfm}",
                 "-o",
                 str(dotnet_out),
+                "--disable-build-servers",
                 "--nologo",
             ],
             capture_output=True,
