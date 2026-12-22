@@ -35,15 +35,29 @@ Existing compatibility with the upstream CUPS `ippeveprinter`-backed `VirtualIpp
 
 ---
 
-## 3. Dedicated IPP Workload Benchmark (`5135056`)
+## 3. Dedicated IPP Workload Benchmark (`5135056` — Corrected in Milestone 39)
 
-Executed on macOS arm64 (Python `3.12`, `pillow==13.0.0`, `pypdfium2==5.15.2`) using real loopback IPP HTTP/TCP requests:
+> **Correction Notice (Milestone 39, 2026-12-22):** The original Milestone 38 table below described the workloads as `"24 concurrent jobs × 2 PDF docs × 3 pages (72 pages)"` and `"12 concurrent jobs × 2 PDF docs × 3 pages (36 pages)"`, which reads ambiguously as `2 docs × 3 pages/doc = 6 pages/job` (`144` and `72` pages). Independent audit of the original M38 benchmark script confirmed that each job submitted **2 PDF documents totaling 3 pages per job** (`doc1 = 2 pages` + `doc2 = 1 page`), so the originally reported `pages_rendered` (`72` / `36`) and `pages_per_s` (`107.97` / `8.41`) were genuinely measured from `sum(j.page_count)` rather than miscalculated, while the prose wording was misleading and `"documents_rendered"` was computed as `stored_count * 2` instead of reading `IppJobRecord.document_count`.
+>
+> In Milestone 39, the benchmark was promoted into the version-controlled, fully instrumented [`scripts/ipp_workload_benchmark.py`](../../scripts/ipp_workload_benchmark.py) with independent `pypdfium2` fixture page inspection, actual `IppJobRecord.document_count` and `job-impressions-completed` verification, PNG signature checks on every rendered page, and hard assertions (`validate_ipp_benchmark_accounting`, tested in `tests/test_ipp_advanced.py`). Both the exact `[2, 1]` (`3` pages/job) workload and the symmetric `[3, 3]` (`6` pages/job -> `144` / `72` pages) workload are reported below.
 
-| Workload | Configuration | Throughput | Latency (`p50 / p95 / p99`) | RSS (`start -> peak -> end`) | Leaks / Errors |
+### Original Milestone 38 Measurements (`5135056`, Actual Workload: `2` Docs `[2p, 1p]` = `3` Pages/Job)
+
+| Workload | Actual Workload Composition | Throughput | Latency (`p50 / p95 / p99`) | RSS (`start -> peak -> end`) | Leaks / Errors |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Multi-doc in-process** | `24` concurrent jobs × `2` PDF docs × `3` pages (`72` pages, `4` workers) | **`35.99 jobs/s`** (`107.97 pages/s`) | `99.60 / 157.09 / 179.02 ms` | `42.91 -> 89.55 -> 89.45 MB` | `0` errors, `fd_delta=0`, `orphan_delta=0` |
-| **Multi-doc isolated subprocess** | `12` concurrent jobs × `2` PDF docs × `3` pages (`36` pages, `4` workers, `isolate_render_process=True`) | **`2.80 jobs/s`** (`8.41 pages/s`) | `1422.64 / 1430.56 / 1431.19 ms` | parent `89.47 -> 61.66 -> 61.58 MB` | `0` errors, `fd_delta=0`, `orphan_delta=0` |
+| **Multi-doc in-process** | `24` concurrent jobs × `2` PDF docs (`doc1=2p`, `doc2=1p` => `3` pages/job, `48` docs, `72` pages, `4` workers) *(originally worded ambiguously as `2 PDF docs × 3 pages`)* | **`35.99 jobs/s`** (`107.97 pages/s`) | `99.60 / 157.09 / 179.02 ms` | `42.91 -> 89.55 -> 89.45 MB` | `0` errors, `fd_delta=0`, `orphan_delta=0` |
+| **Multi-doc isolated subprocess** | `12` concurrent jobs × `2` PDF docs (`doc1=2p`, `doc2=1p` => `3` pages/job, `24` docs, `36` pages, `4` workers, `isolate_render_process=True`) | **`2.80 jobs/s`** (`8.41 pages/s`) | `1422.64 / 1430.56 / 1431.19 ms` | parent `89.47 -> 61.66 -> 61.58 MB` | `0` errors, `fd_delta=0`, `orphan_delta=0` |
 | **Mid-render cancellation** | `10` trials cancelling active rendering via `Cancel-Job` | — | **`0.359 / 0.455 / 0.455 ms`** (`max 0.455 ms`) | — | `0` leaked jobs, `orphan_delta=0` |
+
+### Instrumented Milestone 39 Measurements (`scripts/ipp_workload_benchmark.py` — Independent `pypdfium2` + PNG Page Verification)
+
+| Workload | Verified Composition (`docs × pages/doc`) | Completed (`jobs / docs / pages / PNGs`) | Throughput (`jobs/s` / `docs/s` / `pages/s`) | Latency (`p50 / p95 / p99`) | Leaks / Errors |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **In-process `[2, 1]`** | `24` jobs × `2` docs (`2p + 1p = 3p/job`, `4` workers) | `24 / 48 / 72 / 72` | `25.61 / 51.23 / 76.84` | `108.04 / 372.22 / 397.64 ms` | `0` errors, `fd_delta=0`, `orphan=0` |
+| **Isolated `[2, 1]`** | `12` jobs × `2` docs (`2p + 1p = 3p/job`, `4` workers) | `12 / 24 / 36 / 36` | `2.63 / 5.25 / 7.88` | `1495.47 / 1548.17 / 1567.57 ms` | `0` errors, `fd_delta=0`, `orphan=0` |
+| **In-process `[3, 3]`** | `24` jobs × `2` docs (`3p + 3p = 6p/job`, `4` workers) | `24 / 48 / 144 / 144` | `19.60 / 39.21 / 117.62` | `198.82 / 213.44 / 218.32 ms` | `0` errors, `fd_delta=0`, `orphan=0` |
+| **Isolated `[3, 3]`** | `12` jobs × `2` docs (`3p + 3p = 6p/job`, `4` workers) | `12 / 24 / 72 / 72` | `2.22 / 4.44 / 13.31` | `1810.22 / 1944.02 / 1958.06 ms` | `0` errors, `fd_delta=0`, `orphan=0` |
+| **Mid-render cancellation** | `10` trials cancelling active isolated render | `0` leaked jobs | — | `0.253 / 0.633 / 0.633 ms` (`max 0.633 ms`) | `orphan=0` |
 
 ---
 

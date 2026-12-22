@@ -1166,3 +1166,61 @@ def test_ipp_server_subprocess_cancel_concurrent_fault_resume_and_multi_printer_
         assert st_can == IppStatus.SUCCESSFUL_OK
         assert time.monotonic() - t0 < 1.0
         assert len(srv_b.store.list_jobs()) == 1
+
+
+@requires_ipp_render
+def test_ipp_workload_benchmark_accounting_assertions() -> None:
+    """Verify IPP benchmark independently inspects PDF pages and rejects accounting mismatches."""
+    from scripts.ipp_workload_benchmark import (
+        inspect_pdf_page_count,
+        run_multidoc_benchmark,
+        validate_ipp_benchmark_accounting,
+    )
+
+    pdf3 = build_synthetic_pdf(
+        [SyntheticPdfPage(210.0, 297.0, title=f"Page {i}") for i in range(1, 4)]
+    )
+    assert inspect_pdf_page_count(pdf3) == 3
+
+    # Exact symmetric 2 docs x 3 pages = 6 pages/job -> 2 jobs = 4 docs, 12 pages
+    res = run_multidoc_benchmark(
+        isolate=False,
+        n_jobs=2,
+        workers=2,
+        doc_page_counts=(3, 3),
+        label="test-3p-3p",
+    )
+    assert res["documents_per_job"] == 2
+    assert res["pages_per_document"] == [3, 3]
+    assert res["pages_per_job"] == 6
+    assert res["documents_rendered"] == 4
+    assert res["pages_rendered"] == 12
+    assert res["impressions_completed_total"] == 12
+    assert res["verified_png_pages"] == 12
+    assert res["errors"] == 0
+
+    # Negative check: mismatched page count (e.g. claiming 2 docs x 3 pages = 6 with only 3 pages)
+    with pytest.raises(AssertionError, match="Rendered page count mismatch"):
+        validate_ipp_benchmark_accounting(
+            jobs_submitted=24,
+            doc_page_counts=(3, 3),
+            jobs_completed=24,
+            documents_rendered=48,
+            pages_rendered=72,
+            impressions_completed_total=72,
+            verified_png_pages=72,
+            errors=0,
+        )
+
+    # Negative check: mismatched document count
+    with pytest.raises(AssertionError, match="Rendered document count mismatch"):
+        validate_ipp_benchmark_accounting(
+            jobs_submitted=12,
+            doc_page_counts=(2, 1),
+            jobs_completed=12,
+            documents_rendered=12,
+            pages_rendered=36,
+            impressions_completed_total=36,
+            verified_png_pages=36,
+            errors=0,
+        )
