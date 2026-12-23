@@ -579,8 +579,10 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
 
         buf.extend(frame)
         dg_updated = await self._consume_standalone_dg(buf, eof=False)
+        self._sync_state_from_store(state)
         replies = self._extract_immediate_control_commands(buf, state)
         if (await self._consume_standalone_dg(buf, eof=False)) or dg_updated:
+            self._sync_state_from_store(state)
             self._publish_state(state)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
 
@@ -597,6 +599,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
             self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
             await self._render_job(raw_job, state, interrupted=False)
             if await self._consume_standalone_dg(buf, eof=False):
+                self._sync_state_from_store(state)
                 self._publish_state(state)
 
         if replies:
@@ -613,6 +616,7 @@ class ZplPrinterAdapter(_BaseVirtualPrinterAdapter):
         if buf:
             self._extract_immediate_control_commands(buf, state)
             await self._consume_standalone_dg(buf, eof=True)
+            self._sync_state_from_store(state)
         self.printer_state.buffer_used_bytes = sum(len(b) for b in self._buffers.values())
         if buf and bytes(buf).strip():
             await self._render_job(bytes(buf), state, interrupted=True)
@@ -929,6 +933,7 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
                     if bytes(buf[offset:]) in (b"\x1b", b"\x1b!"):
                         break
                 elif bytes(buf[offset : offset + 3]) == b"\x1b!?":
+                    self._sync_state_from_store(state)
                     replies.extend(self._build_tspl_status_byte())
                     offset += 3
                     continue
@@ -956,6 +961,7 @@ class TsplPrinterAdapter(_BaseVirtualPrinterAdapter):
         if offset > 0:
             del buf[:offset]
 
+        self._sync_state_from_store(state)
         self.printer_state.buffer_used_bytes = self._total_buffered_bytes()
         self._publish_state(state)
         if replies:

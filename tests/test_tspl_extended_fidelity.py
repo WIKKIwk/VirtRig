@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import socket
 import time
 from io import BytesIO
 from pathlib import Path
@@ -21,6 +22,8 @@ from virtrig.config import DeviceConfig, EngineConfig, TransportConfig
 from virtrig.printing import (
     MediaConfig,
     PillowTsplBackend,
+    PrintAssertions,
+    PrinterStatus,
     RenderCompleteness,
     SecurityLimits,
     compare_png_images,
@@ -28,7 +31,7 @@ from virtrig.printing import (
     get_printer_store,
     parse_tspl,
 )
-from virtrig.testing import SimulationHarness
+from virtrig.testing import SimulationHarness, SyncSimulationHarness
 
 HAS_PRINTING = (
     importlib.util.find_spec("PIL") is not None and importlib.util.find_spec("zxingcpp") is not None
@@ -258,3 +261,37 @@ def test_tspl_malformed_clipped_and_oversized_shape_diagnostics() -> None:
     _, h_diags, _, _ = PillowTsplBackend().render(huge_tspl, media, limits=tiny)
     assert any(d.code == "RASTER_TOO_LARGE" and d.command == "CIRCLE" for d in h_diags)
     assert any(d.code == "RASTER_TOO_LARGE" and d.command == "DMATRIX" for d in h_diags)
+
+
+@requires_printing
+def test_tspl_post_render_fault_injection_not_clobbered() -> None:
+    """Regression: injecting COVER_OPEN right after job completion must never be overwritten."""
+    cfg = EngineConfig(
+        seed=77,
+        devices=[
+            DeviceConfig(
+                id="tspl-race-reg",
+                protocol="tspl_printer",
+                transport=TransportConfig(type="tcp", host="127.0.0.1", port=0),
+                protocol_options={"media_preset": "50x70", "dpmm": 8.0},
+            )
+        ],
+    )
+    job_bytes = b"SIZE 50 mm,70 mm\r\nCLS\r\nBOX 10,10,100,100,2\r\nPRINT 1,1\r\n"
+    with SyncSimulationHarness(cfg, ephemeral_ports=False) as sim:
+        host, port = sim.get_address("tspl-race-reg")
+        store = get_printer_store("tspl-race-reg")
+        assert store is not None
+        pa = PrintAssertions(store, device_id="tspl-race-reg")
+
+        for idx in range(1, 16):
+            sim.set_state("tspl-race-reg", {"printer_status": PrinterStatus.READY.value})
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(job_bytes)
+            pa.wait_for_jobs(idx, timeout=5.0)
+            # Inject fault immediately upon job visibility before handle_frame finishes unwinding
+            sim.set_state("tspl-race-reg", {"printer_status": PrinterStatus.COVER_OPEN.value})
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                sock.sendall(b"\x1b!?")
+                reply = sock.recv(1)
+            assert reply == b"\x01", f"Iteration {idx}: COVER_OPEN clobbered (got {reply!r})"
