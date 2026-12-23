@@ -2,11 +2,20 @@
 
 > **Source of truth** for VirtRig (`virtrig`) implementation progress, published releases, cross-platform reliability benchmarks, interoperability evidence, and honest adoption metrics.
 >
-> **Last updated:** 2026-12-22
+> **Last updated:** 2026-12-23
 
 ---
 
 ## 1. Current state
+
+### Milestone 39 · Native IPP Builtin CLI, IPP Benchmark Integrity, ESC/POS & ZPL Fidelity & Isolated Linux M36–M39 Qualification (`main`, RC5 On HOLD)
+
+- **macOS CI & Full 9/9 3-OS Cross-Language Interop (`4e0f9c7`, `22f35c3`, [`#51225882296`](https://github.com/WIKKIwk/VirtRig/actions/runs/51225882296)):** Confirmed M38 `#51059385385` macOS cancellations (`steps=0`, `runner=''`) were hosted `macOS arm64` runner capacity exhaustion. Pinned `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (`v7.1.0`, `0` OSV CVEs) with `Go 1.26.12` and enabled `--require-all` across all three OSes; fixed a real post-await fault-state clobbering race (`22f35c3`) caught on Ubuntu (`#51076750989`); verified **9/9 PASS** (`Go 1.26.12` + `Java` + `.NET 11.0.101` on `ubuntu-latest`, `macos-latest`, and `windows-latest`, `missing_toolchains: []`, `MAE = 0.0`, `0` leaks).
+- **IPP Benchmark Arithmetic Audit & Instrumented Harness (`daf82d5`, [`scripts/ipp_workload_benchmark.py`](scripts/ipp_workload_benchmark.py), [`VIRTUAL_IPP_SERVER_HARDENING_M38.md`](docs/audits/VIRTUAL_IPP_SERVER_HARDENING_M38.md)):** Verified M38 submitted `2` docs totaling `3` pages/job (`2p + 1p`), confirming measured `pages_rendered` (`72`/`36`) were real while prose wording was ambiguous; added independent `pypdfium2` fixture page checks, `IppJobRecord.document_count`, `job-impressions-completed`, and PNG signature assertions (`validate_ipp_benchmark_accounting`) and measured both `[2, 1]` (`72`/`36` pages) and symmetric `[3, 3]` (`144`/`72` pages) on macOS and Linux.
+- **Native Cross-Platform IPP CLI (`7a6263c`, `2e9c1f6`, `263e84b`, `virtrig printing ipp --backend builtin`, `examples/printing/ipp_builtin_cli_demo.py`):** Exposed `VirtualIppServer` via CLI for native Linux/macOS/Windows use without CUPS (loopback-only default, A4/A5/Letter/Legal + custom `--width-mm`/`--height-mm`, queue/document/payload/page/timeout limits, `--isolate-render`/`--no-isolate-render`, `--monochrome`, `-o/--out-dir`, `--inspector`, graceful `SIGINT`/`SIGTERM` shutdown) while preserving `--backend cups` default and `READY ipp_uri=` prefix compatibility.
+- **Advanced ESC/POS & ZPL II Fidelity (`7c3e34f`, `tests/test_zpl_escpos_fidelity_m39.py`):** Added expanded Epson `ESC t` codepages (`11` pages + explicit `UNSUPPORTED_COMMAND` warnings), `ESC 2`/`ESC 3 n` line spacing, `ESC G` double-strike, `GS H 1/3` HRI above/both, `GS v 0` scaling modes `0..3`, right-aligned bitmaps, ZPL II vector SVG parity for `^GF`/`^XG` bitmaps and rotated/reversed text, plus two cross-OS font-free golden fixtures verified over live TCP with `zxing-cpp` and `pypdfium2`.
+- **Isolated Linux M36–M39 Qualification & 1-Hour M39 Soak (`7248359`, [`#51226597244`](https://github.com/WIKKIwk/VirtRig/actions/runs/51226597244), [`PERFORMANCE_INVESTIGATION_M36_M39_LINUX.md`](docs/audits/PERFORMANCE_INVESTIGATION_M36_M39_LINUX.md)):** 10 balanced alternating blocks (`40` trials) on `ubuntu-latest` (`AMD EPYC 9V74`) narrowed paired 95% CIs across M36–M39 to **`[-0.67%, +1.02%]`** (`60 s` sustained spread `< 0.85%`: `295.13`–`297.57 ops/s`, `0` errors/leaks). Genuine 1-hour (`3,600.669 s`) M39 soak completed **`1,531,267` ops** (`425.27 ops/s`, `0` errors, `23/23` fault/isolation cycles, RSS `44.20 -> 77.59 -> 72.92 MB`, `fd_delta = 0`, `task_delta = 0`).
+- **Qualification & Release Policy (`263e84b`):** `511 passed, 5 skipped`, Ruff (`393` files) & strict Mypy (`109` files) clean, `5/5` wheel/sdist installs & upgrades, `5/5` external industrial apps (`12/12` PASS), license audit `0` failures, `9/9` workflow actions `0` OSV CVEs. External `pillow==13.0.0` (`GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940`) remains latest on PyPI, so **`v0.7.0-rc.5`** and **stable `v0.7.0`** strictly remain on **HOLD**. PR `#34` stays Draft/HOLD; all `16` open community issues preserved.
 
 ### Milestone 38 · Deep `VirtualIppServer` Hardening, TSPL2 Shapes/`DMATRIX`, 3-OS Cross-Language Interop & Controlled M36/M37/M38 Qualification (`main`, RC5 On HOLD)
 

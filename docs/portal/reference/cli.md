@@ -19,7 +19,7 @@ VirtRig installs the `virtrig` CLI entry point (also runnable as `python -m virt
 | `virtrig hardware doctor [--json]` | `v0.6.0` | Run read-only, zero-privilege OS virtual hardware capability checks (6 states) |
 | `virtrig hardware show <solution_id> [--json]` | `v0.6.0` | Print complete verified metadata, privileges, limitations, and test procedure for one provider |
 | `virtrig printing doctor [--json]` | `v0.7.0-rc.2` | Read-only check of VirtRig printing extras (`[printing]`, `[printing-ipp]`) and host OS CUPS/IPP tools |
-| `virtrig printing ipp [--name ...] [--port 0] [--media a4] [--dpi 150] [--inspector] [--register-cups-queue NAME] [--duration SEC]` | `v0.7.0-rc.2` | Start a loopback-only virtual IPP printer with optional read-only browser inspector and opt-in temporary CUPS queue |
+| `virtrig printing ipp [--backend cups\|builtin] [--name ...] [--host 127.0.0.1] [--port 0] [--media a4\|a5\|letter\|legal] [--width-mm W --height-mm H] [--dpi 150] [--max-queued-jobs 16] [--max-documents-per-job 16] [--max-job-bytes N] [--isolate-render\|--no-isolate-render] [--monochrome] [-o DIR] [--inspector] [--register-cups-queue NAME] [--duration SEC]` | `v0.7.0-rc.2` (`--backend builtin`: post-RC4 `main`) | Start a loopback-only virtual IPP printer via upstream CUPS (`--backend cups`, default) or VirtRig's native cross-platform RFC 8010/8011 server (`--backend builtin`, Linux/macOS/Windows, zero CUPS required) with optional read-only browser inspector and automatic job export |
 | `virtrig printing thermal [--protocol zpl\|escpos\|tspl] [--port 0] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--inspector] [--duration SEC]` | `v0.7.0-rc.4` | Start a loopback TCP virtual thermal printer (`zpl_printer`, `escpos_printer`, or `tspl_printer`) with optional read-only browser inspector and automatic page export |
 | `virtrig printing render <file\|-> [--protocol zpl\|escpos\|tspl] [--media 50x70] [--width-mm W --height-mm H] [--dpi 203 \| --dpmm 8] [--orientation portrait\|landscape] [--pdf] [--svg] [--max-job-bytes N] [-o DIR] [--decode-barcodes] [--json]` | `v0.7.0-rc.4` | Render a raw ZPL II, ESC/POS, or TSPL/TSPL2 file offline to PNG/PDF/SVG with physical geometry, explicit diagnostics, and optional independent `zxing-cpp` barcode decoding |
 
@@ -44,4 +44,9 @@ virtrig printing render examples/printing/cli_samples/label_50x70.zpl --protocol
 virtrig printing render examples/printing/cli_samples/label_50x70.tspl --protocol tspl --media 50x70 --dpmm 8 --pdf --svg --decode-barcodes -o /tmp/tspl_out --json
 virtrig printing render examples/printing/cli_samples/receipt_80mm.bin --protocol escpos --media receipt_80mm --dpi 203 --pdf --decode-barcodes -o /tmp/escpos_out --json
 virtrig printing thermal --protocol tspl --port 9100 --media 50x70 --dpmm 8 --inspector
+# Native cross-platform IPP server (no CUPS required; Linux/macOS/Windows; post-RC4 main, requires virtrig[printing-ipp])
+virtrig printing ipp --backend builtin --name "VirtRig-A4" --media a4 --dpi 150 --inspector
+virtrig printing ipp --backend builtin --name "VirtRig-Letter" --media letter --dpi 150 -o /tmp/ipp_out
+virtrig printing ipp --backend builtin --name "VirtRig-Custom" --width-mm 120 --height-mm 180 --dpi 150 --max-queued-jobs 8
+python examples/printing/ipp_builtin_cli_demo.py
 ```
