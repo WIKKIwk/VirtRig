@@ -926,7 +926,6 @@ def _cmd_printing_ipp(
             )
 
         if backend == "builtin":
-            require_ipp_render_extras()
             effective_default = "custom" if custom_media_tuple else default_media
             srv_cfg = IppServerConfig(
                 printer_name=printer_name,
@@ -941,6 +940,7 @@ def _cmd_printing_ipp(
                 isolate_render_process=isolate_render,
                 limits=limits,
             )
+            require_ipp_render_extras()
         else:
             cups_cfg = IppPrinterConfig(
                 printer_name=printer_name,

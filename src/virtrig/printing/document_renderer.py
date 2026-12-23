@@ -50,15 +50,19 @@ _PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_p
 def require_ipp_render_extras() -> tuple[Any, Any]:
     """Import and return ``(PIL.Image, pypdfium2)`` or raise an actionable install error."""
     missing: list[str] = []
+    image_mod: Any = None
+    pdfium_mod: Any = None
     try:
-        from PIL import Image as image_mod
+        from PIL import Image as pil_image
+
+        image_mod = pil_image
     except ImportError:
-        image_mod = None  # type: ignore[assignment]
         missing.append("pillow")
     try:
-        import pypdfium2 as pdfium_mod
+        import pypdfium2 as pdfium_pkg
+
+        pdfium_mod = pdfium_pkg
     except ImportError:
-        pdfium_mod = None
         missing.append("pypdfium2")
     if missing:
         joined = ", ".join(missing)
