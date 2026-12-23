@@ -993,11 +993,20 @@ class VirtualIppServer:
         self._bound_port = int(sockets[0].getsockname()[1])
 
     async def _close_listener_only(self) -> None:
-        if self._server is not None:
-            self._server.close()
+        server = self._server
+        self._server = None
+        if server is not None:
+            server.close()
+        for task in list(self._active_connections):
+            task.cancel()
+        if self._active_connections:
             with contextlib.suppress(Exception):
-                await self._server.wait_closed()
-            self._server = None
+                async with asyncio.timeout(1.0):
+                    await asyncio.gather(*list(self._active_connections), return_exceptions=True)
+        if server is not None:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(1.0):
+                    await server.wait_closed()
 
     async def _reopen_listener_only(self) -> None:
         if self._server is None:
@@ -1009,11 +1018,6 @@ class VirtualIppServer:
 
     async def _shutdown_server_async(self) -> None:
         await self._close_listener_only()
-        for task in list(self._active_connections):
-            task.cancel()
-        if self._active_connections:
-            with contextlib.suppress(Exception):
-                await asyncio.gather(*self._active_connections, return_exceptions=True)
 
     def _on_client_connected(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

@@ -74,6 +74,7 @@ def _send_ipp(
     job_attrs: list[tuple[int, str, Any]] | None = None,
     document_data: bytes = b"",
     chunked: bool = False,
+    timeout: float = 10.0,
 ) -> tuple[int, dict[str, list[Any]], list[dict[str, list[Any]]]]:
     parsed = urlparse(uri)
     host = parsed.hostname or "127.0.0.1"
@@ -92,7 +93,7 @@ def _send_ipp(
         job_attrs=job_attrs,
         document_data=document_data,
     )
-    conn = http.client.HTTPConnection(host, port, timeout=10.0)
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         if chunked:
             conn.putrequest("POST", "/ipp/print")
@@ -1072,8 +1073,8 @@ def test_ipp_server_slow_client_timeout_connection_cap_and_graceful_shutdown() -
         # IPP-DEF-8: concurrent set_offline toggling alongside active polling must not deadlock
         def _poll_loop() -> None:
             for _ in range(10):
-                with contextlib.suppress(OSError):
-                    _send_ipp(srv.uri, IppOperation.GET_PRINTER_ATTRIBUTES)
+                with contextlib.suppress(OSError, http.client.HTTPException):
+                    _send_ipp(srv.uri, IppOperation.GET_PRINTER_ATTRIBUTES, timeout=0.5)
                 time.sleep(0.01)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
