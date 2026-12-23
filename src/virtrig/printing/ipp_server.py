@@ -796,8 +796,7 @@ class VirtualIppServer:
         del path, headers
         if method != "POST":
             return (
-                b"HTTP/1.1 405 Method Not Allowed\r\n"
-                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             )
         try:
             ipp_req = decode_ipp_request(body)

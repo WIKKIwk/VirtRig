@@ -29,10 +29,9 @@ import psutil
 REPO = Path(__file__).resolve().parents[1]
 
 DEFAULT_REVISIONS: tuple[tuple[str, str], ...] = (
-    ("M36", "42d8155ee81f569f7e115eb8c9ad622b3630a6e0"),
-    ("M37", "47dd014038cdbab5c4830b9b6e9cdd04693af712"),
     ("M38", "5135056e89dc583ed072b288e8b56254ca2c7f49"),
-    ("M39", "HEAD"),
+    ("M39", "2e9c1f6722bdda7eb1382f285f397df2941ac407"),
+    ("M40", "HEAD"),
 )
 
 # Two-sided 95% Student-t critical values by degrees of freedom (df = n - 1)
@@ -212,6 +211,10 @@ async def _main():
     res["virtrig_file"] = str(Path(virtrig.__file__).resolve())
     res["cpu_time_s"] = round(cpu_s, 4)
     res["cpu_ms_per_op"] = round(cpu_s * 1000.0 / max(1, res["total_ops"]), 4)
+    try:
+        res["resources"]["uss_end_mb"] = round(proc.memory_full_info().uss / (1024 * 1024), 2)
+    except Exception:
+        res["resources"]["uss_end_mb"] = None
     res.pop("samples", None)
     Path({str(out_path)!r}).write_text(json.dumps(res), encoding="utf-8")
 
@@ -390,6 +393,10 @@ def main(argv: list[str] | None = None) -> int:
                 "rss_peak_mb": _paired_stats(
                     [t["resources"]["rss_peak_mb"] for t in by_rev[ra]],
                     [t["resources"]["rss_peak_mb"] for t in by_rev[rb]],
+                ),
+                "rss_end_mb": _paired_stats(
+                    [t["resources"]["rss_end_mb"] for t in by_rev[ra]],
+                    [t["resources"]["rss_end_mb"] for t in by_rev[rb]],
                 ),
             }
 

@@ -213,7 +213,7 @@ jobs:
           if-no-files-found: ignore
 
   perf-compare-linux:
-    name: Controlled Linux Performance Qualification (M36-M39)
+    name: Controlled Linux Performance Qualification (M38-M40)
     if: inputs.suite == 'perf_compare'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -235,7 +235,7 @@ jobs:
           uv python install 3.12
           uv sync --locked --extra printing --extra printing-ipp --python 3.12
 
-      - name: Run 10-block balanced M36-M39 benchmark + 60s sustained + instrumented IPP benchmark
+      - name: Run 10-block balanced M38-M40 benchmark + 60s sustained + instrumented IPP benchmark
         run: |
           mkdir -p "${RUNNER_TEMP}/artifacts/perf_compare_linux"
           uv run --no-sync python scripts/controlled_perf_benchmark.py \
@@ -244,7 +244,7 @@ jobs:
             --warmup 2.0 \
             --cooldown 1.5 \
             --sustained-duration 60 \
-            --json-out "${RUNNER_TEMP}/artifacts/perf_compare_linux/m36_m39_linux.json"
+            --json-out "${RUNNER_TEMP}/artifacts/perf_compare_linux/m38_m40_linux.json"
           uv run --no-sync python scripts/ipp_workload_benchmark.py \
             --json-out "${RUNNER_TEMP}/artifacts/perf_compare_linux/ipp_benchmark_linux.json"
 
