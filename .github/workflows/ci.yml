@@ -100,6 +100,11 @@ jobs:
         if: runner.os == 'macOS' && github.event_name == 'push'
         run: |
           VIRTRIG_ALLOW_DISPOSABLE_CUPS_L2=1 uv run --no-sync pytest tests/test_native_os_printing.py -v
+      - name: Run Windows native IPP interoperability verification (PowerShell client)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/interop/windows_ipp_interop.ps1 -PythonExe ".venv/Scripts/python.exe"
       - name: Run synthetic industrial & IPP workflow demos
         run: |
           uv run --no-sync python examples/printing/erp_label_demo.py --dpi 203
