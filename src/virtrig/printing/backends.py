@@ -894,26 +894,34 @@ class PillowZplBackend:
                         wrapped = _wrap_text_to_pixels(
                             elem.text, unscaled_block_w, font, measure_draw
                         )
-                        lines = wrapped[: elem.block_max_lines]
+                        lines = wrapped if elem.is_text_block else wrapped[: elem.block_max_lines]
 
                     line_step = max(8, elem.font_height + elem.block_line_spacing)
                     widths = []
                     for ln in lines:
                         bbox = measure_draw.textbbox((0, 0), ln, font=font)
                         widths.append(max(1, bbox[2] - bbox[0]))
-                    if elem.block_width is not None:
+                    if elem.is_text_block and elem.block_width is not None:
+                        unscaled_w = max(1, round(elem.block_width / scale_x))
+                        patch_h = max(1, elem.block_height or (elem.font_height + 4))
+                    elif elem.block_width is not None:
                         unscaled_w = max(
                             max(1, round(elem.block_width / scale_x)), max(widths, default=1)
                         )
+                        patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
                     else:
                         unscaled_w = max(widths, default=1) + 4
-                    patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
+                        patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
 
                     if not _fits_raster(unscaled_w, patch_h, limits.max_pixels, diags, "text"):
                         continue
                     patch = image_mod.new("L", (unscaled_w, patch_h), 255)
                     draw = image_draw_mod.Draw(patch)
+                    rendered_lines: list[tuple[int, int, str]] = []
                     for l_idx, ln in enumerate(lines):
+                        ly = l_idx * line_step
+                        if elem.is_text_block and ly >= patch_h:
+                            break
                         lw = widths[l_idx]
                         if elem.block_width and elem.block_align == "C":
                             tx = max(0, (unscaled_w - lw) // 2)
@@ -921,12 +929,17 @@ class PillowZplBackend:
                             tx = max(0, unscaled_w - lw)
                         else:
                             tx = 0
-                        draw.text((tx, l_idx * line_step), ln, fill=0, font=font)
+                        draw.text((tx, ly), ln, fill=0, font=font)
+                        rendered_lines.append((tx, ly, ln))
 
                 if abs(scale_x - 1.0) > 0.01:
                     scaled_w = max(1, round(unscaled_w * scale_x))
                     if elem.block_width is not None:
-                        scaled_w = max(elem.block_width, scaled_w)
+                        scaled_w = (
+                            elem.block_width
+                            if elem.is_text_block
+                            else max(elem.block_width, scaled_w)
+                        )
                     if not _fits_raster(scaled_w, patch_h, limits.max_pixels, diags, "text"):
                         patch.close()
                         continue
@@ -950,7 +963,38 @@ class PillowZplBackend:
                 if include_svg:
                     svg_fill = "white" if elem.reverse else "black"
                     rot_deg = {"N": 0, "R": 90, "I": 180, "B": 270}.get(elem.orientation, 0)
-                    if rot_deg == 0:
+                    if elem.is_text_block:
+                        clip_id = f"virtrig-tb-{len(svg_defs)}"
+                        svg_defs.append(
+                            f'<clipPath id="{clip_id}">'
+                            f'<rect x="{x0}" y="{y0}" width="{rot_w}" height="{rot_h}"/>'
+                            f"</clipPath>"
+                        )
+                        tb_inner: list[str] = []
+                        for _tx, ly, ln in rendered_lines:
+                            tb_inner.append(
+                                f'<text x="{x0}" y="{y0 + ly + elem.font_height}" '
+                                f'font-family="sans-serif" font-size="{elem.font_height}" '
+                                f'fill="{svg_fill}">{html.escape(ln)}</text>'
+                            )
+                        if rot_deg == 0:
+                            svg_parts.append(
+                                f'<g data-element="text-block" clip-path="url(#{clip_id})">'
+                                f"{''.join(tb_inner)}</g>"
+                            )
+                        else:
+                            cx = x0 + rot_w / 2.0
+                            cy = y0 + rot_h / 2.0
+                            svg_parts.append(
+                                f'<g data-element="text-block" clip-path="url(#{clip_id})">'
+                                f'<text x="{cx:.1f}" y="{cy:.1f}" '
+                                f'font-family="sans-serif" font-size="{elem.font_height}" '
+                                f'fill="{svg_fill}" text-anchor="middle" '
+                                f'transform="rotate({rot_deg} {cx:.1f} {cy:.1f})">'
+                                f"{html.escape(' '.join(ln for _, _, ln in rendered_lines))}"
+                                f"</text></g>"
+                            )
+                    elif rot_deg == 0:
                         svg_parts.append(
                             f'<text x="{x0}" y="{y0 + elem.font_height}" '
                             f'font-family="sans-serif" font-size="{elem.font_height}" '
@@ -978,7 +1022,8 @@ class PillowZplBackend:
                     )
 
             elif isinstance(elem, ZplBarcodeElement):
-                extracted_texts.append(elem.data)
+                hri_label = elem.display_text if elem.display_text is not None else elem.data
+                extracted_texts.append(hri_label)
                 try:
                     if elem.symbology == "qr":
                         bc_img = render_qr_code(
@@ -1003,7 +1048,7 @@ class PillowZplBackend:
                         if elem.print_interpretation:
                             with _checkout_font(max(12, min(22, elem.height // 3))) as hri_font:
                                 m_draw = _get_measure_draw(image_mod, image_draw_mod)
-                                tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
+                                tb = m_draw.textbbox((0, 0), hri_label, font=hri_font)
                                 tw, th = tb[2] - tb[0], tb[3] + 4
                                 total_w = max(bars.width, tw + 8)
                                 total_h = bars.height + th + 6
@@ -1013,11 +1058,11 @@ class PillowZplBackend:
                                 bx = (total_w - bars.width) // 2
                                 tx = (total_w - tw) // 2
                                 if elem.interpretation_above:
-                                    d.text((tx, 2), elem.data, fill=0, font=hri_font)
+                                    d.text((tx, 2), hri_label, fill=0, font=hri_font)
                                     bc_img.paste(bars, (bx, th + 4))
                                 else:
                                     bc_img.paste(bars, (bx, 0))
-                                    d.text((tx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                                    d.text((tx, bars.height + 2), hri_label, fill=0, font=hri_font)
                             bars.close()
                         else:
                             bc_img = bars
@@ -1235,14 +1280,16 @@ class PillowEscPosBackend:
                             total_w += sp.width
                             max_h = max(max_h, sp.height)
 
-                        if item.align == "center":
+                        if item.x_offset_dots is not None:
+                            start_x = m_left + item.x_offset_dots
+                        elif item.align == "center":
                             start_x = m_left + max(0, (printable_w - total_w) // 2)
                         elif item.align == "right":
                             start_x = m_left + max(0, printable_w - total_w)
                         else:
                             start_x = m_left
 
-                        if total_w > printable_w:
+                        if (start_x - m_left) + total_w > printable_w:
                             clipped_any = True
                             diagnostics.append(
                                 RenderDiagnostic(
@@ -1505,19 +1552,18 @@ class PillowEscPosBackend:
                                 bmp_img.close()
                                 bmp_img = resized_bmp
                         try:
-                            bx = (
-                                m_left + max(0, (printable_w - bw) // 2)
-                                if item.align == "center"
-                                else (
-                                    m_left + max(0, printable_w - bw)
-                                    if item.align == "right"
-                                    else m_left
-                                )
-                            )
+                            if item.x_offset_dots is not None:
+                                bx = m_left + item.x_offset_dots
+                            elif item.align == "center":
+                                bx = m_left + max(0, (printable_w - bw) // 2)
+                            elif item.align == "right":
+                                bx = m_left + max(0, printable_w - bw)
+                            else:
+                                bx = m_left
                             _ensure_scratch(cursor_y + bh + m_bottom)
                             _composite_bw(scratch, bmp_img, bx, cursor_y)
                             boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))
-                            if bw > printable_w:
+                            if (bx - m_left) + bw > printable_w:
                                 clipped_any = True
                                 diagnostics.append(
                                     RenderDiagnostic(
@@ -1530,7 +1576,10 @@ class PillowEscPosBackend:
                                         ),
                                     )
                                 )
-                            cursor_y += bh + 6
+                            if item.line_spacing_dots is not None:
+                                cursor_y += max(bh, item.line_spacing_dots)
+                            else:
+                                cursor_y += bh + 6
                         finally:
                             bmp_img.close()
 

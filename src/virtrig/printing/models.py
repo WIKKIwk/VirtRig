@@ -108,6 +108,8 @@ class DecodedBarcode:
     format_name: str
     text: str
     position: tuple[int, int, int, int] | None = None  # (left, top, right, bottom)
+    content_type: str | None = None
+    symbology_identifier: str | None = None
 
 
 @dataclass(frozen=True)

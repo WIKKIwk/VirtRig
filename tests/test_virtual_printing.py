@@ -553,9 +553,8 @@ class TestEscPosRenderingAndStatus:
         # Mode 32 with only 1 of 3 data bytes: truncated-data diagnostic.
         _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A20010080"))
         assert any(d.code == "MALFORMED_RASTER_IMAGE" for d in diags)
-        # Mode 33 (double-density, complete 3-byte column) is explicitly
-        # deferred rather than mis-rendered or called malformed.
-        _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A210100800001"))
+        # Unknown ESC * mode 99 (0x63) emits an explicit UNSUPPORTED_COMMAND diagnostic.
+        _img, _p, diags, _c = self._escpos_image(bytes.fromhex("1B2A63010080"))
         assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags)
 
     def test_escpos_esc_star_element_limit_first_excess(self) -> None:

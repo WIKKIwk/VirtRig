@@ -297,9 +297,9 @@ async def test_malformed_and_unsupported_commands_report_explicit_diagnostics() 
     assert comp_z == RenderCompleteness.PARTIAL
     assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags_z)
 
-    # 3) ESC/POS double-density ESC * mode 1 -> PARTIAL + explicit diagnostic
+    # 3) ESC/POS unknown ESC * mode 99 -> PARTIAL + explicit diagnostic
     _, diags_e, comp_e, _ = PillowEscPosBackend().render(
-        b"\x1b@Hello\n\x1b*\x01\x04\x00\xff\x00\xff\x00\n\x1dV\x00", media_receipt
+        b"\x1b@Hello\n\x1b*\x63\x04\x00\n\x1dV\x00", media_receipt
     )
     assert comp_e == RenderCompleteness.PARTIAL
     assert any(d.code == "UNSUPPORTED_COMMAND" for d in diags_e)

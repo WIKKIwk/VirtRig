@@ -21,7 +21,19 @@ _CODEPAGE_MAP: dict[int, str] = {
     17: "cp866",
     18: "cp852",
     19: "cp858",
+    60: "cp855",
+    61: "cp857",
+    62: "cp862",
+    63: "cp864",
+    64: "cp737",
+    65: "cp851",
+    66: "cp869",
+    72: "cp1250",
     73: "cp1251",
+    74: "cp1253",
+    75: "cp1254",
+    76: "cp1255",
+    78: "cp1257",
     255: "utf-8",
 }
 
@@ -43,6 +55,7 @@ class EscPosLineItem:
     align: str  # left, center, right
     spans: tuple[EscPosTextSpan, ...]
     line_spacing_dots: int | None = None
+    x_offset_dots: int | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +96,8 @@ class EscPosBitmapItem:
     width_dots: int = 0
     bytes_per_column: int = 1
     column_major: bool = False
+    x_offset_dots: int | None = None
+    line_spacing_dots: int | None = None
 
 
 EscPosItem = EscPosLineItem | EscPosFeedItem | EscPosBarcodeItem | EscPosQrItem | EscPosBitmapItem
@@ -152,13 +167,26 @@ def next_stream_command(data: bytearray, offset: int) -> tuple[int, int | None]:
                 else:
                     i += 5
             else:
-                i += 5 if cmd == ord("p") else 3 if cmd in b"aE-M!dJt3GR" else 2
+                i += (
+                    5
+                    if cmd == ord("p")
+                    else 4
+                    if cmd == ord("$")
+                    else 3
+                    if cmd in b"aE-M!dJt3GR"
+                    else 2
+                )
         elif lead == FS:
             i += 2
-        elif cmd in b"Vv(k":
+        elif cmd in b"Vv(kL":
             if i + 3 > n:
                 break
             mode = data[i + 2]
+            if cmd == ord("L"):
+                if i + 4 > n:
+                    break
+                i += 4
+                continue
             if cmd == ord("V"):
                 end = i + (4 if mode in (65, 66) else 3)
                 return i, end if end <= n else None
@@ -219,6 +247,8 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     height_scale = 1
     font_b = False
     line_spacing_dots: int | None = None
+    left_margin_dots = 0
+    abs_pos_dots: int | None = None
     encoding = "utf-8"
 
     bc_height = 80
@@ -237,6 +267,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     def _reset_style() -> None:
         nonlocal align, bold, double_strike, underline, invert
         nonlocal width_scale, height_scale, font_b, line_spacing_dots
+        nonlocal left_margin_dots, abs_pos_dots
         align = "left"
         bold = False
         double_strike = False
@@ -246,6 +277,8 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
         height_scale = 1
         font_b = False
         line_spacing_dots = None
+        left_margin_dots = 0
+        abs_pos_dots = None
 
     def _decode_bytes(buf: bytes) -> str:
         if encoding == "utf-8":
@@ -294,7 +327,15 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
             )
             text_buf.clear()
 
+    def _effective_x_offset() -> int | None:
+        if abs_pos_dots is not None:
+            return left_margin_dots + abs_pos_dots
+        if left_margin_dots > 0:
+            return left_margin_dots
+        return None
+
     def _flush_line(*, emit_blank: bool = False) -> None:
+        nonlocal abs_pos_dots
         _flush_span()
         if line_spans:
             _add_item(
@@ -302,11 +343,14 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     align=align,
                     spans=tuple(line_spans),
                     line_spacing_dots=line_spacing_dots,
+                    x_offset_dots=_effective_x_offset(),
                 )
             )
             line_spans.clear()
+            abs_pos_dots = None
         elif emit_blank:
             _add_item(EscPosFeedItem(lines=1))
+            abs_pos_dots = None
 
     n = len(raw_bytes)
     i = 0
@@ -351,11 +395,15 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 width_scale = 2 if (mode & 0x20) else 1
                 underline = 1 if (mode & 0x80) else 0
                 i += 3
+            elif cmd == ord("$") and i + 3 < n:  # ESC $ nL nH — Set absolute print position
+                abs_pos_dots = raw_bytes[i + 2] + (raw_bytes[i + 3] << 8)
+                i += 4
             elif cmd == 0x2A:  # ESC * — Select Bit-Image Mode (Epson)
                 # Five-byte header: ESC * <m> <nL> <nH>, then column data.
-                # m=0: 8-dot single-density (1 byte/column, 8 dots tall);
-                # m=32: 24-dot single-density (3 bytes/column, 24 dots tall).
-                # Double-density modes m=1/33 are explicitly deferred below.
+                # m=0:  8-dot single-density (1 byte/column, 8 dots tall)
+                # m=1:  8-dot double-density (1 byte/column, 8 dots tall, native pitch)
+                # m=32: 24-dot single-density (3 bytes/column, 24 dots tall)
+                # m=33: 24-dot double-density (3 bytes/column, 24 dots tall, native pitch)
                 _flush_line(emit_blank=False)
                 if i + 4 >= n:
                     result.diagnostics.append(
@@ -375,9 +423,9 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 mode = raw_bytes[i + 2]
                 ncols = raw_bytes[i + 3] + (raw_bytes[i + 4] << 8)
                 data_start = i + 5
-                if mode in (0, 32):
-                    bytes_per_column = 1 if mode == 0 else 3
-                    height_dots = 8 if mode == 0 else 24
+                if mode in (0, 1, 32, 33):
+                    bytes_per_column = 1 if mode in (0, 1) else 3
+                    height_dots = 8 if mode in (0, 1) else 24
                     data_len = ncols * bytes_per_column
                     if ncols <= 0:
                         result.diagnostics.append(
@@ -419,41 +467,11 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                                 width_dots=ncols,
                                 bytes_per_column=bytes_per_column,
                                 column_major=True,
+                                x_offset_dots=_effective_x_offset(),
+                                line_spacing_dots=line_spacing_dots,
                             )
                         )
-                        i = data_start + data_len
-                elif mode in (1, 33):
-                    bytes_per_column = 1 if mode == 1 else 3
-                    data_len = ncols * bytes_per_column
-                    if data_start + data_len > n:
-                        result.diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="MALFORMED_RASTER_IMAGE",
-                                command="ESC *",
-                                offset=i,
-                                message=(
-                                    f"Truncated ESC * bitmap data for mode {mode}: "
-                                    f"expected {data_len} bytes for {ncols} columns, "
-                                    f"got {n - data_start}."
-                                ),
-                            )
-                        )
-                        i = n
-                    else:
-                        result.diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="UNSUPPORTED_COMMAND",
-                                command="ESC *",
-                                offset=i,
-                                message=(
-                                    f"Deferred ESC * double-density mode {mode} "
-                                    f"({bytes_per_column} byte(s)/column); "
-                                    "supported modes are 0 (8-dot) and 32 (24-dot) single-density."
-                                ),
-                            )
-                        )
+                        abs_pos_dots = None
                         i = data_start + data_len
                 else:
                     result.diagnostics.append(
@@ -464,7 +482,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                             offset=i,
                             message=(
                                 f"Unsupported ESC * bit-image mode {mode}; "
-                                "supported modes are 0 and 32 "
+                                "supported modes are 0, 1, 32, and 33 "
                                 "(following bytes treated as normal data)."
                             ),
                         )
@@ -670,6 +688,9 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                         )
                     )
                 i = body_end
+            elif cmd == ord("L") and i + 3 < n:  # GS L nL nH — Set left margin
+                left_margin_dots = raw_bytes[i + 2] + (raw_bytes[i + 3] << 8)
+                i += 4
             elif cmd == ord("v") and i + 7 < n and raw_bytes[i + 2] == ord("0"):
                 # GS v 0 m xL xH yL yH d1..dk — Raster bit image
                 _flush_line(emit_blank=False)
@@ -698,8 +719,11 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                             bitmap_bytes=bmp,
                             align=align,
                             mode=mode,
+                            x_offset_dots=_effective_x_offset(),
+                            line_spacing_dots=line_spacing_dots,
                         )
                     )
+                    abs_pos_dots = None
                     i += 8 + data_len
             else:
                 result.diagnostics.append(

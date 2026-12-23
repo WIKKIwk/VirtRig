@@ -66,6 +66,7 @@ def render_1d_barcode(
     sym = symbology.lower().strip()
     cls_map = {
         "code128": "code128",
+        "gs1_128": "gs1_128",
         "code39": "code39",
         "ean13": "ean13",
         "upca": "upca",
@@ -170,11 +171,17 @@ def decode_barcodes_from_image(pil_image: Any) -> list[DecodedBarcode]:
             xs = [p.top_left.x, p.top_right.x, p.bottom_right.x, p.bottom_left.x]
             ys = [p.top_left.y, p.top_right.y, p.bottom_right.y, p.bottom_left.y]
             pos_box = (int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys)))
+        ct_obj = getattr(item, "content_type", None)
+        ct_name = str(ct_obj.name) if ct_obj is not None and hasattr(ct_obj, "name") else None
+        sym_id_raw = getattr(item, "symbology_identifier", None)
+        sym_id = str(sym_id_raw) if sym_id_raw else None
         decoded.append(
             DecodedBarcode(
                 format_name=str(item.format.name),
                 text=str(item.text),
                 position=pos_box,
+                content_type=ct_name,
+                symbology_identifier=sym_id,
             )
         )
     return decoded

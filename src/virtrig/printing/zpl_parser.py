@@ -25,9 +25,11 @@ class ZplTextElement:
     reverse: bool = False
     is_baseline: bool = False
     block_width: int | None = None
+    block_height: int | None = None
     block_max_lines: int = 1
     block_line_spacing: int = 0
     block_align: str = "L"  # L, C, R, J
+    is_text_block: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ class ZplBarcodeElement:
     error_correction: str = "M"
     reverse: bool = False
     is_baseline: bool = False
+    display_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +321,64 @@ def _decode_fh(text: str, indicator: str) -> str:
         return bytes([int(hex_val, 16)]).decode("latin-1")
 
     return re.sub(rf"{esc}([0-9A-Fa-f]{{2}})", _repl, text)
+
+
+def _parse_zpl_code128_payload(raw: str, *, mode: str) -> tuple[str, str, str]:
+    """Decode Zebra ZPL II ``^BC`` Code 128 / GS1-128 invocation sequences.
+
+    Handles official Zebra ZPL II invocation codes:
+      - ``>9`` (Start A), ``>:`` (Start B), ``>;`` (Start C)
+      - ``>5`` (Code C), ``>6`` (Code B), ``>7`` (Code A)
+      - ``>8`` (FNC1 — triggers GS1-128 when leading or in mode ``D``/``U``,
+        and acts as internal GS1 variable-length AI separator ``\\xf1``)
+      - ``>0`` (literal ``>``)
+
+    Returns ``(symbology, encoded_data, hri_display_text)``.
+    """
+    fnc1 = "\xf1"
+    is_gs1 = mode in ("D", "U")
+    out_chars: list[str] = []
+    hri_chars: list[str] = []
+    i = 0
+    n = len(raw)
+
+    while i < n:
+        if raw[i] == ">" and i + 1 < n:
+            nxt = raw[i + 1]
+            if nxt in ("9", ":", ";", "5", "6", "7"):
+                # Subset start/switch control sequence (handled automatically by encoder)
+                i += 2
+                continue
+            if nxt == "8":
+                # FNC1 invocation
+                if not out_chars:
+                    is_gs1 = True
+                else:
+                    out_chars.append(fnc1)
+                i += 2
+                continue
+            if nxt == "0":
+                out_chars.append(">")
+                hri_chars.append(">")
+                i += 2
+                continue
+        out_chars.append(raw[i])
+        hri_chars.append(raw[i])
+        i += 1
+
+    encoded = "".join(out_chars)
+    display = "".join(hri_chars)
+    # In Zebra ^BC mode U (UCC Case Mode), a 19-digit numeric payload gets an
+    # automatic GS1 Mod-10 check digit appended to form a 20-digit SSCC/case code.
+    if mode == "U" and len(encoded) == 19 and encoded.isdigit():
+        total = 0
+        for idx, ch in enumerate(reversed(encoded)):
+            total += int(ch) * (3 if idx % 2 == 0 else 1)
+        check = (10 - (total % 10)) % 10
+        encoded += str(check)
+        display += str(check)
+
+    return ("gs1_128" if is_gs1 else "code128"), encoded, display
 
 
 def _strip_qr_prefix(data: str) -> tuple[str, str | None]:
@@ -732,13 +793,14 @@ def parse_zpl(
     field_font_h = default_font_h
     field_font_w = default_font_w
     field_fb: tuple[int, int, int, str] | None = None
+    field_tb: tuple[str, int, int] | None = None
     field_barcode: dict[str, object] | None = None
     field_data: str | None = None
 
     def _reset_field() -> None:
         nonlocal field_x, field_y, field_baseline, field_reverse, field_fh
         nonlocal field_font, field_orient, field_font_h, field_font_w
-        nonlocal field_fb, field_barcode, field_data
+        nonlocal field_fb, field_tb, field_barcode, field_data
         field_x = 0
         field_y = 0
         field_baseline = False
@@ -749,6 +811,7 @@ def parse_zpl(
         field_font_h = default_font_h
         field_font_w = default_font_w
         field_fb = None
+        field_tb = None
         field_barcode = None
         field_data = None
 
@@ -780,10 +843,14 @@ def parse_zpl(
         if field_barcode is not None:
             sym = str(field_barcode["symbology"])
             ecc = str(field_barcode.get("error_correction", "M"))
+            display_text: str | None = None
             if sym == "qr":
                 payload, parsed_ecc = _strip_qr_prefix(payload)
                 if parsed_ecc:
                     ecc = parsed_ecc
+            elif sym == "code128":
+                bc_mode = str(field_barcode.get("mode", "N"))
+                sym, payload, display_text = _parse_zpl_code128_payload(payload, mode=bc_mode)
             _add_element(
                 ZplBarcodeElement(
                     x=ax,
@@ -799,27 +866,52 @@ def parse_zpl(
                     error_correction=ecc,
                     reverse=field_reverse,
                     is_baseline=field_baseline,
+                    display_text=display_text,
                 )
             )
         else:
-            bw, blines, bspace, balign = field_fb if field_fb else (None, 1, 0, "L")
-            _add_element(
-                ZplTextElement(
-                    x=ax,
-                    y=ay,
-                    text=payload,
-                    font_name=field_font,
-                    orientation=field_orient,
-                    font_height=max(6, field_font_h),
-                    font_width=max(6, field_font_w),
-                    reverse=field_reverse,
-                    is_baseline=field_baseline,
-                    block_width=bw,
-                    block_max_lines=blines,
-                    block_line_spacing=bspace,
-                    block_align=balign,
+            if field_tb is not None:
+                tb_orient, tb_w, tb_h = field_tb
+                balign = field_fb[3] if field_fb is not None else "L"
+                bspace = field_fb[2] if field_fb is not None else 0
+                _add_element(
+                    ZplTextElement(
+                        x=ax,
+                        y=ay,
+                        text=payload,
+                        font_name=field_font,
+                        orientation=tb_orient,
+                        font_height=max(6, field_font_h),
+                        font_width=max(6, field_font_w),
+                        reverse=field_reverse,
+                        is_baseline=field_baseline,
+                        block_width=tb_w,
+                        block_height=tb_h,
+                        block_max_lines=max(1, tb_h // max(6, field_font_h) + 2),
+                        block_line_spacing=bspace,
+                        block_align=balign,
+                        is_text_block=True,
+                    )
                 )
-            )
+            else:
+                bw, blines, bspace, balign = field_fb if field_fb else (None, 1, 0, "L")
+                _add_element(
+                    ZplTextElement(
+                        x=ax,
+                        y=ay,
+                        text=payload,
+                        font_name=field_font,
+                        orientation=field_orient,
+                        font_height=max(6, field_font_h),
+                        font_width=max(6, field_font_w),
+                        reverse=field_reverse,
+                        is_baseline=field_baseline,
+                        block_width=bw,
+                        block_max_lines=blines,
+                        block_line_spacing=bspace,
+                        block_align=balign,
+                    )
+                )
         _reset_field()
 
     for offset, cmd, args in tokens:
@@ -1068,6 +1160,13 @@ def parse_zpl(
             bspace = _parse_int(parts[2] if len(parts) > 2 else "", 0)
             balign = parts[3][0].upper() if len(parts) > 3 and parts[3] else "L"
             field_fb = (bw, blines, bspace, balign)
+        elif cmd == "^TB":
+            # Official Zebra ZPL II ^TBa,w,h — Text Block with wrapping and height clipping.
+            tb_orient_raw = parts[0][:1].upper() if len(parts) > 0 and parts[0] else default_orient
+            tb_orient = tb_orient_raw if tb_orient_raw in ("N", "R", "I", "B") else default_orient
+            tb_w = max(1, _parse_int(parts[1] if len(parts) > 1 else "", 200))
+            tb_h = max(1, _parse_int(parts[2] if len(parts) > 2 else "", field_font_h))
+            field_tb = (tb_orient, tb_w, tb_h)
         elif cmd == "^A":
             # Format: ^A<font><orient>,<h>,<w>
             head = parts[0] if parts else ""
@@ -1304,8 +1403,11 @@ def parse_zpl(
             h = _parse_int(parts[1] if len(parts) > 1 else "", by_height)
             interp = (parts[2][0].upper() if len(parts) > 2 and parts[2] else "Y") != "N"
             above = (parts[3][0].upper() if len(parts) > 3 and parts[3] else "N") == "Y"
+            bc_mode_raw = parts[5][:1].upper() if len(parts) > 5 and parts[5] else "N"
+            bc_mode = bc_mode_raw if bc_mode_raw in ("N", "U", "A", "D") else "N"
             field_barcode = {
                 "symbology": "code128",
+                "mode": bc_mode,
                 "orientation": orient,
                 "height": max(15, h),
                 "module_width": by_module_width,
