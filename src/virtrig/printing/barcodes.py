@@ -95,15 +95,14 @@ def render_1d_barcode(
 
     width_px = len(bits) * mod + 2 * qz
     check_raster(width_px, bar_h, max_pixels)
-    img = image_mod.new("L", (width_px, bar_h), 255)
-    pixels = img.load()
+    # Build a single scanline and replicate across bar_h rows (pixel-identical,
+    # avoids O(width * height) Python pixel-assignment loop allocations).
+    row = bytearray([255]) * width_px
     for idx, bit in enumerate(bits):
         if bit == "1":
             x0 = qz + idx * mod
-            for dx in range(mod):
-                for y in range(bar_h):
-                    pixels[x0 + dx, y] = 0
-    return img
+            row[x0 : x0 + mod] = b"\x00" * mod
+    return image_mod.frombytes("L", (width_px, bar_h), bytes(row) * bar_h)
 
 
 def render_qr_code(
@@ -125,7 +124,8 @@ def render_qr_code(
     buf = BytesIO()
     qr.save(buf, kind="png", scale=scale, border=border)
     buf.seek(0)
-    return image_mod.open(buf, formats=["PNG"]).convert("L")
+    with image_mod.open(buf, formats=["PNG"]) as opened:
+        return opened.convert("L")
 
 
 def render_datamatrix(
@@ -145,10 +145,17 @@ def render_datamatrix(
     corner = bc.position.bottom_right
     check_raster((corner.x + 3) * scale + 2 * qz, (corner.y + 3) * scale + 2 * qz, max_pixels)
     arr = zxing_mod.write_barcode_to_image(bc, scale=scale)
-    raw_img = image_mod.fromarray(arr).convert("L")
-    canvas = image_mod.new("L", (raw_img.width + 2 * qz, raw_img.height + 2 * qz), 255)
-    canvas.paste(raw_img, (qz, qz))
-    return canvas
+    raw_img = image_mod.fromarray(arr)
+    try:
+        gray_img = raw_img.convert("L")
+    finally:
+        raw_img.close()
+    try:
+        canvas = image_mod.new("L", (gray_img.width + 2 * qz, gray_img.height + 2 * qz), 255)
+        canvas.paste(gray_img, (qz, qz))
+        return canvas
+    finally:
+        gray_img.close()
 
 
 def decode_barcodes_from_image(pil_image: Any) -> list[DecodedBarcode]:
@@ -177,4 +184,8 @@ def decode_barcodes_from_png(png_bytes: bytes) -> list[DecodedBarcode]:
     """Independently decode all 1D/2D barcodes from PNG bytes using ``zxing-cpp``."""
     image_mod, _, _, _ = require_printing_extras()
     with image_mod.open(BytesIO(png_bytes), formats=["PNG"]) as img:
-        return decode_barcodes_from_image(img.convert("L"))
+        gray = img.convert("L")
+        try:
+            return decode_barcodes_from_image(gray)
+        finally:
+            gray.close()

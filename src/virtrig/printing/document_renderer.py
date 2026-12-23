@@ -308,16 +308,27 @@ def _apply_orientation_and_color(
     image_mod = _require_pillow()
     img = pil_img
     if orientation == Orientation.LANDSCAPE and img.height > img.width:
-        img = img.transpose(image_mod.Transpose.ROTATE_270)
+        rotated = img.transpose(image_mod.Transpose.ROTATE_270)
+        if rotated is not img:
+            img.close()
+        img = rotated
         width_mm, height_mm = height_mm, width_mm
     elif orientation == Orientation.PORTRAIT and img.width > img.height:
-        img = img.transpose(image_mod.Transpose.ROTATE_90)
+        rotated = img.transpose(image_mod.Transpose.ROTATE_90)
+        if rotated is not img:
+            img.close()
+        img = rotated
         width_mm, height_mm = height_mm, width_mm
 
     if color_mode == ColorMode.MONOCHROME:
-        img = img.convert("L")
+        if img.mode != "L":
+            converted = img.convert("L")
+            img.close()
+            img = converted
     elif img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
+        converted = img.convert("RGB")
+        img.close()
+        img = converted
     return img, width_mm, height_mm
 
 
@@ -432,21 +443,24 @@ def _render_pdf_in_process(
                     color_mode=options.color_mode,
                 )
 
-                buf = BytesIO()
-                pil_img.save(buf, format="PNG", dpi=(options.dpi, options.dpi))
-                pages.append(
-                    RenderedPage(
-                        page_index=idx,
-                        width_px=pil_img.width,
-                        height_px=pil_img.height,
-                        dpi=options.dpi,
-                        width_mm=out_w_mm,
-                        height_mm=out_h_mm,
-                        png_bytes=buf.getvalue(),
-                        clipped=False,
-                        extracted_texts=extracted,
+                try:
+                    buf = BytesIO()
+                    pil_img.save(buf, format="PNG", dpi=(options.dpi, options.dpi))
+                    pages.append(
+                        RenderedPage(
+                            page_index=idx,
+                            width_px=pil_img.width,
+                            height_px=pil_img.height,
+                            dpi=options.dpi,
+                            width_mm=out_w_mm,
+                            height_mm=out_h_mm,
+                            png_bytes=buf.getvalue(),
+                            clipped=False,
+                            extracted_texts=extracted,
+                        )
                     )
-                )
+                finally:
+                    pil_img.close()
             finally:
                 page.close()
     finally:
@@ -495,23 +509,26 @@ def _render_image_in_process(
                 orientation=options.orientation,
                 color_mode=options.color_mode,
             )
-            buf = BytesIO()
-            img.save(buf, format="PNG", dpi=(dpi, dpi))
-            return (
-                [
-                    RenderedPage(
-                        page_index=0,
-                        width_px=img.width,
-                        height_px=img.height,
-                        dpi=dpi,
-                        width_mm=out_w_mm,
-                        height_mm=out_h_mm,
-                        png_bytes=buf.getvalue(),
-                    )
-                ],
-                diagnostics,
-                RenderCompleteness.COMPLETE,
-            )
+            try:
+                buf = BytesIO()
+                img.save(buf, format="PNG", dpi=(dpi, dpi))
+                return (
+                    [
+                        RenderedPage(
+                            page_index=0,
+                            width_px=img.width,
+                            height_px=img.height,
+                            dpi=dpi,
+                            width_mm=out_w_mm,
+                            height_mm=out_h_mm,
+                            png_bytes=buf.getvalue(),
+                        )
+                    ],
+                    diagnostics,
+                    RenderCompleteness.COMPLETE,
+                )
+            finally:
+                img.close()
     except Exception as exc:
         diagnostics.append(
             RenderDiagnostic(
@@ -675,7 +692,9 @@ def _render_pwg_raster_in_process(
         if color_space == 3 and mode == "L":  # PWG K (black=255) -> invert to sGray
             from PIL import ImageOps
 
-            img = ImageOps.invert(img)
+            inv_img = ImageOps.invert(img)
+            img.close()
+            img = inv_img
 
         dpi = x_dpi if x_dpi >= 72 else options.dpi
         y_res = y_dpi if y_dpi >= 72 else dpi
@@ -688,19 +707,22 @@ def _render_pwg_raster_in_process(
             orientation=options.orientation,
             color_mode=options.color_mode,
         )
-        buf = BytesIO()
-        img.save(buf, format="PNG", dpi=(dpi, dpi))
-        pages.append(
-            RenderedPage(
-                page_index=len(pages),
-                width_px=img.width,
-                height_px=img.height,
-                dpi=dpi,
-                width_mm=out_w_mm,
-                height_mm=out_h_mm,
-                png_bytes=buf.getvalue(),
+        try:
+            buf = BytesIO()
+            img.save(buf, format="PNG", dpi=(dpi, dpi))
+            pages.append(
+                RenderedPage(
+                    page_index=len(pages),
+                    width_px=img.width,
+                    height_px=img.height,
+                    dpi=dpi,
+                    width_mm=out_w_mm,
+                    height_mm=out_h_mm,
+                    png_bytes=buf.getvalue(),
+                )
             )
-        )
+        finally:
+            img.close()
 
     return pages, diagnostics, completeness
 
@@ -762,30 +784,33 @@ def _render_text_in_process(
             break
         chunk = all_lines[start : start + lines_per_page]
         img = image_mod.new(mode, (media.width_dots, media.height_dots), bg)
-        draw = ImageDraw.Draw(img)
-        y = top
-        clipped = False
-        for line in chunk:
-            bbox = draw.textbbox((left, y), line, font=font)
-            if bbox[2] > right:
-                clipped = True
-            draw.text((left, y), line, fill=fg, font=font)
-            y += line_height
-        buf = BytesIO()
-        img.save(buf, format="PNG", dpi=(media.effective_dpi, media.effective_dpi))
-        pages.append(
-            RenderedPage(
-                page_index=len(pages),
-                width_px=img.width,
-                height_px=img.height,
-                dpi=media.effective_dpi,
-                width_mm=media.effective_width_mm,
-                height_mm=media.effective_height_mm,
-                png_bytes=buf.getvalue(),
-                clipped=clipped,
-                extracted_texts=tuple(line.strip() for line in chunk if line.strip()),
+        try:
+            draw = ImageDraw.Draw(img)
+            y = top
+            clipped = False
+            for line in chunk:
+                bbox = draw.textbbox((left, y), line, font=font)
+                if bbox[2] > right:
+                    clipped = True
+                draw.text((left, y), line, fill=fg, font=font)
+                y += line_height
+            buf = BytesIO()
+            img.save(buf, format="PNG", dpi=(media.effective_dpi, media.effective_dpi))
+            pages.append(
+                RenderedPage(
+                    page_index=len(pages),
+                    width_px=img.width,
+                    height_px=img.height,
+                    dpi=media.effective_dpi,
+                    width_mm=media.effective_width_mm,
+                    height_mm=media.effective_height_mm,
+                    png_bytes=buf.getvalue(),
+                    clipped=clipped,
+                    extracted_texts=tuple(line.strip() for line in chunk if line.strip()),
+                )
             )
-        )
+        finally:
+            img.close()
         if clipped:
             diagnostics.append(
                 RenderDiagnostic(

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import html
 import math
 import re
+import threading
 import time
+from collections import OrderedDict
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Protocol
@@ -125,6 +129,64 @@ def _fits_raster(
     return True
 
 
+_FONT_POOL_MAX_KEYS = 24
+_FONT_POOL_MAX_PER_KEY = 2
+_FONT_POOL_LOCK = threading.Lock()
+_FONT_POOL: OrderedDict[tuple[int, bool, bool, bool], list[Any]] = OrderedDict()
+_FONT_PATH_CACHE: dict[tuple[bool, bool], str | None] = {}
+_MEASURE_TLS = threading.local()
+
+
+def _get_measure_draw(image_mod: Any, image_draw_mod: Any) -> Any:
+    """Return a reusable thread-local 1x1 ImageDraw surface for textbbox measurement."""
+    draw = getattr(_MEASURE_TLS, "measure_draw", None)
+    if draw is None:
+        img = image_mod.new("L", (1, 1), 255)
+        draw = image_draw_mod.Draw(img)
+        _MEASURE_TLS.measure_img = img
+        _MEASURE_TLS.measure_draw = draw
+    return draw
+
+
+def _resolve_font_path(*, bold: bool, monospace: bool) -> str | None:
+    cache_key = (bool(bold), bool(monospace))
+    with _FONT_POOL_LOCK:
+        if cache_key in _FONT_PATH_CACHE:
+            return _FONT_PATH_CACHE[cache_key]
+    if monospace:
+        candidates = _MONO_BOLD_FONT_CANDIDATES if bold else _MONO_FONT_CANDIDATES
+    else:
+        candidates = _BOLD_FONT_CANDIDATES if bold else _UNICODE_FONT_CANDIDATES
+    found: str | None = None
+    for path_str in candidates:
+        if Path(path_str).is_file():
+            found = path_str
+            break
+    with _FONT_POOL_LOCK:
+        _FONT_PATH_CACHE[cache_key] = found
+    return found
+
+
+def _create_font(
+    size: int,
+    *,
+    bold: bool = False,
+    needs_unicode: bool = False,
+    monospace: bool = False,
+) -> Any:
+    from PIL import ImageFont
+
+    clamped = max(8, min(240, int(size)))
+    if monospace or bold or needs_unicode:
+        path_str = _resolve_font_path(bold=bold, monospace=monospace)
+        if path_str is not None:
+            try:
+                return ImageFont.truetype(path_str, size=clamped)
+            except OSError:
+                pass
+    return ImageFont.load_default(size=clamped)
+
+
 def _load_font(
     size: int,
     *,
@@ -133,21 +195,44 @@ def _load_font(
     monospace: bool = False,
 ) -> Any:
     """Load a scalable TrueType font safely, falling back to Pillow's built-in FreeType font."""
-    from PIL import ImageFont
+    return _create_font(size, bold=bold, needs_unicode=needs_unicode, monospace=monospace)
 
+
+@contextlib.contextmanager
+def _checkout_font(
+    size: int,
+    *,
+    bold: bool = False,
+    needs_unicode: bool = False,
+    monospace: bool = False,
+) -> Iterator[Any]:
+    """Borrow an exclusively-owned FreeTypeFont from a small process-wide bounded pool.
+
+    Avoids duplicating mmap'd TrueType/TTC font tables across every thread-pool worker
+    while guaranteeing a ``FreeTypeFont`` instance is never used concurrently by two threads.
+    """
     clamped = max(8, min(240, int(size)))
-    if monospace:
-        candidates = _MONO_BOLD_FONT_CANDIDATES if bold else _MONO_FONT_CANDIDATES
-    else:
-        candidates = _BOLD_FONT_CANDIDATES if bold else _UNICODE_FONT_CANDIDATES
-    if monospace or bold or needs_unicode:
-        for path_str in candidates:
-            if Path(path_str).is_file():
-                try:
-                    return ImageFont.truetype(path_str, size=clamped)
-                except OSError:
-                    continue
-    return ImageFont.load_default(size=clamped)
+    key = (clamped, bool(bold), bool(needs_unicode), bool(monospace))
+    font: Any = None
+    with _FONT_POOL_LOCK:
+        bucket = _FONT_POOL.get(key)
+        if bucket:
+            font = bucket.pop()
+            _FONT_POOL.move_to_end(key)
+    if font is None:
+        font = _create_font(clamped, bold=bold, needs_unicode=needs_unicode, monospace=monospace)
+    try:
+        yield font
+    finally:
+        with _FONT_POOL_LOCK:
+            bucket = _FONT_POOL.get(key)
+            if bucket is None:
+                while len(_FONT_POOL) >= _FONT_POOL_MAX_KEYS:
+                    _FONT_POOL.popitem(last=False)
+                _FONT_POOL[key] = [font]
+            elif len(bucket) < _FONT_POOL_MAX_PER_KEY:
+                bucket.append(font)
+                _FONT_POOL.move_to_end(key)
 
 
 def _composite_bw(
@@ -184,23 +269,41 @@ def _composite_bw(
 
     src_crop = patch.crop((src_x0, src_y0, src_x0 + copy_w, src_y0 + copy_h))
     dst_crop = canvas.crop((dst_x0, dst_y0, dst_x0 + copy_w, dst_y0 + copy_h))
-    if overwrite:
-        merged = src_crop
-    elif reverse:
-        # Invert canvas wherever patch has dark ink (< 128)
-        ink_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
-        inverted_dst = ImageChops.invert(dst_crop)
-        merged = dst_crop.copy()
-        merged.paste(inverted_dst, (0, 0), ink_mask)
-    elif erase_white:
-        # Paint white (255) wherever patch shape mask has dark pixels (< 128)
-        erase_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
-        merged = dst_crop.copy()
-        merged.paste(255, (0, 0, copy_w, copy_h), erase_mask)
-    else:
-        # Darken (thermal transfer deposits black ink onto white media)
-        merged = ImageChops.darker(dst_crop, src_crop)
-    canvas.paste(merged, (dst_x0, dst_y0))
+    try:
+        if overwrite:
+            canvas.paste(src_crop, (dst_x0, dst_y0))
+        elif reverse:
+            # Invert canvas wherever patch has dark ink (< 128)
+            ink_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
+            inverted_dst = ImageChops.invert(dst_crop)
+            merged = dst_crop.copy()
+            try:
+                merged.paste(inverted_dst, (0, 0), ink_mask)
+                canvas.paste(merged, (dst_x0, dst_y0))
+            finally:
+                ink_mask.close()
+                inverted_dst.close()
+                merged.close()
+        elif erase_white:
+            # Paint white (255) wherever patch shape mask has dark pixels (< 128)
+            erase_mask = src_crop.point(lambda v: 255 if v < 128 else 0)
+            merged = dst_crop.copy()
+            try:
+                merged.paste(255, (0, 0, copy_w, copy_h), erase_mask)
+                canvas.paste(merged, (dst_x0, dst_y0))
+            finally:
+                erase_mask.close()
+                merged.close()
+        else:
+            # Darken (thermal transfer deposits black ink onto white media)
+            merged = ImageChops.darker(dst_crop, src_crop)
+            try:
+                canvas.paste(merged, (dst_x0, dst_y0))
+            finally:
+                merged.close()
+    finally:
+        src_crop.close()
+        dst_crop.close()
 
 
 def _wrap_text_to_pixels(
@@ -287,7 +390,11 @@ def _encode_png(image: Any, dpi: float) -> bytes:
 
 def _encode_pdf(image: Any, dpi: float) -> bytes:
     buf = BytesIO()
-    image.convert("RGB").save(buf, format="PDF", resolution=float(dpi))
+    rgb = image.convert("RGB")
+    try:
+        rgb.save(buf, format="PDF", resolution=float(dpi))
+    finally:
+        rgb.close()
     return buf.getvalue()
 
 
@@ -770,64 +877,75 @@ class PillowZplBackend:
                     continue
                 extracted_texts.append(elem.text)
                 needs_uni = any(ord(c) > 127 for c in elem.text)
-                font = _load_font(
-                    elem.font_height,
-                    bold=(elem.font_name == "0"),
-                    needs_unicode=needs_uni,
-                )
                 scale_x = (
                     max(0.25, min(4.0, elem.font_width / float(elem.font_height)))
                     if elem.font_width > 0 and elem.font_height > 0
                     else 1.0
                 )
-                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
-                lines = [elem.text]
-                if elem.block_width is not None:
-                    unscaled_block_w = max(1, round(elem.block_width / scale_x))
-                    wrapped = _wrap_text_to_pixels(elem.text, unscaled_block_w, font, measure_draw)
-                    lines = wrapped[: elem.block_max_lines]
+                measure_draw = _get_measure_draw(image_mod, image_draw_mod)
+                with _checkout_font(
+                    elem.font_height,
+                    bold=(elem.font_name == "0"),
+                    needs_unicode=needs_uni,
+                ) as font:
+                    lines = [elem.text]
+                    if elem.block_width is not None:
+                        unscaled_block_w = max(1, round(elem.block_width / scale_x))
+                        wrapped = _wrap_text_to_pixels(
+                            elem.text, unscaled_block_w, font, measure_draw
+                        )
+                        lines = wrapped[: elem.block_max_lines]
 
-                line_step = max(8, elem.font_height + elem.block_line_spacing)
-                widths = []
-                for ln in lines:
-                    bbox = measure_draw.textbbox((0, 0), ln, font=font)
-                    widths.append(max(1, bbox[2] - bbox[0]))
-                if elem.block_width is not None:
-                    unscaled_w = max(
-                        max(1, round(elem.block_width / scale_x)), max(widths, default=1)
-                    )
-                else:
-                    unscaled_w = max(widths, default=1) + 4
-                patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
-
-                if not _fits_raster(unscaled_w, patch_h, limits.max_pixels, diags, "text"):
-                    continue
-                patch = image_mod.new("L", (unscaled_w, patch_h), 255)
-                draw = image_draw_mod.Draw(patch)
-                for l_idx, ln in enumerate(lines):
-                    lw = widths[l_idx]
-                    if elem.block_width and elem.block_align == "C":
-                        tx = max(0, (unscaled_w - lw) // 2)
-                    elif elem.block_width and elem.block_align == "R":
-                        tx = max(0, unscaled_w - lw)
+                    line_step = max(8, elem.font_height + elem.block_line_spacing)
+                    widths = []
+                    for ln in lines:
+                        bbox = measure_draw.textbbox((0, 0), ln, font=font)
+                        widths.append(max(1, bbox[2] - bbox[0]))
+                    if elem.block_width is not None:
+                        unscaled_w = max(
+                            max(1, round(elem.block_width / scale_x)), max(widths, default=1)
+                        )
                     else:
-                        tx = 0
-                    draw.text((tx, l_idx * line_step), ln, fill=0, font=font)
+                        unscaled_w = max(widths, default=1) + 4
+                    patch_h = max(elem.font_height + 4, line_step * len(lines) + 4)
+
+                    if not _fits_raster(unscaled_w, patch_h, limits.max_pixels, diags, "text"):
+                        continue
+                    patch = image_mod.new("L", (unscaled_w, patch_h), 255)
+                    draw = image_draw_mod.Draw(patch)
+                    for l_idx, ln in enumerate(lines):
+                        lw = widths[l_idx]
+                        if elem.block_width and elem.block_align == "C":
+                            tx = max(0, (unscaled_w - lw) // 2)
+                        elif elem.block_width and elem.block_align == "R":
+                            tx = max(0, unscaled_w - lw)
+                        else:
+                            tx = 0
+                        draw.text((tx, l_idx * line_step), ln, fill=0, font=font)
 
                 if abs(scale_x - 1.0) > 0.01:
                     scaled_w = max(1, round(unscaled_w * scale_x))
                     if elem.block_width is not None:
                         scaled_w = max(elem.block_width, scaled_w)
                     if not _fits_raster(scaled_w, patch_h, limits.max_pixels, diags, "text"):
+                        patch.close()
                         continue
-                    patch = patch.resize(
+                    resized_patch = patch.resize(
                         (scaled_w, patch_h), resample=image_mod.Resampling.BILINEAR
                     )
+                    patch.close()
+                    patch = resized_patch
                 rotated = _rotate_zpl_patch(patch, elem.orientation)
-                x0 = ox + elem.x
-                y0 = oy + elem.y - (rotated.height if elem.is_baseline else 0)
-                _composite_bw(canvas, rotated, x0, y0, reverse=elem.reverse)
-                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                try:
+                    x0 = ox + elem.x
+                    y0 = oy + elem.y - (rotated.height if elem.is_baseline else 0)
+                    _composite_bw(canvas, rotated, x0, y0, reverse=elem.reverse)
+                    rot_w, rot_h = rotated.width, rotated.height
+                finally:
+                    if rotated is not patch:
+                        rotated.close()
+                    patch.close()
+                box = (x0, y0, x0 + rot_w, y0 + rot_h)
                 element_boxes.append(("text", box))
                 if include_svg:
                     svg_fill = "white" if elem.reverse else "black"
@@ -839,8 +957,8 @@ class PillowZplBackend:
                             f'fill="{svg_fill}">{html.escape(elem.text)}</text>'
                         )
                     else:
-                        cx = x0 + rotated.width / 2.0
-                        cy = y0 + rotated.height / 2.0
+                        cx = x0 + rot_w / 2.0
+                        cy = y0 + rot_h / 2.0
                         svg_parts.append(
                             f'<text x="{cx:.1f}" y="{cy:.1f}" '
                             f'font-family="sans-serif" font-size="{elem.font_height}" '
@@ -883,23 +1001,24 @@ class PillowZplBackend:
                             max_pixels=limits.max_pixels,
                         )
                         if elem.print_interpretation:
-                            hri_font = _load_font(max(12, min(22, elem.height // 3)))
-                            m_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
-                            tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
-                            tw, th = tb[2] - tb[0], tb[3] + 4
-                            total_w = max(bars.width, tw + 8)
-                            total_h = bars.height + th + 6
-                            check_raster(total_w, total_h, limits.max_pixels)
-                            bc_img = image_mod.new("L", (total_w, total_h), 255)
-                            d = image_draw_mod.Draw(bc_img)
-                            bx = (total_w - bars.width) // 2
-                            tx = (total_w - tw) // 2
-                            if elem.interpretation_above:
-                                d.text((tx, 2), elem.data, fill=0, font=hri_font)
-                                bc_img.paste(bars, (bx, th + 4))
-                            else:
-                                bc_img.paste(bars, (bx, 0))
-                                d.text((tx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                            with _checkout_font(max(12, min(22, elem.height // 3))) as hri_font:
+                                m_draw = _get_measure_draw(image_mod, image_draw_mod)
+                                tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
+                                tw, th = tb[2] - tb[0], tb[3] + 4
+                                total_w = max(bars.width, tw + 8)
+                                total_h = bars.height + th + 6
+                                check_raster(total_w, total_h, limits.max_pixels)
+                                bc_img = image_mod.new("L", (total_w, total_h), 255)
+                                d = image_draw_mod.Draw(bc_img)
+                                bx = (total_w - bars.width) // 2
+                                tx = (total_w - tw) // 2
+                                if elem.interpretation_above:
+                                    d.text((tx, 2), elem.data, fill=0, font=hri_font)
+                                    bc_img.paste(bars, (bx, th + 4))
+                                else:
+                                    bc_img.paste(bars, (bx, 0))
+                                    d.text((tx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                            bars.close()
                         else:
                             bc_img = bars
                 except RasterLimitError as exc:
@@ -955,8 +1074,11 @@ class PillowZplBackend:
 
         dpi = media.effective_dpi
         exact_dpi = media.effective_dpi_exact
-        png_bytes = _encode_png(canvas, exact_dpi)
-        pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
+        try:
+            png_bytes = _encode_png(canvas, exact_dpi)
+            pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
+        finally:
+            canvas.close()
         page = RenderedPage(
             page_index=label.label_index,
             width_px=width_px,
@@ -1024,377 +1146,446 @@ class PillowEscPosBackend:
                 )
                 break
             max_h_px = min(media.max_height_dots, min(remaining_pixels, sec.max_pixels) // width_px)
-            scratch = image_mod.new("L", (width_px, max_h_px), 255)
+            # Allocate a compact initial receipt canvas and grow dynamically up to max_h_px
+            # so typical receipts do not allocate multi-megabyte native scratch buffers.
+            scratch_h = min(max_h_px, 512)
+            scratch = image_mod.new("L", (width_px, scratch_h), 255)
             draw = ImageDraw.Draw(scratch)
+
+            def _ensure_scratch(needed_h: int, *, limit_h: int = max_h_px) -> None:
+                nonlocal scratch, draw, scratch_h
+                target = min(limit_h, needed_h)
+                if target <= scratch_h:
+                    return
+                new_h = scratch_h
+                while new_h < target:
+                    new_h = min(limit_h, max(target, new_h * 2))
+                bigger = image_mod.new("L", (width_px, new_h), 255)
+                bigger.paste(scratch, (0, 0))
+                scratch.close()
+                scratch = bigger
+                scratch_h = new_h
+                draw = ImageDraw.Draw(scratch)
+
             cursor_y = m_top
             clipped_any = False
             extracted: list[str] = []
             boxes: list[tuple[str, tuple[int, int, int, int]]] = []
 
             height_exceeded = False
-            for item in receipt.items:
-                if time.monotonic() - t_start > sec.max_render_seconds:
+            try:
+                for item in receipt.items:
+                    if time.monotonic() - t_start > sec.max_render_seconds:
+                        diagnostics.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                code="RENDER_TIMEOUT",
+                                message=f"Receipt render exceeded {sec.max_render_seconds}s.",
+                            )
+                        )
+                        return pages, diagnostics, RenderCompleteness.FAILED, 1
+                    if cursor_y >= max_h_px - m_bottom:
+                        height_exceeded = True
+                        break
+
+                    if isinstance(item, EscPosFeedItem):
+                        cursor_y += item.dots + item.lines * (base_font_px + 6)
+
+                    elif isinstance(item, EscPosLineItem):
+                        line_text = "".join(s.text for s in item.spans)
+                        extracted.append(line_text)
+                        # Measure each span to compute aligned starting x
+                        span_patches: list[tuple[Any, bool]] = []
+                        total_w = 0
+                        max_h = base_font_px + 4
+                        line_pixels = 0
+                        for span in item.spans:
+                            fsize = int(base_font_px * (0.8 if span.font_b else 1.0))
+                            needs_uni = any(ord(c) > 127 for c in span.text)
+                            with _checkout_font(
+                                fsize,
+                                bold=(span.bold or span.double_strike),
+                                needs_unicode=needs_uni,
+                                monospace=True,
+                            ) as font:
+                                tb = draw.textbbox((0, 0), span.text or " ", font=font)
+                                sw = max(1, math.ceil(tb[2] - tb[0]) + 2)
+                                sh = max(fsize + 4, math.ceil(tb[3]) + 4)
+                                # Scaled patches for a single line are held simultaneously.
+                                line_pixels += sw * span.width_scale * sh * span.height_scale
+                                if not _fits_raster(
+                                    line_pixels, 1, sec.max_pixels, diagnostics, "text"
+                                ):
+                                    break
+                                sp = image_mod.new("L", (sw, sh), 0 if span.invert else 255)
+                                sd = ImageDraw.Draw(sp)
+                                fg = 255 if span.invert else 0
+                                sd.text((0, 0), span.text, fill=fg, font=font)
+                                if span.underline > 0:
+                                    uy = sh - 2
+                                    sd.line([(0, uy), (sw, uy)], fill=fg, width=span.underline)
+                            if span.width_scale > 1 or span.height_scale > 1:
+                                resized_sp = sp.resize(
+                                    (sw * span.width_scale, sh * span.height_scale),
+                                    resample=image_mod.Resampling.NEAREST,
+                                )
+                                sp.close()
+                                sp = resized_sp
+                            span_patches.append((sp, span.invert))
+                            total_w += sp.width
+                            max_h = max(max_h, sp.height)
+
+                        if item.align == "center":
+                            start_x = m_left + max(0, (printable_w - total_w) // 2)
+                        elif item.align == "right":
+                            start_x = m_left + max(0, printable_w - total_w)
+                        else:
+                            start_x = m_left
+
+                        if total_w > printable_w:
+                            clipped_any = True
+                            diagnostics.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="CONTENT_CLIPPED",
+                                    message=(
+                                        f"Receipt line {line_text!r} ({total_w}px) exceeds "
+                                        f"printable width ({printable_w}px)."
+                                    ),
+                                )
+                            )
+
+                        _ensure_scratch(cursor_y + max_h + m_bottom)
+                        cur_x = start_x
+                        for sp, is_inv in span_patches:
+                            try:
+                                y_off = cursor_y + (max_h - sp.height)
+                                if is_inv:
+                                    scratch.paste(sp, (cur_x, y_off))
+                                else:
+                                    _composite_bw(scratch, sp, cur_x, y_off)
+                                cur_x += sp.width
+                            finally:
+                                sp.close()
+                        boxes.append(
+                            ("text", (start_x, cursor_y, start_x + total_w, cursor_y + max_h))
+                        )
+                        if item.line_spacing_dots is not None:
+                            cursor_y += max(max_h, item.line_spacing_dots)
+                        else:
+                            cursor_y += max_h + 4
+
+                    elif isinstance(item, EscPosBarcodeItem):
+                        extracted.append(item.data)
+                        try:
+                            bars = render_1d_barcode(
+                                item.symbology,
+                                item.data,
+                                module_width=item.module_width,
+                                height_px=item.height_dots,
+                                max_pixels=sec.max_pixels,
+                            )
+                        except RasterLimitError as exc:
+                            diagnostics.append(exc.diagnostic("GS k"))
+                            continue
+                        except Exception as exc:
+                            diagnostics.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="BARCODE_RENDER_ERROR",
+                                    command=f"GS k ({item.symbology})",
+                                    message=(
+                                        f"Failed to render ESC/POS barcode {item.data!r}: {exc}"
+                                    ),
+                                )
+                            )
+                            continue
+                        try:
+                            bx = (
+                                m_left + max(0, (printable_w - bars.width) // 2)
+                                if item.align == "center"
+                                else (
+                                    m_left + max(0, printable_w - bars.width)
+                                    if item.align == "right"
+                                    else m_left
+                                )
+                            )
+                            b_start_y = cursor_y
+                            bar_y = cursor_y
+                            has_hri = item.hri_position in (1, 2, 3)
+                            est_h = bars.height + (64 if has_hri else 16)
+                            _ensure_scratch(cursor_y + est_h + m_bottom)
+                            with (
+                                _checkout_font(max(12, base_font_px - 4))
+                                if has_hri
+                                else contextlib.nullcontext(None)
+                            ) as hri_font:
+                                if item.hri_position in (1, 3) and hri_font is not None:
+                                    tb_top = draw.textbbox((0, 0), item.data, font=hri_font)
+                                    tw_top = math.ceil(tb_top[2] - tb_top[0])
+                                    th_top = math.ceil(tb_top[3] - tb_top[1])
+                                    tx_top = (
+                                        m_left + max(0, (printable_w - tw_top) // 2)
+                                        if item.align == "center"
+                                        else (
+                                            m_left + max(0, printable_w - tw_top)
+                                            if item.align == "right"
+                                            else m_left
+                                        )
+                                    )
+                                    draw.text((tx_top, bar_y), item.data, fill=0, font=hri_font)
+                                    bar_y += th_top + 4
+                                _composite_bw(scratch, bars, bx, bar_y)
+                                b_end_y = bar_y + bars.height
+                                if item.hri_position in (2, 3) and hri_font is not None:
+                                    tb = draw.textbbox((0, 0), item.data, font=hri_font)
+                                    tw = math.ceil(tb[2] - tb[0])
+                                    th = math.ceil(tb[3] - tb[1])
+                                    _ensure_scratch(b_end_y + th + 8 + m_bottom)
+                                    tx_bot = (
+                                        m_left + max(0, (printable_w - tw) // 2)
+                                        if item.align == "center"
+                                        else (
+                                            m_left + max(0, printable_w - tw)
+                                            if item.align == "right"
+                                            else m_left
+                                        )
+                                    )
+                                    draw.text(
+                                        (tx_bot, b_end_y + 2), item.data, fill=0, font=hri_font
+                                    )
+                                    b_end_y += th + 6
+                            boxes.append(
+                                (
+                                    f"barcode:{item.symbology}",
+                                    (bx, b_start_y, bx + bars.width, b_end_y),
+                                )
+                            )
+                            if bars.width > printable_w:
+                                clipped_any = True
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.WARNING,
+                                        code="CONTENT_CLIPPED",
+                                        command=f"GS k ({item.symbology})",
+                                        message=(
+                                            f"Receipt barcode ({bars.width}px) exceeds "
+                                            f"printable width ({printable_w}px)."
+                                        ),
+                                    )
+                                )
+                            cursor_y = b_end_y + 8
+                        finally:
+                            bars.close()
+
+                    elif isinstance(item, EscPosQrItem):
+                        extracted.append(item.data)
+                        try:
+                            qr_img = render_qr_code(
+                                item.data,
+                                scale=item.module_size,
+                                error_correction=item.error_correction,
+                                max_pixels=sec.max_pixels,
+                            )
+                        except RasterLimitError as exc:
+                            diagnostics.append(exc.diagnostic("GS ( k"))
+                            continue
+                        except Exception as exc:
+                            diagnostics.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="BARCODE_RENDER_ERROR",
+                                    command="GS ( k",
+                                    message=f"Failed to render ESC/POS QR code: {exc}",
+                                )
+                            )
+                            continue
+                        try:
+                            qx = (
+                                m_left + max(0, (printable_w - qr_img.width) // 2)
+                                if item.align == "center"
+                                else (
+                                    m_left + max(0, printable_w - qr_img.width)
+                                    if item.align == "right"
+                                    else m_left
+                                )
+                            )
+                            _ensure_scratch(cursor_y + qr_img.height + m_bottom)
+                            _composite_bw(scratch, qr_img, qx, cursor_y)
+                            boxes.append(
+                                (
+                                    "barcode:qr",
+                                    (qx, cursor_y, qx + qr_img.width, cursor_y + qr_img.height),
+                                )
+                            )
+                            if qr_img.width > printable_w:
+                                clipped_any = True
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.WARNING,
+                                        code="CONTENT_CLIPPED",
+                                        command="GS ( k",
+                                        message=(
+                                            f"Receipt QR code ({qr_img.width}px) exceeds "
+                                            f"printable width ({printable_w}px)."
+                                        ),
+                                    )
+                                )
+                            cursor_y += qr_img.height + 10
+                        finally:
+                            qr_img.close()
+
+                    elif isinstance(item, EscPosBitmapItem):
+                        if item.column_major:
+                            # ESC * column-major: one byte per 8-dot vertical block
+                            # per column, MSB at the top of each block.
+                            bw = item.width_dots or item.width_bytes * 8
+                            bh = item.height_dots
+                            if bw <= 0 or bh <= 0 or bw * bh > sec.max_pixels:
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.WARNING,
+                                        code="RASTER_TOO_LARGE",
+                                        command="ESC *",
+                                        message=(
+                                            f"ESC * bitmap {bw}x{bh} skipped due to "
+                                            f"max_pixels ({sec.max_pixels})."
+                                        ),
+                                    )
+                                )
+                                continue
+                            bmp_img = image_mod.new("L", (bw, bh), 255)
+                            px = bmp_img.load()
+                            bpc = max(1, item.bytes_per_column)
+                            for col in range(bw):
+                                for block in range(bpc):
+                                    idx = col * bpc + block
+                                    if idx >= len(item.bitmap_bytes):
+                                        break
+                                    val = item.bitmap_bytes[idx]
+                                    for bit in range(8):
+                                        row = block * 8 + bit
+                                        if row < bh and (val & (0x80 >> bit)):
+                                            px[col, row] = 0
+                        else:
+                            raw_bw = item.width_bytes * 8
+                            raw_bh = item.height_dots
+                            scale_x = 2 if item.mode in (1, 3, 49, 51) else 1
+                            scale_y = 2 if item.mode in (2, 3, 50, 51) else 1
+                            bw = raw_bw * scale_x
+                            bh = raw_bh * scale_y
+                            if raw_bw <= 0 or raw_bh <= 0 or bw * bh > sec.max_pixels:
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.WARNING,
+                                        code="RASTER_TOO_LARGE",
+                                        command="GS v 0",
+                                        message=(
+                                            f"Bitmap {bw}x{bh} skipped due to "
+                                            f"max_pixels ({sec.max_pixels})."
+                                        ),
+                                    )
+                                )
+                                continue
+                            bmp_img = image_mod.new("L", (raw_bw, raw_bh), 255)
+                            px = bmp_img.load()
+                            for row in range(raw_bh):
+                                row_off = row * item.width_bytes
+                                for bi in range(item.width_bytes):
+                                    if row_off + bi >= len(item.bitmap_bytes):
+                                        break
+                                    val = item.bitmap_bytes[row_off + bi]
+                                    for bit in range(8):
+                                        if val & (0x80 >> bit):
+                                            px[bi * 8 + bit, row] = 0
+                            if scale_x > 1 or scale_y > 1:
+                                resized_bmp = bmp_img.resize(
+                                    (bw, bh), resample=image_mod.Resampling.NEAREST
+                                )
+                                bmp_img.close()
+                                bmp_img = resized_bmp
+                        try:
+                            bx = (
+                                m_left + max(0, (printable_w - bw) // 2)
+                                if item.align == "center"
+                                else (
+                                    m_left + max(0, printable_w - bw)
+                                    if item.align == "right"
+                                    else m_left
+                                )
+                            )
+                            _ensure_scratch(cursor_y + bh + m_bottom)
+                            _composite_bw(scratch, bmp_img, bx, cursor_y)
+                            boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))
+                            if bw > printable_w:
+                                clipped_any = True
+                                diagnostics.append(
+                                    RenderDiagnostic(
+                                        severity=DiagnosticSeverity.WARNING,
+                                        code="CONTENT_CLIPPED",
+                                        command="ESC *" if item.column_major else "GS v 0",
+                                        message=(
+                                            f"Receipt bitmap ({bw}px) exceeds "
+                                            f"printable width ({printable_w}px)."
+                                        ),
+                                    )
+                                )
+                            cursor_y += bh + 6
+                        finally:
+                            bmp_img.close()
+
+                    # A final item can cross the bottom edge without another iteration.
+                    # Test the content bounds, excluding the trailing feed and spacing.
+                    if boxes and boxes[-1][1][3] > max_h_px - m_bottom:
+                        height_exceeded = True
+                        break
+
+                if height_exceeded:
+                    clipped_any = True
                     diagnostics.append(
                         RenderDiagnostic(
-                            severity=DiagnosticSeverity.ERROR,
-                            code="RENDER_TIMEOUT",
-                            message=f"Receipt render exceeded {sec.max_render_seconds}s.",
+                            severity=DiagnosticSeverity.WARNING,
+                            code="CONTENT_CLIPPED",
+                            message=f"Receipt content exceeded max height ({max_h_px} px).",
                         )
                     )
-                    return pages, diagnostics, RenderCompleteness.FAILED, 1
-                if cursor_y >= max_h_px - m_bottom:
-                    height_exceeded = True
-                    break
-
-                if isinstance(item, EscPosFeedItem):
-                    cursor_y += item.dots + item.lines * (base_font_px + 6)
-
-                elif isinstance(item, EscPosLineItem):
-                    line_text = "".join(s.text for s in item.spans)
-                    extracted.append(line_text)
-                    # Measure each span to compute aligned starting x
-                    span_patches: list[tuple[Any, bool]] = []
-                    total_w = 0
-                    max_h = base_font_px + 4
-                    line_pixels = 0
-                    for span in item.spans:
-                        fsize = int(base_font_px * (0.8 if span.font_b else 1.0))
-                        needs_uni = any(ord(c) > 127 for c in span.text)
-                        font = _load_font(
-                            fsize,
-                            bold=(span.bold or span.double_strike),
-                            needs_unicode=needs_uni,
-                            monospace=True,
-                        )
-                        tb = draw.textbbox((0, 0), span.text or " ", font=font)
-                        sw = max(1, math.ceil(tb[2] - tb[0]) + 2)
-                        sh = max(fsize + 4, math.ceil(tb[3]) + 4)
-                        # Scaled patches for a single line are held simultaneously.
-                        line_pixels += sw * span.width_scale * sh * span.height_scale
-                        if not _fits_raster(line_pixels, 1, sec.max_pixels, diagnostics, "text"):
-                            break
-                        sp = image_mod.new("L", (sw, sh), 0 if span.invert else 255)
-                        sd = ImageDraw.Draw(sp)
-                        fg = 255 if span.invert else 0
-                        sd.text((0, 0), span.text, fill=fg, font=font)
-                        if span.underline > 0:
-                            uy = sh - 2
-                            sd.line([(0, uy), (sw, uy)], fill=fg, width=span.underline)
-                        if span.width_scale > 1 or span.height_scale > 1:
-                            sp = sp.resize(
-                                (sw * span.width_scale, sh * span.height_scale),
-                                resample=image_mod.Resampling.NEAREST,
+                final_h = min(max_h_px, max(64, cursor_y + m_bottom))
+                _ensure_scratch(final_h)
+                remaining_pixels -= width_px * final_h
+                final_img = scratch.crop((0, 0, width_px, final_h))
+                try:
+                    if receipt.cut_performed:
+                        # Draw subtle dashed paper-cut line at the bottom edge of the receipt
+                        cd = ImageDraw.Draw(final_img)
+                        for cx in range(0, width_px, 12):
+                            cd.line(
+                                [(cx, final_h - 2), (min(width_px, cx + 6), final_h - 2)],
+                                fill=160,
+                                width=1,
                             )
-                        span_patches.append((sp, span.invert))
-                        total_w += sp.width
-                        max_h = max(max_h, sp.height)
 
-                    if item.align == "center":
-                        start_x = m_left + max(0, (printable_w - total_w) // 2)
-                    elif item.align == "right":
-                        start_x = m_left + max(0, printable_w - total_w)
-                    else:
-                        start_x = m_left
-
-                    if total_w > printable_w:
-                        clipped_any = True
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="CONTENT_CLIPPED",
-                                message=(
-                                    f"Receipt line {line_text!r} ({total_w}px) exceeds "
-                                    f"printable width ({printable_w}px)."
-                                ),
-                            )
-                        )
-
-                    cur_x = start_x
-                    for sp, is_inv in span_patches:
-                        y_off = cursor_y + (max_h - sp.height)
-                        if is_inv:
-                            scratch.paste(sp, (cur_x, y_off))
-                        else:
-                            _composite_bw(scratch, sp, cur_x, y_off)
-                        cur_x += sp.width
-                    boxes.append(("text", (start_x, cursor_y, start_x + total_w, cursor_y + max_h)))
-                    if item.line_spacing_dots is not None:
-                        cursor_y += max(max_h, item.line_spacing_dots)
-                    else:
-                        cursor_y += max_h + 4
-
-                elif isinstance(item, EscPosBarcodeItem):
-                    extracted.append(item.data)
-                    try:
-                        bars = render_1d_barcode(
-                            item.symbology,
-                            item.data,
-                            module_width=item.module_width,
-                            height_px=item.height_dots,
-                            max_pixels=sec.max_pixels,
-                        )
-                    except RasterLimitError as exc:
-                        diagnostics.append(exc.diagnostic("GS k"))
-                        continue
-                    except Exception as exc:
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="BARCODE_RENDER_ERROR",
-                                command=f"GS k ({item.symbology})",
-                                message=f"Failed to render ESC/POS barcode {item.data!r}: {exc}",
-                            )
-                        )
-                        continue
-                    bx = (
-                        m_left + max(0, (printable_w - bars.width) // 2)
-                        if item.align == "center"
-                        else (
-                            m_left + max(0, printable_w - bars.width)
-                            if item.align == "right"
-                            else m_left
+                    dpi = media.effective_dpi
+                    exact_dpi = media.effective_dpi_exact
+                    pages.append(
+                        RenderedPage(
+                            page_index=receipt.receipt_index,
+                            width_px=width_px,
+                            height_px=final_h,
+                            dpi=dpi,
+                            width_mm=media.dots_to_mm(width_px),
+                            height_mm=media.dots_to_mm(final_h),
+                            png_bytes=_encode_png(final_img, exact_dpi),
+                            pdf_bytes=_encode_pdf(final_img, exact_dpi) if include_pdf else None,
+                            clipped=clipped_any,
+                            extracted_texts=tuple(extracted),
+                            element_boxes=tuple(boxes),
+                            cut_performed=receipt.cut_performed,
                         )
                     )
-                    b_start_y = cursor_y
-                    bar_y = cursor_y
-                    hri_font = _load_font(max(12, base_font_px - 4))
-                    if item.hri_position in (1, 3):
-                        tb_top = draw.textbbox((0, 0), item.data, font=hri_font)
-                        tw_top = math.ceil(tb_top[2] - tb_top[0])
-                        th_top = math.ceil(tb_top[3] - tb_top[1])
-                        tx_top = (
-                            m_left + max(0, (printable_w - tw_top) // 2)
-                            if item.align == "center"
-                            else (
-                                m_left + max(0, printable_w - tw_top)
-                                if item.align == "right"
-                                else m_left
-                            )
-                        )
-                        draw.text((tx_top, bar_y), item.data, fill=0, font=hri_font)
-                        bar_y += th_top + 4
-                    _composite_bw(scratch, bars, bx, bar_y)
-                    b_end_y = bar_y + bars.height
-                    if item.hri_position in (2, 3):
-                        tb = draw.textbbox((0, 0), item.data, font=hri_font)
-                        tw = math.ceil(tb[2] - tb[0])
-                        th = math.ceil(tb[3] - tb[1])
-                        tx_bot = (
-                            m_left + max(0, (printable_w - tw) // 2)
-                            if item.align == "center"
-                            else (
-                                m_left + max(0, printable_w - tw)
-                                if item.align == "right"
-                                else m_left
-                            )
-                        )
-                        draw.text((tx_bot, b_end_y + 2), item.data, fill=0, font=hri_font)
-                        b_end_y += th + 6
-                    boxes.append(
-                        (f"barcode:{item.symbology}", (bx, b_start_y, bx + bars.width, b_end_y))
-                    )
-                    if bars.width > printable_w:
-                        clipped_any = True
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="CONTENT_CLIPPED",
-                                command=f"GS k ({item.symbology})",
-                                message=(
-                                    f"Receipt barcode ({bars.width}px) exceeds "
-                                    f"printable width ({printable_w}px)."
-                                ),
-                            )
-                        )
-                    cursor_y = b_end_y + 8
-
-                elif isinstance(item, EscPosQrItem):
-                    extracted.append(item.data)
-                    try:
-                        qr_img = render_qr_code(
-                            item.data,
-                            scale=item.module_size,
-                            error_correction=item.error_correction,
-                            max_pixels=sec.max_pixels,
-                        )
-                    except RasterLimitError as exc:
-                        diagnostics.append(exc.diagnostic("GS ( k"))
-                        continue
-                    except Exception as exc:
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="BARCODE_RENDER_ERROR",
-                                command="GS ( k",
-                                message=f"Failed to render ESC/POS QR code: {exc}",
-                            )
-                        )
-                        continue
-                    qx = (
-                        m_left + max(0, (printable_w - qr_img.width) // 2)
-                        if item.align == "center"
-                        else (
-                            m_left + max(0, printable_w - qr_img.width)
-                            if item.align == "right"
-                            else m_left
-                        )
-                    )
-                    _composite_bw(scratch, qr_img, qx, cursor_y)
-                    boxes.append(
-                        ("barcode:qr", (qx, cursor_y, qx + qr_img.width, cursor_y + qr_img.height))
-                    )
-                    if qr_img.width > printable_w:
-                        clipped_any = True
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="CONTENT_CLIPPED",
-                                command="GS ( k",
-                                message=(
-                                    f"Receipt QR code ({qr_img.width}px) exceeds "
-                                    f"printable width ({printable_w}px)."
-                                ),
-                            )
-                        )
-                    cursor_y += qr_img.height + 10
-
-                elif isinstance(item, EscPosBitmapItem):
-                    if item.column_major:
-                        # ESC * column-major: one byte per 8-dot vertical block
-                        # per column, MSB at the top of each block.
-                        bw = item.width_dots or item.width_bytes * 8
-                        bh = item.height_dots
-                        if bw <= 0 or bh <= 0 or bw * bh > sec.max_pixels:
-                            diagnostics.append(
-                                RenderDiagnostic(
-                                    severity=DiagnosticSeverity.WARNING,
-                                    code="RASTER_TOO_LARGE",
-                                    command="ESC *",
-                                    message=(
-                                        f"ESC * bitmap {bw}x{bh} skipped due to "
-                                        f"max_pixels ({sec.max_pixels})."
-                                    ),
-                                )
-                            )
-                            continue
-                        bmp_img = image_mod.new("L", (bw, bh), 255)
-                        px = bmp_img.load()
-                        bpc = max(1, item.bytes_per_column)
-                        for col in range(bw):
-                            for block in range(bpc):
-                                idx = col * bpc + block
-                                if idx >= len(item.bitmap_bytes):
-                                    break
-                                val = item.bitmap_bytes[idx]
-                                for bit in range(8):
-                                    row = block * 8 + bit
-                                    if row < bh and (val & (0x80 >> bit)):
-                                        px[col, row] = 0
-                    else:
-                        raw_bw = item.width_bytes * 8
-                        raw_bh = item.height_dots
-                        scale_x = 2 if item.mode in (1, 3, 49, 51) else 1
-                        scale_y = 2 if item.mode in (2, 3, 50, 51) else 1
-                        bw = raw_bw * scale_x
-                        bh = raw_bh * scale_y
-                        if raw_bw <= 0 or raw_bh <= 0 or bw * bh > sec.max_pixels:
-                            diagnostics.append(
-                                RenderDiagnostic(
-                                    severity=DiagnosticSeverity.WARNING,
-                                    code="RASTER_TOO_LARGE",
-                                    command="GS v 0",
-                                    message=(
-                                        f"Bitmap {bw}x{bh} skipped due to "
-                                        f"max_pixels ({sec.max_pixels})."
-                                    ),
-                                )
-                            )
-                            continue
-                        bmp_img = image_mod.new("L", (raw_bw, raw_bh), 255)
-                        px = bmp_img.load()
-                        for row in range(raw_bh):
-                            row_off = row * item.width_bytes
-                            for bi in range(item.width_bytes):
-                                if row_off + bi >= len(item.bitmap_bytes):
-                                    break
-                                val = item.bitmap_bytes[row_off + bi]
-                                for bit in range(8):
-                                    if val & (0x80 >> bit):
-                                        px[bi * 8 + bit, row] = 0
-                        if scale_x > 1 or scale_y > 1:
-                            bmp_img = bmp_img.resize(
-                                (bw, bh), resample=image_mod.Resampling.NEAREST
-                            )
-                    bx = (
-                        m_left + max(0, (printable_w - bw) // 2)
-                        if item.align == "center"
-                        else (
-                            m_left + max(0, printable_w - bw) if item.align == "right" else m_left
-                        )
-                    )
-                    _composite_bw(scratch, bmp_img, bx, cursor_y)
-                    boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))
-                    if bw > printable_w:
-                        clipped_any = True
-                        diagnostics.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="CONTENT_CLIPPED",
-                                command="ESC *" if item.column_major else "GS v 0",
-                                message=(
-                                    f"Receipt bitmap ({bw}px) exceeds "
-                                    f"printable width ({printable_w}px)."
-                                ),
-                            )
-                        )
-                    cursor_y += bh + 6
-
-                # A final item can cross the bottom edge without another iteration.
-                # Test the content bounds, excluding the trailing feed and spacing.
-                if boxes and boxes[-1][1][3] > max_h_px - m_bottom:
-                    height_exceeded = True
-                    break
-
-            if height_exceeded:
-                clipped_any = True
-                diagnostics.append(
-                    RenderDiagnostic(
-                        severity=DiagnosticSeverity.WARNING,
-                        code="CONTENT_CLIPPED",
-                        message=f"Receipt content exceeded max height ({max_h_px} px).",
-                    )
-                )
-            final_h = min(max_h_px, max(64, cursor_y + m_bottom))
-            remaining_pixels -= width_px * final_h
-            final_img = scratch.crop((0, 0, width_px, final_h))
-            if receipt.cut_performed:
-                # Draw subtle dashed paper-cut line at the bottom edge of the receipt
-                cd = ImageDraw.Draw(final_img)
-                for cx in range(0, width_px, 12):
-                    cd.line(
-                        [(cx, final_h - 2), (min(width_px, cx + 6), final_h - 2)],
-                        fill=160,
-                        width=1,
-                    )
-
-            dpi = media.effective_dpi
-            exact_dpi = media.effective_dpi_exact
-            pages.append(
-                RenderedPage(
-                    page_index=receipt.receipt_index,
-                    width_px=width_px,
-                    height_px=final_h,
-                    dpi=dpi,
-                    width_mm=media.dots_to_mm(width_px),
-                    height_mm=media.dots_to_mm(final_h),
-                    png_bytes=_encode_png(final_img, exact_dpi),
-                    pdf_bytes=_encode_pdf(final_img, exact_dpi) if include_pdf else None,
-                    clipped=clipped_any,
-                    extracted_texts=tuple(extracted),
-                    element_boxes=tuple(boxes),
-                    cut_performed=receipt.cut_performed,
-                )
-            )
+                finally:
+                    final_img.close()
+            finally:
+                scratch.close()
 
         completeness = _completeness_from_diagnostics(diagnostics, len(pages))
         return pages, diagnostics, completeness, 1
@@ -1657,36 +1848,47 @@ class PillowTsplBackend:
                 extracted_texts.append(elem.text)
                 needs_uni = any(ord(c) > 127 for c in elem.text)
                 base_font_size = _tspl_font_size(elem.font)
-                font = _load_font(base_font_size, needs_unicode=needs_uni)
-                measure_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
-                tb = measure_draw.textbbox((0, 0), elem.text, font=font)
-                base_w = max(1, int(tb[2] - tb[0])) + 4
-                base_h = max(1, int(tb[3] - tb[1])) + 4
-                scaled_w = base_w * elem.x_multiplier
-                scaled_h = base_h * elem.y_multiplier
-                if base_w * base_h > limits.max_pixels or scaled_w * scaled_h > limits.max_pixels:
-                    diags.append(
-                        RenderDiagnostic(
-                            severity=DiagnosticSeverity.WARNING,
-                            code="RASTER_TOO_LARGE",
-                            command="TEXT",
-                            message=(
-                                f"Text patch {scaled_w}x{scaled_h} exceeds "
-                                f"max_pixels ({limits.max_pixels})."
-                            ),
+                measure_draw = _get_measure_draw(image_mod, image_draw_mod)
+                with _checkout_font(base_font_size, needs_unicode=needs_uni) as font:
+                    tb = measure_draw.textbbox((0, 0), elem.text, font=font)
+                    base_w = max(1, int(tb[2] - tb[0])) + 4
+                    base_h = max(1, int(tb[3] - tb[1])) + 4
+                    scaled_w = base_w * elem.x_multiplier
+                    scaled_h = base_h * elem.y_multiplier
+                    if (
+                        base_w * base_h > limits.max_pixels
+                        or scaled_w * scaled_h > limits.max_pixels
+                    ):
+                        diags.append(
+                            RenderDiagnostic(
+                                severity=DiagnosticSeverity.WARNING,
+                                code="RASTER_TOO_LARGE",
+                                command="TEXT",
+                                message=(
+                                    f"Text patch {scaled_w}x{scaled_h} exceeds "
+                                    f"max_pixels ({limits.max_pixels})."
+                                ),
+                            )
                         )
-                    )
-                    continue
-                patch = image_mod.new("L", (base_w, base_h), 255)
-                draw = image_draw_mod.Draw(patch)
-                draw.text((2 - tb[0], 2 - tb[1]), elem.text, fill=0, font=font)
+                        continue
+                    patch = image_mod.new("L", (base_w, base_h), 255)
+                    draw = image_draw_mod.Draw(patch)
+                    draw.text((2 - tb[0], 2 - tb[1]), elem.text, fill=0, font=font)
                 if elem.x_multiplier != 1 or elem.y_multiplier != 1:
-                    patch = patch.resize((scaled_w, scaled_h), image_mod.Resampling.NEAREST)
+                    resized_t = patch.resize((scaled_w, scaled_h), image_mod.Resampling.NEAREST)
+                    patch.close()
+                    patch = resized_t
                 rotated = _rotate_zpl_patch(patch, _rot_letter(elem.rotation))
-                x0 = base_x + elem.x
-                y0 = base_y + elem.y
-                _composite_bw(canvas, rotated, x0, y0)
-                box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
+                try:
+                    x0 = base_x + elem.x
+                    y0 = base_y + elem.y
+                    _composite_bw(canvas, rotated, x0, y0)
+                    rot_w, rot_h = rotated.width, rotated.height
+                finally:
+                    if rotated is not patch:
+                        rotated.close()
+                    patch.close()
+                box = (x0, y0, x0 + rot_w, y0 + rot_h)
                 element_boxes.append(("text", box))
                 if include_svg:
                     deg = (elem.rotation % 4) * 90
@@ -2002,30 +2204,32 @@ class PillowTsplBackend:
                     continue
                 bc_img = bars
                 if elem.human_readable:
-                    hri_font = _load_font(max(12, min(22, elem.height // 3)))
-                    m_draw = image_draw_mod.Draw(image_mod.new("L", (1, 1), 255))
-                    tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
-                    tw, th = tb[2] - tb[0], tb[3] + 4
-                    total_w = max(bars.width, tw + 8)
-                    total_h = bars.height + th + 6
-                    if total_w * total_h > limits.max_pixels:
-                        diags.append(
-                            RenderDiagnostic(
-                                severity=DiagnosticSeverity.WARNING,
-                                code="RASTER_TOO_LARGE",
-                                command=f"BARCODE:{elem.symbology}",
-                                message=(
-                                    f"Barcode {total_w}x{total_h} exceeds "
-                                    f"max_pixels ({limits.max_pixels})."
-                                ),
+                    with _checkout_font(max(12, min(22, elem.height // 3))) as hri_font:
+                        m_draw = _get_measure_draw(image_mod, image_draw_mod)
+                        tb = m_draw.textbbox((0, 0), elem.data, font=hri_font)
+                        tw, th = tb[2] - tb[0], tb[3] + 4
+                        total_w = max(bars.width, tw + 8)
+                        total_h = bars.height + th + 6
+                        if total_w * total_h > limits.max_pixels:
+                            bars.close()
+                            diags.append(
+                                RenderDiagnostic(
+                                    severity=DiagnosticSeverity.WARNING,
+                                    code="RASTER_TOO_LARGE",
+                                    command=f"BARCODE:{elem.symbology}",
+                                    message=(
+                                        f"Barcode {total_w}x{total_h} exceeds "
+                                        f"max_pixels ({limits.max_pixels})."
+                                    ),
+                                )
                             )
-                        )
-                        continue
-                    bc_img = image_mod.new("L", (total_w, total_h), 255)
-                    d = image_draw_mod.Draw(bc_img)
-                    bx = (total_w - bars.width) // 2
-                    d.text((bx, bars.height + 2), elem.data, fill=0, font=hri_font)
-                    bc_img.paste(bars, (bx, 0))
+                            continue
+                        bc_img = image_mod.new("L", (total_w, total_h), 255)
+                        d = image_draw_mod.Draw(bc_img)
+                        bx = (total_w - bars.width) // 2
+                        d.text((bx, bars.height + 2), elem.data, fill=0, font=hri_font)
+                        bc_img.paste(bars, (bx, 0))
+                    bars.close()
                 elif bc_img.width * bc_img.height > limits.max_pixels:
                     diags.append(
                         RenderDiagnostic(
@@ -2192,8 +2396,11 @@ class PillowTsplBackend:
 
         dpi = media.effective_dpi
         exact_dpi = media.effective_dpi_exact
-        png_bytes = _encode_png(canvas, exact_dpi)
-        pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
+        try:
+            png_bytes = _encode_png(canvas, exact_dpi)
+            pdf_bytes = _encode_pdf(canvas, exact_dpi) if include_pdf else None
+        finally:
+            canvas.close()
         page = RenderedPage(
             page_index=label.label_index,
             width_px=width_px,

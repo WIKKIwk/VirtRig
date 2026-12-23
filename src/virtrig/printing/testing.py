@@ -45,29 +45,36 @@ def compare_png_images(
     ):
         actual = a_raw.convert("L")
         expected = e_raw.convert("L")
-        if actual.size != expected.size:
+        try:
+            if actual.size != expected.size:
+                return VisualDiffResult(
+                    matches=False,
+                    mean_abs_error=255.0,
+                    diff_pixel_ratio=1.0,
+                    actual_size=actual.size,
+                    expected_size=expected.size,
+                )
+
+            diff = ImageChops.difference(actual, expected)
+            try:
+                hist = diff.histogram()
+            finally:
+                diff.close()
+            total_px = actual.width * actual.height
+            weighted_sum = sum(level * count for level, count in enumerate(hist))
+            mae = weighted_sum / max(1, total_px)
+            non_zero = total_px - hist[0]
+            diff_ratio = non_zero / max(1, total_px)
             return VisualDiffResult(
-                matches=False,
-                mean_abs_error=255.0,
-                diff_pixel_ratio=1.0,
+                matches=(mae <= max_mae and diff_ratio <= max_diff_ratio),
+                mean_abs_error=round(mae, 4),
+                diff_pixel_ratio=round(diff_ratio, 6),
                 actual_size=actual.size,
                 expected_size=expected.size,
             )
-
-        diff = ImageChops.difference(actual, expected)
-        hist = diff.histogram()
-        total_px = actual.width * actual.height
-        weighted_sum = sum(level * count for level, count in enumerate(hist))
-        mae = weighted_sum / max(1, total_px)
-        non_zero = total_px - hist[0]
-        diff_ratio = non_zero / max(1, total_px)
-        return VisualDiffResult(
-            matches=(mae <= max_mae and diff_ratio <= max_diff_ratio),
-            mean_abs_error=round(mae, 4),
-            diff_pixel_ratio=round(diff_ratio, 6),
-            actual_size=actual.size,
-            expected_size=expected.size,
-        )
+        finally:
+            actual.close()
+            expected.close()
 
 
 class PrintAssertions:
