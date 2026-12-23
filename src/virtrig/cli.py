@@ -995,7 +995,7 @@ def _cmd_printing_ipp(
                     else default_media
                 )
                 print(
-                    f"READY backend=builtin ipp_uri={printer.uri} "
+                    f"READY ipp_uri={printer.uri} backend=builtin "
                     f"printer={srv_cfg.printer_name} media={media_label} "
                     f"dpi={srv_cfg.render_dpi} "
                     f"isolate_render={str(srv_cfg.isolate_render_process).lower()} "
@@ -1011,7 +1011,7 @@ def _cmd_printing_ipp(
                         "cross-platform RFC 8010/8011 IPP server without CUPS.)"
                     ) from exc
                 print(
-                    f"READY backend=cups ipp_uri={printer.uri} "
+                    f"READY ipp_uri={printer.uri} backend=cups "
                     f"printer={cups_cfg.printer_name} media={cups_cfg.default_media} "
                     f"dpi={cups_cfg.render_dpi} "
                     f"isolate_render={str(cups_cfg.isolate_render_process).lower()}",
