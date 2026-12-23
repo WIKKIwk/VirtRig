@@ -705,6 +705,49 @@ class PillowZplBackend:
                 _composite_bw(canvas, patch, x0, y0, reverse=elem.reverse)
                 box = (x0, y0, x0 + out_w, y0 + out_h)
                 element_boxes.append(("bitmap", box))
+                if include_svg:
+                    fill_col = "white" if elem.reverse else "black"
+                    runs: list[str] = []
+                    exceeded = False
+                    for row in range(bh):
+                        row_off = row * elem.bytes_per_row
+                        run_start: int | None = None
+                        for col in range(bw):
+                            idx = row_off + (col // 8)
+                            is_set = idx < len(elem.bitmap_bytes) and bool(
+                                elem.bitmap_bytes[idx] & (0x80 >> (col % 8))
+                            )
+                            if is_set and run_start is None:
+                                run_start = col
+                            elif not is_set and run_start is not None:
+                                rx = x0 + run_start * sx
+                                ry = y0 + row * sy
+                                rw = (col - run_start) * sx
+                                runs.append(f"M{rx},{ry}h{rw}v{sy}h{-rw}Z")
+                                run_start = None
+                                if len(runs) > 4096:
+                                    exceeded = True
+                                    break
+                        if exceeded:
+                            break
+                        if run_start is not None:
+                            rx = x0 + run_start * sx
+                            ry = y0 + row * sy
+                            rw = (bw - run_start) * sx
+                            runs.append(f"M{rx},{ry}h{rw}v{sy}h{-rw}Z")
+                            if len(runs) > 4096:
+                                exceeded = True
+                                break
+                    if not exceeded and runs:
+                        svg_parts.append(
+                            f'<path data-element="bitmap" d="{"".join(runs)}" fill="{fill_col}"/>'
+                        )
+                    else:
+                        svg_parts.append(
+                            f'<rect data-element="bitmap" x="{x0}" y="{y0}" '
+                            f'width="{out_w}" height="{out_h}" fill="none" '
+                            f'stroke="#666" stroke-dasharray="4 2"/>'
+                        )
                 if _is_clipped(box, printable):
                     clipped_any = True
                     diags.append(
@@ -787,11 +830,24 @@ class PillowZplBackend:
                 box = (x0, y0, x0 + rotated.width, y0 + rotated.height)
                 element_boxes.append(("text", box))
                 if include_svg:
-                    svg_parts.append(
-                        f'<text x="{x0}" y="{y0 + elem.font_height}" '
-                        f'font-family="sans-serif" font-size="{elem.font_height}" '
-                        f'fill="black">{html.escape(elem.text)}</text>'
-                    )
+                    svg_fill = "white" if elem.reverse else "black"
+                    rot_deg = {"N": 0, "R": 90, "I": 180, "B": 270}.get(elem.orientation, 0)
+                    if rot_deg == 0:
+                        svg_parts.append(
+                            f'<text x="{x0}" y="{y0 + elem.font_height}" '
+                            f'font-family="sans-serif" font-size="{elem.font_height}" '
+                            f'fill="{svg_fill}">{html.escape(elem.text)}</text>'
+                        )
+                    else:
+                        cx = x0 + rotated.width / 2.0
+                        cy = y0 + rotated.height / 2.0
+                        svg_parts.append(
+                            f'<text x="{cx:.1f}" y="{cy:.1f}" '
+                            f'font-family="sans-serif" font-size="{elem.font_height}" '
+                            f'fill="{svg_fill}" text-anchor="middle" '
+                            f'transform="rotate({rot_deg} {cx:.1f} {cy:.1f})">'
+                            f"{html.escape(elem.text)}</text>"
+                        )
                 if _is_clipped(box, printable):
                     clipped_any = True
                     diags.append(
@@ -1006,7 +1062,7 @@ class PillowEscPosBackend:
                         needs_uni = any(ord(c) > 127 for c in span.text)
                         font = _load_font(
                             fsize,
-                            bold=span.bold,
+                            bold=(span.bold or span.double_strike),
                             needs_unicode=needs_uni,
                             monospace=True,
                         )
@@ -1062,7 +1118,10 @@ class PillowEscPosBackend:
                             _composite_bw(scratch, sp, cur_x, y_off)
                         cur_x += sp.width
                     boxes.append(("text", (start_x, cursor_y, start_x + total_w, cursor_y + max_h)))
-                    cursor_y += max_h + 4
+                    if item.line_spacing_dots is not None:
+                        cursor_y += max(max_h, item.line_spacing_dots)
+                    else:
+                        cursor_y += max_h + 4
 
                 elif isinstance(item, EscPosBarcodeItem):
                     extracted.append(item.data)
@@ -1096,21 +1155,43 @@ class PillowEscPosBackend:
                             else m_left
                         )
                     )
-                    _composite_bw(scratch, bars, bx, cursor_y)
-                    b_end_y = cursor_y + bars.height
-                    if item.hri_position in (2, 3):
-                        hri_font = _load_font(max(12, base_font_px - 4))
-                        tb = draw.textbbox((0, 0), item.data, font=hri_font)
-                        tw, th = tb[2] - tb[0], tb[3] - tb[1]
-                        draw.text(
-                            (m_left + max(0, (printable_w - tw) // 2), b_end_y + 2),
-                            item.data,
-                            fill=0,
-                            font=hri_font,
+                    b_start_y = cursor_y
+                    bar_y = cursor_y
+                    hri_font = _load_font(max(12, base_font_px - 4))
+                    if item.hri_position in (1, 3):
+                        tb_top = draw.textbbox((0, 0), item.data, font=hri_font)
+                        tw_top = math.ceil(tb_top[2] - tb_top[0])
+                        th_top = math.ceil(tb_top[3] - tb_top[1])
+                        tx_top = (
+                            m_left + max(0, (printable_w - tw_top) // 2)
+                            if item.align == "center"
+                            else (
+                                m_left + max(0, printable_w - tw_top)
+                                if item.align == "right"
+                                else m_left
+                            )
                         )
+                        draw.text((tx_top, bar_y), item.data, fill=0, font=hri_font)
+                        bar_y += th_top + 4
+                    _composite_bw(scratch, bars, bx, bar_y)
+                    b_end_y = bar_y + bars.height
+                    if item.hri_position in (2, 3):
+                        tb = draw.textbbox((0, 0), item.data, font=hri_font)
+                        tw = math.ceil(tb[2] - tb[0])
+                        th = math.ceil(tb[3] - tb[1])
+                        tx_bot = (
+                            m_left + max(0, (printable_w - tw) // 2)
+                            if item.align == "center"
+                            else (
+                                m_left + max(0, printable_w - tw)
+                                if item.align == "right"
+                                else m_left
+                            )
+                        )
+                        draw.text((tx_bot, b_end_y + 2), item.data, fill=0, font=hri_font)
                         b_end_y += th + 6
                     boxes.append(
-                        (f"barcode:{item.symbology}", (bx, cursor_y, bx + bars.width, b_end_y))
+                        (f"barcode:{item.symbology}", (bx, b_start_y, bx + bars.width, b_end_y))
                     )
                     if bars.width > printable_w:
                         clipped_any = True
@@ -1210,9 +1291,13 @@ class PillowEscPosBackend:
                                     if row < bh and (val & (0x80 >> bit)):
                                         px[col, row] = 0
                     else:
-                        bw = item.width_bytes * 8
-                        bh = item.height_dots
-                        if bw <= 0 or bh <= 0 or bw * bh > sec.max_pixels:
+                        raw_bw = item.width_bytes * 8
+                        raw_bh = item.height_dots
+                        scale_x = 2 if item.mode in (1, 3, 49, 51) else 1
+                        scale_y = 2 if item.mode in (2, 3, 50, 51) else 1
+                        bw = raw_bw * scale_x
+                        bh = raw_bh * scale_y
+                        if raw_bw <= 0 or raw_bh <= 0 or bw * bh > sec.max_pixels:
                             diagnostics.append(
                                 RenderDiagnostic(
                                     severity=DiagnosticSeverity.WARNING,
@@ -1225,9 +1310,9 @@ class PillowEscPosBackend:
                                 )
                             )
                             continue
-                        bmp_img = image_mod.new("L", (bw, bh), 255)
+                        bmp_img = image_mod.new("L", (raw_bw, raw_bh), 255)
                         px = bmp_img.load()
-                        for row in range(bh):
+                        for row in range(raw_bh):
                             row_off = row * item.width_bytes
                             for bi in range(item.width_bytes):
                                 if row_off + bi >= len(item.bitmap_bytes):
@@ -1236,10 +1321,16 @@ class PillowEscPosBackend:
                                 for bit in range(8):
                                     if val & (0x80 >> bit):
                                         px[bi * 8 + bit, row] = 0
+                        if scale_x > 1 or scale_y > 1:
+                            bmp_img = bmp_img.resize(
+                                (bw, bh), resample=image_mod.Resampling.NEAREST
+                            )
                     bx = (
                         m_left + max(0, (printable_w - bw) // 2)
                         if item.align == "center"
-                        else m_left
+                        else (
+                            m_left + max(0, printable_w - bw) if item.align == "right" else m_left
+                        )
                     )
                     _composite_bw(scratch, bmp_img, bx, cursor_y)
                     boxes.append(("bitmap", (bx, cursor_y, bx + bw, cursor_y + bh)))

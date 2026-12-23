@@ -14,10 +14,15 @@ DLE = 0x10
 _CODEPAGE_MAP: dict[int, str] = {
     0: "cp437",
     2: "cp850",
+    3: "cp860",
+    4: "cp863",
+    5: "cp865",
     16: "cp1252",
     17: "cp866",
+    18: "cp852",
     19: "cp858",
     73: "cp1251",
+    255: "utf-8",
 }
 
 
@@ -30,12 +35,14 @@ class EscPosTextSpan:
     width_scale: int = 1
     height_scale: int = 1
     font_b: bool = False
+    double_strike: bool = False
 
 
 @dataclass(frozen=True)
 class EscPosLineItem:
     align: str  # left, center, right
     spans: tuple[EscPosTextSpan, ...]
+    line_spacing_dots: int | None = None
 
 
 @dataclass(frozen=True)
@@ -205,11 +212,13 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     # Active parser style state
     align = "left"
     bold = False
+    double_strike = False
     underline = 0
     invert = False
     width_scale = 1
     height_scale = 1
     font_b = False
+    line_spacing_dots: int | None = None
     encoding = "utf-8"
 
     bc_height = 80
@@ -226,14 +235,17 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     text_buf = bytearray()
 
     def _reset_style() -> None:
-        nonlocal align, bold, underline, invert, width_scale, height_scale, font_b
+        nonlocal align, bold, double_strike, underline, invert
+        nonlocal width_scale, height_scale, font_b, line_spacing_dots
         align = "left"
         bold = False
+        double_strike = False
         underline = 0
         invert = False
         width_scale = 1
         height_scale = 1
         font_b = False
+        line_spacing_dots = None
 
     def _decode_bytes(buf: bytes) -> str:
         if encoding == "utf-8":
@@ -277,6 +289,7 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     width_scale=width_scale,
                     height_scale=height_scale,
                     font_b=font_b,
+                    double_strike=double_strike,
                 )
             )
             text_buf.clear()
@@ -284,7 +297,13 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
     def _flush_line(*, emit_blank: bool = False) -> None:
         _flush_span()
         if line_spans:
-            _add_item(EscPosLineItem(align=align, spans=tuple(line_spans)))
+            _add_item(
+                EscPosLineItem(
+                    align=align,
+                    spans=tuple(line_spans),
+                    line_spacing_dots=line_spacing_dots,
+                )
+            )
             line_spans.clear()
         elif emit_blank:
             _add_item(EscPosFeedItem(lines=1))
@@ -465,7 +484,23 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                 i += 3
             elif cmd == ord("t") and i + 2 < n:  # ESC t n — Codepage
                 cp_id = raw_bytes[i + 2]
-                encoding = _CODEPAGE_MAP.get(cp_id, "utf-8")
+                mapped = _CODEPAGE_MAP.get(cp_id)
+                if mapped is not None:
+                    encoding = mapped
+                else:
+                    result.diagnostics.append(
+                        RenderDiagnostic(
+                            severity=DiagnosticSeverity.WARNING,
+                            code="UNSUPPORTED_COMMAND",
+                            command=f"ESC t {cp_id}",
+                            offset=i,
+                            message=(
+                                f"Unsupported ESC/POS codepage id {cp_id}; "
+                                f"supported ids are {sorted(_CODEPAGE_MAP)} "
+                                f"(retaining {encoding!r})."
+                            ),
+                        )
+                    )
                 i += 3
             elif cmd == ord("p") and i + 4 < n:  # ESC p m t1 t2 — Cash drawer pulse
                 result.diagnostics.append(
@@ -478,9 +513,16 @@ def parse_escpos(raw_bytes: bytes, *, limits: SecurityLimits | None = None) -> E
                     )
                 )
                 i += 5
-            elif cmd in (ord("2"), ord("3")):  # Line spacing
-                i += 2 if cmd == ord("2") else min(3, n - i)
-            elif cmd in (ord("G"), ord("S"), ord("R")):  # Double-strike / Standard mode / Charset
+            elif cmd == ord("2"):  # ESC 2 — Reset default line spacing
+                line_spacing_dots = None
+                i += 2
+            elif cmd == ord("3") and i + 2 < n:  # ESC 3 n — Set line spacing in dots
+                line_spacing_dots = raw_bytes[i + 2]
+                i += 3
+            elif cmd == ord("G") and i + 2 < n:  # ESC G n — Double-strike emphasis
+                double_strike = bool(raw_bytes[i + 2] & 1)
+                i += 3
+            elif cmd in (ord("S"), ord("R")):  # Standard mode / International charset
                 i += 2 if cmd == ord("S") else min(3, n - i)
             else:
                 result.diagnostics.append(
