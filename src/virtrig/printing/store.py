@@ -103,19 +103,15 @@ class PrintJobStore:
             self._jobs.clear()
             self._total_bytes = 0
 
-    def export_job(
-        self,
-        job_id: str,
+    @staticmethod
+    def export_job_object(
+        job: PrintJob,
         output_dir: str | Path,
         *,
         formats: tuple[str, ...] = ("png",),
         include_raw: bool = True,
     ) -> list[Path]:
-        """Safely export rendered job outputs into ``output_dir`` with path-traversal protection."""
-        job = self.get(job_id)
-        if job is None:
-            raise KeyError(f"Print job not found: {job_id!r}")
-
+        """Safely export a ``PrintJob`` into ``output_dir`` with path-traversal protection."""
         base = Path(output_dir).resolve()
         base.mkdir(parents=True, exist_ok=True)
         safe_job = _safe_segment(job.job_id)
@@ -159,3 +155,17 @@ class PrintJobStore:
                     written.append(p)
 
         return written
+
+    def export_job(
+        self,
+        job_id: str,
+        output_dir: str | Path,
+        *,
+        formats: tuple[str, ...] = ("png",),
+        include_raw: bool = True,
+    ) -> list[Path]:
+        """Safely export rendered job outputs into ``output_dir`` with path-traversal protection."""
+        job = self.get(job_id)
+        if job is None:
+            raise KeyError(f"Print job not found: {job_id!r}")
+        return self.export_job_object(job, output_dir, formats=formats, include_raw=include_raw)

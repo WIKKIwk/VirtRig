@@ -326,6 +326,7 @@ class IppServerAdapter(ProtocolAdapter):
         self._server = VirtualIppServer(
             self._ipp_config,
             store=self.store,
+            on_job_rendered=self._on_job_rendered_bg,
             on_job_finished=self._on_job_finished_bg,
         )
         self._registered_id: str | None = None
@@ -348,12 +349,14 @@ class IppServerAdapter(ProtocolAdapter):
     def default_framing(self) -> FramingConfig:
         return FramingConfig(mode="raw", max_frame_bytes=65536)
 
-    def _on_job_finished_bg(self, job: PrintJob) -> None:
-        if self.output_dir is not None and job.pages and self.store.get(job.job_id) is job:
+    def _on_job_rendered_bg(self, job: PrintJob) -> None:
+        if self.output_dir is not None and job.pages:
             with contextlib.suppress(Exception):
-                self.store.export_job(
-                    job.job_id, self.output_dir, formats=("png",), include_raw=True
+                PrintJobStore.export_job_object(
+                    job, self.output_dir, formats=("png",), include_raw=True
                 )
+
+    def _on_job_finished_bg(self, job: PrintJob) -> None:
         loop = self._owner_loop
         state = self._state_store
         if loop is not None and not loop.is_closed() and state is not None:
@@ -406,6 +409,8 @@ class IppServerAdapter(ProtocolAdapter):
 
     async def on_start(self, state: DeviceStateStore) -> None:
         self.bind_device_id(state.device_id)
+        if self.output_dir is not None:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
         self._owner_loop = asyncio.get_running_loop()
         self._state_store = state
         _register_printer_store(self.device_label, self, self.store)

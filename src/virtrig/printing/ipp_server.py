@@ -680,10 +680,12 @@ class VirtualIppServer:
         config: IppServerConfig | None = None,
         *,
         store: PrintJobStore | None = None,
+        on_job_rendered: Callable[[PrintJob], None] | None = None,
         on_job_finished: Callable[[PrintJob], None] | None = None,
     ) -> None:
         self.config = config or IppServerConfig()
         self.store = store or PrintJobStore(limits=self.config.limits)
+        self._on_job_rendered = on_job_rendered
         self._on_job_finished = on_job_finished
         self.state = PrinterState()
         self._start_mono = time.monotonic()
@@ -2092,6 +2094,14 @@ class VirtualIppServer:
             diagnostics=combined_diags,
             render_duration_ms=total_duration_ms,
         )
+
+        if (
+            self._on_job_rendered is not None
+            and not rec.cancel_event.is_set()
+            and rec.state != IppJobState.CANCELED
+        ):
+            with contextlib.suppress(Exception):
+                self._on_job_rendered(final_job)
 
         with self._lock:
             if rec.cancel_event.is_set() or rec.state == IppJobState.CANCELED:
