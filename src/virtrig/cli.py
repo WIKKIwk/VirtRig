@@ -151,7 +151,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_print_ipp = print_sub.add_parser(
         "ipp",
-        help="Start a loopback-only virtual IPP printer (optional inspector & temp queue)",
+        help="Start a loopback-only virtual IPP printer (CUPS or cross-platform builtin server)",
+    )
+    p_print_ipp.add_argument(
+        "--backend",
+        choices=["cups", "builtin"],
+        default="cups",
+        help=(
+            "IPP server backend: 'cups' (upstream CUPS ippeveprinter, default) or 'builtin' "
+            "(native cross-platform RFC 8010/8011 VirtualIppServer, no CUPS required)"
+        ),
     )
     p_print_ipp.add_argument(
         "--name",
@@ -159,10 +168,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Printer name (default: VirtRig-IPP-Printer)",
     )
     p_print_ipp.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback bind host (default: 127.0.0.1; non-loopback addresses are rejected)",
+    )
+    p_print_ipp.add_argument(
         "--port",
         type=int,
         default=0,
-        help="Unprivileged loopback TCP port (0 = ephemeral)",
+        help="Unprivileged loopback TCP port (0 = ephemeral, or >= 1024)",
     )
     p_print_ipp.add_argument(
         "--media",
@@ -171,10 +185,72 @@ def build_parser() -> argparse.ArgumentParser:
         help="Default sheet media preset (default: a4)",
     )
     p_print_ipp.add_argument(
+        "--width-mm",
+        type=float,
+        default=None,
+        help="Optional custom sheet width in millimeters (requires --height-mm)",
+    )
+    p_print_ipp.add_argument(
+        "--height-mm",
+        type=float,
+        default=None,
+        help="Optional custom sheet height in millimeters (requires --width-mm)",
+    )
+    p_print_ipp.add_argument(
         "--dpi",
         type=int,
         default=150,
         help="Rendered PNG resolution in DPI (72..600, default: 150)",
+    )
+    p_print_ipp.add_argument(
+        "--max-queued-jobs",
+        type=int,
+        default=16,
+        help="Maximum queued IPP jobs for --backend builtin (1..256, default: 16)",
+    )
+    p_print_ipp.add_argument(
+        "--max-documents-per-job",
+        type=int,
+        default=16,
+        help="Maximum documents per multi-doc IPP job for --backend builtin (1..64, default: 16)",
+    )
+    p_print_ipp.add_argument(
+        "--max-job-bytes",
+        type=int,
+        default=None,
+        help="Optional maximum submitted job/document payload size in bytes (1024..33554432)",
+    )
+    p_print_ipp.add_argument(
+        "--max-pages-per-job",
+        type=int,
+        default=None,
+        help="Optional maximum rendered pages per IPP job (1..200)",
+    )
+    p_print_ipp.add_argument(
+        "--max-render-seconds",
+        type=float,
+        default=None,
+        help="Optional per-document rendering timeout in seconds (0.5..120.0)",
+    )
+    p_print_ipp.add_argument(
+        "--isolate-render",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Isolate PDF/image rendering in bounded worker subprocesses "
+            "(default: enabled; use --no-isolate-render for in-process rendering)"
+        ),
+    )
+    p_print_ipp.add_argument(
+        "--monochrome",
+        action="store_true",
+        help="Advertise monochrome-only output (disables color rendering)",
+    )
+    p_print_ipp.add_argument(
+        "-o",
+        "--out-dir",
+        default=None,
+        help="Optional directory to automatically export completed IPP jobs (PNG + metadata)",
     )
     p_print_ipp.add_argument(
         "--inspector",
@@ -744,6 +820,12 @@ def _cmd_printing_doctor(*, as_json: bool) -> int:
     ipp_st = "installed" if caps.has_ipp_render_extra else "missing"
     print(f"  virtrig[printing] (ZPL/ESC-POS/TSPL): {thermal_st}")
     print(f"  virtrig[printing-ipp] (PDF/IPP): {ipp_st}")
+    builtin_ipp = (
+        "ready (cross-platform; `virtrig printing ipp --backend builtin`)"
+        if caps.has_ipp_render_extra
+        else 'missing optional extra (`pip install "virtrig[printing-ipp]"`)'
+    )
+    print(f"  builtin IPP server (VirtualIppServer): {builtin_ipp}")
     ipp_bin = caps.ippeveprinter_path or "not found"
     cups_ver = caps.cups_version or "n/a"
     print(f"  ippeveprinter: {ipp_bin} ({cups_ver})")
@@ -758,42 +840,192 @@ def _cmd_printing_doctor(*, as_json: bool) -> int:
 
 def _cmd_printing_ipp(
     *,
+    backend: str = "cups",
     printer_name: str,
+    host: str = "127.0.0.1",
     port: int,
     default_media: str,
+    width_mm: float | None = None,
+    height_mm: float | None = None,
     render_dpi: int,
+    max_queued_jobs: int = 16,
+    max_documents_per_job: int = 16,
+    max_job_bytes: int | None = None,
+    max_pages_per_job: int | None = None,
+    max_render_seconds: float | None = None,
+    isolate_render: bool = True,
+    monochrome: bool = False,
+    out_dir: str | None = None,
     enable_inspector: bool,
     inspector_port: int,
     register_cups_queue: str | None,
     duration: float | None,
 ) -> int:
+    import threading
     import time
 
     from virtrig.printing import (
         CupsQueueManager,
         IppPrinterConfig,
+        IppServerConfig,
+        MediaConfig,
+        MediaType,
         PrintJobInspectorServer,
         PrintJobStore,
+        SecurityLimits,
         VirtualIppPrinter,
+        VirtualIppServer,
         format_os_registration_instructions,
     )
+    from virtrig.printing.document_renderer import require_ipp_render_extras
+
+    if duration is not None and duration < 0:
+        print("Invalid IPP printer configuration: --duration must be >= 0", file=sys.stderr)
+        return 1
+    if not (0 <= inspector_port <= 65535):
+        print(
+            "Invalid IPP printer configuration: --inspector-port must be between 0 and 65535",
+            file=sys.stderr,
+        )
+        return 1
+    if (width_mm is None) != (height_mm is None):
+        print(
+            "Invalid IPP printer configuration: specify both --width-mm and --height-mm "
+            "together for custom paper sizes.",
+            file=sys.stderr,
+        )
+        return 1
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(
+            "Invalid IPP printer configuration: --host only allows loopback addresses "
+            "('127.0.0.1', 'localhost', '::1'); non-loopback network exposure is disallowed.",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
-        cfg = IppPrinterConfig(
-            printer_name=printer_name,
-            port=port,
-            default_media=default_media,
-            render_dpi=render_dpi,
-        )
-    except ValidationError as exc:
+        limit_kwargs: dict[str, Any] = {}
+        if max_job_bytes is not None:
+            limit_kwargs["max_job_bytes"] = max_job_bytes
+        if max_pages_per_job is not None:
+            limit_kwargs["max_pages_per_job"] = max_pages_per_job
+        if max_render_seconds is not None:
+            limit_kwargs["max_render_seconds"] = max_render_seconds
+        limits = SecurityLimits(**limit_kwargs)
+
+        custom_media_tuple: tuple[MediaConfig, ...] = ()
+        if width_mm is not None and height_mm is not None:
+            custom_media_tuple = (
+                MediaConfig(
+                    name=f"custom_{width_mm:g}x{height_mm:g}mm",
+                    width_mm=width_mm,
+                    height_mm=height_mm,
+                    dpi=render_dpi,
+                    media_type=MediaType.SHEET,
+                ),
+            )
+
+        if backend == "builtin":
+            require_ipp_render_extras()
+            effective_default = "custom" if custom_media_tuple else default_media
+            srv_cfg = IppServerConfig(
+                printer_name=printer_name,
+                host=host,
+                port=port,
+                default_media=effective_default,
+                custom_media=custom_media_tuple,
+                render_dpi=render_dpi,
+                color_supported=not monochrome,
+                max_queued_jobs=max_queued_jobs,
+                max_documents_per_job=max_documents_per_job,
+                isolate_render_process=isolate_render,
+                limits=limits,
+            )
+        else:
+            cups_cfg = IppPrinterConfig(
+                printer_name=printer_name,
+                port=port,
+                default_media=default_media,
+                custom_media=custom_media_tuple,
+                render_dpi=render_dpi,
+                color_supported=not monochrome,
+                isolate_render_process=isolate_render,
+                limits=limits,
+            )
+    except (ValidationError, ValueError, RuntimeError, ImportError) as exc:
         print(f"Invalid IPP printer configuration: {exc}", file=sys.stderr)
         return 1
 
-    store = PrintJobStore(limits=cfg.limits)
+    export_root: Path | None = None
+    if out_dir is not None:
+        export_root = Path(out_dir)
+        export_root.mkdir(parents=True, exist_ok=True)
+    exported_ids: set[str] = set()
+
+    def _export_new_jobs(job_store: PrintJobStore) -> None:
+        if export_root is None:
+            return
+        for job in job_store.list_jobs():
+            if job.job_id not in exported_ids:
+                job_store.export_job(job.job_id, export_root / job.job_id)
+                exported_ids.add(job.job_id)
+
+    stop_event = threading.Event()
+    prev_handlers: list[tuple[int, Any]] = []
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        stop_event.set()
+
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            with contextlib.suppress(ValueError, OSError):
+                prev_handlers.append((int(sig), signal.getsignal(sig)))
+                signal.signal(sig, _on_signal)
+
+    store = PrintJobStore(limits=limits)
     try:
         with contextlib.ExitStack() as stack:
-            printer = stack.enter_context(VirtualIppPrinter(cfg, store=store))
-            print(f"READY ipp_uri={printer.uri}", flush=True)
+            printer: VirtualIppServer | VirtualIppPrinter
+            if backend == "builtin":
+                printer = stack.enter_context(VirtualIppServer(srv_cfg, store=store))
+                media_label = (
+                    custom_media_tuple[0].to_pwg_media_keyword()
+                    if custom_media_tuple
+                    else default_media
+                )
+                print(
+                    f"READY backend=builtin ipp_uri={printer.uri} "
+                    f"printer={srv_cfg.printer_name} media={media_label} "
+                    f"dpi={srv_cfg.render_dpi} "
+                    f"isolate_render={str(srv_cfg.isolate_render_process).lower()} "
+                    f"max_queued_jobs={srv_cfg.max_queued_jobs}",
+                    flush=True,
+                )
+            else:
+                try:
+                    printer = stack.enter_context(VirtualIppPrinter(cups_cfg, store=store))
+                except (FileNotFoundError, RuntimeError) as exc:
+                    raise RuntimeError(
+                        f"{exc} (Tip: pass `--backend builtin` to run VirtRig's native "
+                        "cross-platform RFC 8010/8011 IPP server without CUPS.)"
+                    ) from exc
+                print(
+                    f"READY backend=cups ipp_uri={printer.uri} "
+                    f"printer={cups_cfg.printer_name} media={cups_cfg.default_media} "
+                    f"dpi={cups_cfg.render_dpi} "
+                    f"isolate_render={str(cups_cfg.isolate_render_process).lower()}",
+                    flush=True,
+                )
+
+            if custom_media_tuple:
+                cm = custom_media_tuple[0]
+                print(
+                    f"CUSTOM_MEDIA pwg={cm.to_pwg_media_keyword()} "
+                    f"size_mm={cm.width_mm:g}x{cm.height_mm:g}",
+                    flush=True,
+                )
+
             if enable_inspector:
                 inspector = stack.enter_context(
                     PrintJobInspectorServer(store, host="127.0.0.1", port=inspector_port)
@@ -812,16 +1044,31 @@ def _cmd_printing_ipp(
                 print(f"L2_LINUX_MACOS_REGISTER: {cmds['linux_cups_register']}", flush=True)
                 print(f"L2_WINDOWS_REGISTER: {cmds['windows_ipp_register']}", flush=True)
 
-            if duration is not None:
-                time.sleep(max(0.0, duration))
-            else:
-                while printer.is_running:
-                    time.sleep(0.25)
+            deadline = time.monotonic() + duration if duration is not None else None
+            while not stop_event.is_set() and printer.is_running:
+                _export_new_jobs(store)
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    stop_event.wait(min(0.1, remaining))
+                else:
+                    stop_event.wait(0.1)
+            _export_new_jobs(store)
+        print(
+            f"STOPPED backend={backend} jobs_completed={len(store.list_jobs())}",
+            flush=True,
+        )
     except KeyboardInterrupt:
+        _export_new_jobs(store)
         return 0
     except (OSError, ValueError, RuntimeError, FileExistsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    finally:
+        for sig_num, old_handler in prev_handlers:
+            with contextlib.suppress(ValueError, OSError):
+                signal.signal(sig_num, old_handler)
     return 0
 
 
@@ -1217,10 +1464,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_printing_doctor(as_json=args.as_json)
         if args.print_command == "ipp":
             return _cmd_printing_ipp(
+                backend=args.backend,
                 printer_name=args.name,
+                host=args.host,
                 port=args.port,
                 default_media=args.media,
+                width_mm=args.width_mm,
+                height_mm=args.height_mm,
                 render_dpi=args.dpi,
+                max_queued_jobs=args.max_queued_jobs,
+                max_documents_per_job=args.max_documents_per_job,
+                max_job_bytes=args.max_job_bytes,
+                max_pages_per_job=args.max_pages_per_job,
+                max_render_seconds=args.max_render_seconds,
+                isolate_render=args.isolate_render,
+                monochrome=args.monochrome,
+                out_dir=args.out_dir,
                 enable_inspector=args.inspector,
                 inspector_port=args.inspector_port,
                 register_cups_queue=args.register_cups_queue,

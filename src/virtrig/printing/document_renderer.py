@@ -47,6 +47,28 @@ MM_PER_PT = MM_PER_INCH / PT_PER_INCH
 _PROXY_ENV_KEYS: frozenset[str] = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 
 
+def require_ipp_render_extras() -> tuple[Any, Any]:
+    """Import and return ``(PIL.Image, pypdfium2)`` or raise an actionable install error."""
+    missing: list[str] = []
+    try:
+        from PIL import Image as image_mod
+    except ImportError:
+        image_mod = None  # type: ignore[assignment]
+        missing.append("pillow")
+    try:
+        import pypdfium2 as pdfium_mod
+    except ImportError:
+        pdfium_mod = None
+        missing.append("pypdfium2")
+    if missing:
+        joined = ", ".join(missing)
+        raise RuntimeError(
+            f"Optional driverless IPP rendering dependencies missing ({joined}). "
+            'Install them with `pip install "virtrig[printing-ipp]"`.'
+        )
+    return image_mod, pdfium_mod
+
+
 class ColorMode(StrEnum):
     """Requested output color mode for document rendering."""
 

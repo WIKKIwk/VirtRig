@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from virtrig.printing.document_renderer import (
     ColorMode,
@@ -551,11 +551,18 @@ class IppServerConfig(BaseModel):
     @classmethod
     def _validate_default_media(cls, value: str) -> str:
         key = value.strip().lower()
-        if key not in _PRESET_PWG_KEYWORDS:
+        if key != "custom" and key not in _PRESET_PWG_KEYWORDS:
             raise ValueError(
-                f"Unsupported default_media {value!r}. Supported: {sorted(_PRESET_PWG_KEYWORDS)}"
+                f"Unsupported default_media {value!r}. Supported: {sorted(_PRESET_PWG_KEYWORDS)} "
+                "or 'custom' (when custom_media is configured)"
             )
         return key
+
+    @model_validator(mode="after")
+    def _validate_custom_default(self) -> IppServerConfig:
+        if self.default_media == "custom" and not self.custom_media:
+            raise ValueError("default_media='custom' requires at least one entry in custom_media")
+        return self
 
     @field_validator("supported_media")
     @classmethod
@@ -700,11 +707,19 @@ class VirtualIppServer:
         self._startup_error: BaseException | None = None
 
         self._media_keywords: tuple[str, ...] = self._build_media_keywords()
-        self._default_media_kw: str = _PRESET_PWG_KEYWORDS[self.config.default_media]
+        self._default_media_kw: str = (
+            self.config.custom_media[0].to_pwg_media_keyword()
+            if self.config.default_media == "custom"
+            else _PRESET_PWG_KEYWORDS[self.config.default_media]
+        )
 
     def _build_media_keywords(self) -> tuple[str, ...]:
         kws: list[str] = [_PRESET_PWG_KEYWORDS[m] for m in self.config.supported_media]
-        default_kw = _PRESET_PWG_KEYWORDS[self.config.default_media]
+        default_kw = (
+            self.config.custom_media[0].to_pwg_media_keyword()
+            if self.config.default_media == "custom"
+            else _PRESET_PWG_KEYWORDS[self.config.default_media]
+        )
         if default_kw not in kws:
             kws.insert(0, default_kw)
         for custom in self.config.custom_media:

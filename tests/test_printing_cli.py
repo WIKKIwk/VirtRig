@@ -708,3 +708,317 @@ def test_printing_thermal_live_tcp_tspl_inspector_limits_and_export(tmp_path: Pa
 
     if sys.platform != "win32":
         assert proc.returncode == 0
+
+
+HAS_IPP_RENDER = (
+    importlib.util.find_spec("PIL") is not None
+    and importlib.util.find_spec("pypdfium2") is not None
+)
+
+requires_ipp_render = pytest.mark.skipif(
+    not HAS_IPP_RENDER,
+    reason="Optional virtrig[printing-ipp] dependencies (Pillow, pypdfium2) not installed",
+)
+
+
+def _send_ipp_cli(
+    uri: str,
+    op_id: int,
+    *,
+    op_attrs: list[tuple[int, str, object]] | None = None,
+    document_data: bytes = b"",
+) -> tuple[int, list[dict[str, list[object]]]]:
+    import http.client
+    from urllib.parse import urlparse
+
+    from virtrig.printing import build_ipp_request_bytes, decode_ipp_response
+
+    parsed = urlparse(uri)
+    base_op: list[tuple[int, str, object]] = [
+        (0x47, "attributes-charset", "utf-8"),
+        (0x48, "attributes-natural-language", "en"),
+        (0x45, "printer-uri", uri),
+    ]
+    if op_attrs:
+        base_op.extend(op_attrs)
+    payload = build_ipp_request_bytes(op_id, operation_attrs=base_op, document_data=document_data)
+    conn = http.client.HTTPConnection(
+        parsed.hostname or "127.0.0.1", parsed.port or 631, timeout=15.0
+    )
+    try:
+        conn.request(
+            "POST",
+            "/ipp/print",
+            body=payload,
+            headers={"Content-Type": "application/ipp"},
+        )
+        resp = conn.getresponse()
+        body = resp.read()
+        assert resp.status == 200, f"HTTP {resp.status}: {body[:200]!r}"
+    finally:
+        conn.close()
+    st, _rid, _rop, groups = decode_ipp_response(body)
+    return st, groups
+
+
+def test_printing_ipp_builtin_validation_and_missing_extras(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import virtrig.printing.document_renderer as doc_mod
+
+    rc_host = main(["printing", "ipp", "--backend", "builtin", "--host", "0.0.0.0"])
+    assert rc_host == 1
+    assert "loopback" in capsys.readouterr().err
+
+    rc_port = main(["printing", "ipp", "--backend", "builtin", "--port", "631"])
+    assert rc_port == 1
+    err_port = capsys.readouterr().err
+    assert "631" in err_port or "Privileged" in err_port
+
+    rc_w = main(["printing", "ipp", "--backend", "builtin", "--width-mm", "120"])
+    assert rc_w == 1
+    assert "--height-mm" in capsys.readouterr().err
+
+    rc_dur = main(["printing", "ipp", "--backend", "builtin", "--duration", "-1"])
+    assert rc_dur == 1
+    assert "--duration" in capsys.readouterr().err
+
+    def _missing_ipp() -> tuple[object, object]:
+        raise RuntimeError(
+            'Driverless IPP PDF rendering requires `pip install "virtrig[printing-ipp]"`.'
+        )
+
+    monkeypatch.setattr(doc_mod, "require_ipp_render_extras", _missing_ipp)
+    rc_ext = main(["printing", "ipp", "--backend", "builtin", "--duration", "0"])
+    err = capsys.readouterr().err
+    assert rc_ext == 1
+    assert "virtrig[printing-ipp]" in err
+
+
+def test_printing_ipp_cups_missing_binary_suggests_builtin(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import virtrig.printing as printing_mod
+
+    class _MissingCups:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> _MissingCups:
+            raise FileNotFoundError("CUPS ippeveprinter not found on PATH")
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(printing_mod, "VirtualIppPrinter", _MissingCups)
+    rc = main(["printing", "ipp", "--backend", "cups", "--duration", "0"])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "--backend builtin" in err
+
+
+@requires_ipp_render
+def test_printing_ipp_builtin_cli_live_multidoc_cancel_custom_media_and_shutdown(
+    tmp_path: Path,
+) -> None:
+    """Exercise `virtrig printing ipp --backend builtin` end-to-end across media & lifecycle."""
+    from virtrig.printing import (
+        IppJobState,
+        IppOperation,
+        IppStatus,
+        SyntheticPdfPage,
+        build_synthetic_pdf,
+    )
+
+    out_dir = tmp_path / "ipp_exported"
+    cmd = [
+        sys.executable,
+        "-m",
+        "virtrig.cli",
+        "printing",
+        "ipp",
+        "--backend",
+        "builtin",
+        "--name",
+        "CLI-IPP-Builtin",
+        "--width-mm",
+        "120",
+        "--height-mm",
+        "180",
+        "--dpi",
+        "150",
+        "--max-queued-jobs",
+        "8",
+        "--max-documents-per-job",
+        "4",
+        "--max-job-bytes",
+        "2097152",
+        "--no-isolate-render",
+        "--out-dir",
+        str(out_dir),
+        "--inspector",
+        "--inspector-port",
+        "0",
+    ]
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert proc.stdout is not None
+        ready_line = ""
+        custom_line = ""
+        inspector_line = ""
+        for _ in range(10):
+            line = proc.stdout.readline().strip()
+            if line.startswith("READY "):
+                ready_line = line
+            elif line.startswith("CUSTOM_MEDIA "):
+                custom_line = line
+            elif line.startswith("INSPECTOR "):
+                inspector_line = line
+                break
+
+        assert "backend=builtin" in ready_line
+        assert "isolate_render=false" in ready_line
+        assert "max_queued_jobs=8" in ready_line
+        m_uri = re.search(r"ipp_uri=(ipp://127\.0\.0\.1:\d+/ipp/print)", ready_line)
+        m_pwg = re.search(r"pwg=(\S+)", custom_line)
+        m_insp = re.search(r"INSPECTOR url=(http://127\.0\.0\.1:\d+)", inspector_line)
+        assert m_uri is not None, f"Unexpected READY line: {ready_line!r}"
+        assert m_pwg is not None, f"Unexpected CUSTOM_MEDIA line: {custom_line!r}"
+        assert m_insp is not None, f"Unexpected INSPECTOR line: {inspector_line!r}"
+
+        uri = m_uri.group(1)
+        custom_pwg = m_pwg.group(1)
+        inspector_url = m_insp.group(1).rstrip("/")
+
+        st_attr, groups_attr = _send_ipp_cli(uri, int(IppOperation.GET_PRINTER_ATTRIBUTES))
+        assert st_attr == IppStatus.SUCCESSFUL_OK
+        supported = {str(x) for x in groups_attr[0]["media-supported"]}
+        assert {
+            "iso_a4_210x297mm",
+            "iso_a5_148x210mm",
+            "na_letter_8.5x11in",
+            "na_legal_8.5x14in",
+            custom_pwg,
+        }.issubset(supported)
+        assert str(groups_attr[0]["media-default"][0]) == custom_pwg
+
+        doc1 = build_synthetic_pdf([SyntheticPdfPage(120.0, 180.0, title="CLI CUSTOM DOC1")])
+        doc2 = build_synthetic_pdf([SyntheticPdfPage(210.0, 297.0, title="CLI A4 DOC2")])
+        st_c, g_c = _send_ipp_cli(
+            uri, int(IppOperation.CREATE_JOB), op_attrs=[(0x42, "job-name", "cli-multi")]
+        )
+        assert st_c == IppStatus.SUCCESSFUL_OK
+        jid = int(str(g_c[0]["job-id"][0]))
+
+        st_d1, _ = _send_ipp_cli(
+            uri,
+            int(IppOperation.SEND_DOCUMENT),
+            op_attrs=[
+                (0x21, "job-id", jid),
+                (0x49, "document-format", "application/pdf"),
+                (0x22, "last-document", False),
+            ],
+            document_data=doc1,
+        )
+        st_d2, _ = _send_ipp_cli(
+            uri,
+            int(IppOperation.SEND_DOCUMENT),
+            op_attrs=[
+                (0x21, "job-id", jid),
+                (0x49, "document-format", "application/pdf"),
+                (0x22, "last-document", True),
+            ],
+            document_data=doc2,
+        )
+        assert st_d1 == IppStatus.SUCCESSFUL_OK and st_d2 == IppStatus.SUCCESSFUL_OK
+
+        st_c2, g_c2 = _send_ipp_cli(
+            uri, int(IppOperation.CREATE_JOB), op_attrs=[(0x42, "job-name", "cli-cancel")]
+        )
+        assert st_c2 == IppStatus.SUCCESSFUL_OK
+        jid_cancel = int(str(g_c2[0]["job-id"][0]))
+        st_can, g_can = _send_ipp_cli(
+            uri, int(IppOperation.CANCEL_JOB), op_attrs=[(0x21, "job-id", jid_cancel)]
+        )
+        assert st_can == IppStatus.SUCCESSFUL_OK
+        assert int(str(g_can[0]["job-state"][0])) == int(IppJobState.CANCELED)
+
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            stg, gg = _send_ipp_cli(
+                uri, int(IppOperation.GET_JOB_ATTRIBUTES), op_attrs=[(0x21, "job-id", jid)]
+            )
+            assert stg == IppStatus.SUCCESSFUL_OK
+            if int(str(gg[0]["job-state"][0])) == int(IppJobState.COMPLETED):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Multi-document CLI IPP job did not complete in time")
+
+        status_insp, body_insp = _http_get(f"{inspector_url}/jobs.json")
+        assert status_insp == 200
+        jobs = json.loads(body_insp.decode("utf-8"))["jobs"]
+        assert len(jobs) == 1
+        assert jobs[0]["page_count"] == 2
+
+        deadline_exp = time.monotonic() + 5.0
+        pngs: list[Path] = []
+        while time.monotonic() < deadline_exp:
+            pngs = list(out_dir.rglob("*.png"))
+            if len(pngs) >= 2:
+                break
+            time.sleep(0.05)
+        assert len(pngs) == 2
+        assert all(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for p in pngs)
+    finally:
+        if proc.poll() is None:
+            if sys.platform == "win32":
+                proc.terminate()
+            else:
+                proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+
+    if sys.platform != "win32":
+        assert proc.returncode == 0
+
+
+@requires_ipp_render
+def test_printing_ipp_builtin_cli_duration_and_doctor(capsys: pytest.CaptureFixture[str]) -> None:
+    rc_doc = main(["printing", "doctor"])
+    doc_out = capsys.readouterr().out
+    assert rc_doc == 0
+    assert "builtin IPP server" in doc_out
+    assert "--backend builtin" in doc_out
+
+    for preset in ("a4", "a5", "letter", "legal"):
+        rc = main(
+            [
+                "printing",
+                "ipp",
+                "--backend",
+                "builtin",
+                "--media",
+                preset,
+                "--no-isolate-render",
+                "--duration",
+                "0.05",
+            ]
+        )
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert f"media={preset}" in out
+        assert "STOPPED backend=builtin" in out
