@@ -35,6 +35,7 @@ from virtrig.printing.ipp import (
     detect_ippeveprinter,
     generate_ipp_ppd,
 )
+from virtrig.printing.ipp_adapter import IppServerAdapter
 from virtrig.printing.ipp_server import (
     IppJobRecord,
     IppJobState,
@@ -92,6 +93,7 @@ __all__ = [
     "IppPrinterConfig",
     "IppPrinterState",
     "IppProviderInfo",
+    "IppServerAdapter",
     "IppServerConfig",
     "IppStatus",
     "MediaConfig",

@@ -50,6 +50,20 @@ _STORES_LOCK = threading.RLock()
 _DEVICE_STORES: dict[str, dict[object, PrintJobStore]] = {}
 
 
+def _register_printer_store(device_id: str, owner: object, store: PrintJobStore) -> None:
+    with _STORES_LOCK:
+        _DEVICE_STORES.setdefault(device_id, {})[owner] = store
+
+
+def _unregister_printer_store(device_id: str, owner: object) -> None:
+    with _STORES_LOCK:
+        owners = _DEVICE_STORES.get(device_id)
+        if owners is not None:
+            owners.pop(owner, None)
+            if not owners:
+                del _DEVICE_STORES[device_id]
+
+
 def get_printer_store(device_id: str) -> PrintJobStore | None:
     """Return the unique active store, or None for an inactive or ambiguous ID."""
     with _STORES_LOCK:

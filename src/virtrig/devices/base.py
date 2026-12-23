@@ -156,6 +156,10 @@ class VirtualDevice:
                     await self.protocol.on_start(self.state)
                 self._owns_transport = True
                 addr = await self.transport.start(self._handle_connection)
+                on_bound = getattr(self.protocol, "on_bound", None)
+                if callable(on_bound):
+                    with self._callback():
+                        on_bound(addr, self.state)
                 self._running = True
                 if self._event_bus is not None:
                     self._event_bus.emit(
@@ -314,13 +318,14 @@ class VirtualDevice:
                 )
 
                 if self._event_bus is not None:
+                    include_full_hex = bool(getattr(self.protocol, "emit_raw_payload_hex", True))
                     self._event_bus.emit(
                         "frame.received",
                         device_id=self.device_id,
                         connection_id=conn.connection_id,
                         data={
                             "request_number": self._request_counter,
-                            **format_wire_preview(frame),
+                            **format_wire_preview(frame, include_full_hex=include_full_hex),
                         },
                     )
 
@@ -423,6 +428,7 @@ class VirtualDevice:
                 return False
 
             if self._event_bus is not None:
+                include_full_hex = bool(getattr(self.protocol, "emit_raw_payload_hex", True))
                 self._event_bus.emit(
                     "frame.sent",
                     device_id=self.device_id,
@@ -432,7 +438,7 @@ class VirtualDevice:
                         "malformed": plan.malformed_rule is not None,
                         "partial": plan.partial_rule is not None,
                         "protocol_error": plan.protocol_error_rule is not None,
-                        **format_wire_preview(wire_bytes),
+                        **format_wire_preview(wire_bytes, include_full_hex=include_full_hex),
                     },
                 )
 

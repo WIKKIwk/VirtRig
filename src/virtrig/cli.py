@@ -575,6 +575,15 @@ def _cmd_validate(config_path: str) -> int:
         resolved_framings: dict[str, str] = {}
         for dev in cfg.devices:
             protocol = registry.create_protocol(dev.protocol, dev.protocol_options)
+            if dev.protocol == "ipp_server":
+                from virtrig.printing.ipp_adapter import validate_ipp_server_transport
+
+                validate_ipp_server_transport(
+                    dev.id,
+                    dev.transport.type,
+                    dev.transport.host,
+                    dev.transport.port,
+                )
             framing_cfg = dev.framing if dev.framing is not None else protocol.default_framing()
             framer = registry.create_framer(framing_cfg)
             if dev.transport.type not in known_transports:

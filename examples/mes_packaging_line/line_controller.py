@@ -21,6 +21,7 @@ from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.framer import FramerType
 
 PROFILE_PATH = Path(__file__).resolve().parent / "profile.yaml"
+PROFILE_WITH_IPP_PATH = Path(__file__).resolve().parent / "profile_with_ipp.yaml"
 
 
 @dataclass(frozen=True)
@@ -446,7 +447,8 @@ async def _run_demo(output_dir: Path | None, *, with_ipp: bool = False) -> int:
     from virtrig.printing import decode_barcodes_from_png, get_printer_store
     from virtrig.testing import SimulationHarness
 
-    cfg = EngineConfig.from_file(PROFILE_PATH)
+    profile = PROFILE_WITH_IPP_PATH if with_ipp else PROFILE_PATH
+    cfg = EngineConfig.from_file(profile)
     async with SimulationHarness(cfg, ephemeral_ports=True) as harness:
         endpoints = LineEndpoints(
             weigh_scale=harness.get_address("weigh-scale"),
@@ -475,9 +477,7 @@ async def _run_demo(output_dir: Path | None, *, with_ipp: bool = False) -> int:
 
         if with_ipp:
             from virtrig.printing import (
-                IppServerConfig,
                 SyntheticPdfPage,
-                VirtualIppServer,
                 build_synthetic_pdf,
             )
 
@@ -506,26 +506,21 @@ async def _run_demo(output_dir: Path | None, *, with_ipp: bool = False) -> int:
                     )
                 ]
             )
-            with VirtualIppServer(
-                IppServerConfig(
-                    device_id="dispatch-ipp-printer",
-                    printer_name="MES-Dispatch-IPP",
-                    default_media="a4",
-                    render_dpi=150,
+            ipp_host, ipp_port = harness.get_address("dispatch-ipp-printer")
+            ipp_uri = f"ipp://{ipp_host}:{ipp_port}/ipp/print"
+            ipp_res = await asyncio.to_thread(
+                submit_ipp_dispatch_manifest,
+                ipp_uri,
+                res,
+                [("bill-of-lading.pdf", bol_pdf), ("qa-certificate.pdf", qa_pdf)],
+            )
+            print(f"  dispatch-ipp-printer: {ipp_res}")
+            ipp_store = get_printer_store("dispatch-ipp-printer")
+            if output_dir is not None and ipp_store is not None and ipp_store.list_jobs():
+                ipp_job = ipp_store.list_jobs()[-1]
+                ipp_store.export_job(
+                    ipp_job.job_id, output_dir / "dispatch-ipp-printer", formats=("png",)
                 )
-            ) as ipp_srv:
-                ipp_res = await asyncio.to_thread(
-                    submit_ipp_dispatch_manifest,
-                    ipp_srv.uri,
-                    res,
-                    [("bill-of-lading.pdf", bol_pdf), ("qa-certificate.pdf", qa_pdf)],
-                )
-                print(f"  dispatch-ipp-printer: {ipp_res}")
-                if output_dir is not None and ipp_srv.store.list_jobs():
-                    ipp_job = ipp_srv.store.list_jobs()[-1]
-                    ipp_srv.store.export_job(
-                        ipp_job.job_id, output_dir / "dispatch-ipp-printer", formats=("png",)
-                    )
     return 0
 
 

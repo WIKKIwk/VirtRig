@@ -31,6 +31,7 @@ import contextlib
 import struct
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
@@ -679,9 +680,11 @@ class VirtualIppServer:
         config: IppServerConfig | None = None,
         *,
         store: PrintJobStore | None = None,
+        on_job_finished: Callable[[PrintJob], None] | None = None,
     ) -> None:
         self.config = config or IppServerConfig()
         self.store = store or PrintJobStore(limits=self.config.limits)
+        self._on_job_finished = on_job_finished
         self.state = PrinterState()
         self._start_mono = time.monotonic()
         self._processing_delay = self.config.processing_delay_seconds
@@ -701,6 +704,7 @@ class VirtualIppServer:
         self._server: asyncio.Server | None = None
         self._net_thread: threading.Thread | None = None
         self._worker_thread: threading.Thread | None = None
+        self._bound_host: str = self.config.host
         self._bound_port: int = self.config.port
         self._active_connections: set[asyncio.Task[None]] = set()
         self._ready_event = threading.Event()
@@ -736,8 +740,14 @@ class VirtualIppServer:
 
     @property
     def uri(self) -> str:
-        host_fmt = f"[{self.config.host}]" if ":" in self.config.host else self.config.host
+        host_fmt = f"[{self._bound_host}]" if ":" in self._bound_host else self._bound_host
         return f"ipp://{host_fmt}:{self.port}/ipp/print"
+
+    def bind_endpoint(self, host: str, port: int) -> None:
+        """Bind externally-managed transport host/port (used by declarative ``ipp_server``)."""
+        with self._lock:
+            self._bound_host = host
+            self._bound_port = int(port)
 
     @property
     def is_running(self) -> bool:
@@ -746,6 +756,66 @@ class VirtualIppServer:
             and self._net_thread.is_alive()
             and not self._stop_event.is_set()
         )
+
+    def start_worker(self) -> None:
+        """Start only the background job worker (when transport is owned externally)."""
+        with self._lock:
+            if self._worker_thread is not None and self._worker_thread.is_alive():
+                return
+            self._stop_event.clear()
+            self._offline = False
+            self._start_mono = time.monotonic()
+            self._worker_thread = threading.Thread(
+                target=self._worker_loop,
+                name=f"virtrig-ippsrv-worker-{self.config.device_id}",
+                daemon=True,
+            )
+            self._worker_thread.start()
+
+    def stop_worker(self) -> None:
+        """Cancel active IPP jobs and join only the background job worker thread."""
+        with self._state_cv:
+            self._stop_event.set()
+            for job in self._jobs.values():
+                if job.state not in _TERMINAL_JOB_STATES:
+                    job.cancel_event.set()
+            self._state_cv.notify_all()
+
+        if self._worker_thread is not None and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=self.config.limits.max_render_seconds + 3.0)
+        self._worker_thread = None
+
+    def handle_http_request(
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        body: bytes,
+    ) -> bytes:
+        """Process a complete parsed HTTP/1.1 IPP request and return raw HTTP response bytes."""
+        del path, headers
+        if method != "POST":
+            return (
+                b"HTTP/1.1 405 Method Not Allowed\r\n"
+                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+        try:
+            ipp_req = decode_ipp_request(body)
+        except IppProtocolError as exc:
+            ipp_resp = encode_ipp_response(
+                version=(2, 0),
+                status_code=IppStatus.CLIENT_ERROR_BAD_REQUEST,
+                request_id=1,
+                status_message=str(exc),
+            )
+        else:
+            ipp_resp = self._dispatch_ipp_request(ipp_req)
+        return (
+            f"HTTP/1.1 200 OK\r\n"
+            f"Content-Type: application/ipp\r\n"
+            f"Content-Length: {len(ipp_resp)}\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii") + ipp_resp
 
     def start(self, *, startup_timeout: float = 5.0) -> VirtualIppServer:
         """Start the loopback IPP/2.0 listener and background rendering worker."""
@@ -1880,6 +1950,9 @@ class VirtualIppServer:
                 rec.state_reasons = ["aborted-by-system"]
                 rec.completed_at_s = self._uptime_seconds()
                 rec.documents.clear()
+            if self._on_job_finished is not None:
+                with contextlib.suppress(Exception):
+                    self._on_job_finished(job)
             return
 
         if delay_s > 0.0 and rec.cancel_event.wait(timeout=delay_s):
@@ -2041,6 +2114,9 @@ class VirtualIppServer:
                 self.state.pages_printed += len(combined_pages) * rec.copies
                 rec.state = IppJobState.COMPLETED
                 rec.state_reasons = ["job-completed-successfully"]
+        if self._on_job_finished is not None:
+            with contextlib.suppress(Exception):
+                self._on_job_finished(final_job)
 
     def _wait_if_faulted_during_processing(self, rec: IppJobRecord) -> bool:
         """Pause active job cleanly if a blocking fault is injected mid-processing."""

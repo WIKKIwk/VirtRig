@@ -10,7 +10,12 @@ from typing import Any
 from virtrig.events import Event, EventBus
 
 
-def format_wire_preview(payload: bytes, max_bytes: int = 64) -> dict[str, Any]:
+def format_wire_preview(
+    payload: bytes,
+    max_bytes: int = 64,
+    *,
+    include_full_hex: bool = True,
+) -> dict[str, Any]:
     """Return a concise, safe hex and ASCII preview of wire bytes for logs."""
     truncated = len(payload) > max_bytes
     sample = payload[:max_bytes]
@@ -21,7 +26,7 @@ def format_wire_preview(payload: bytes, max_bytes: int = 64) -> dict[str, Any]:
         "preview": ascii_preview,
         "truncated": truncated,
     }
-    if truncated:
+    if truncated and include_full_hex:
         result["payload_hex"] = payload.hex()
     return result
 

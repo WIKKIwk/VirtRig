@@ -1,0 +1,74 @@
+# Declarative VirtRig profile combining a native RFC 8010/8011 IPP/2.0 server
+# alongside ZPL II and ESC/POS thermal printers on loopback TCP.
+#
+# Validate:
+#   uv run --extra printing --extra printing-ipp virtrig validate examples/printing/ipp_server_profile.yaml
+# Run:
+#   uv run --extra printing --extra printing-ipp virtrig run examples/printing/ipp_server_profile.yaml
+seed: 40
+devices:
+  - id: office-ipp
+    protocol: ipp_server
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 8631
+    protocol_options:
+      printer_name: VirtRig-Office-IPP
+      default_media: a4
+      supported_media: [a4, a5, letter, legal]
+      custom_media:
+        - name: packing_slip_120x180
+          width_mm: 120.0
+          height_mm: 180.0
+      render_dpi: 150
+      color_supported: true
+      duplex_supported: true
+      max_queued_jobs: 16
+      max_documents_per_job: 16
+      isolate_render_process: true
+      limits:
+        max_job_bytes: 4194304
+        max_pages_per_job: 50
+        max_stored_jobs: 50
+
+  - id: label-zpl
+    protocol: zpl_printer
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9101
+    protocol_options:
+      media_preset: 50x70
+      dpmm: 8.0
+
+  - id: receipt-escpos
+    protocol: escpos_printer
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9102
+    protocol_options:
+      media_preset: receipt_80mm
+      dpi: 203
+
+scenarios:
+  - name: ipp_paper_out_and_recovery
+    description: Inject paper-out fault on office-ipp and verify clean recovery to ready
+    steps:
+      - action: set_state
+        device_id: office-ipp
+        state_updates:
+          printer_status: media_out
+      - action: assert_state
+        device_id: office-ipp
+        expected_state:
+          printer_status: media_out
+      - action: set_state
+        device_id: office-ipp
+        state_updates:
+          printer_status: ready
+      - action: assert_state
+        device_id: office-ipp
+        expected_state:
+          printer_status: ready

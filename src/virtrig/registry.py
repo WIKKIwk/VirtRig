@@ -59,6 +59,7 @@ class ComponentRegistry:
         registry.register_protocol("zpl_printer", cls._create_zpl_printer)
         registry.register_protocol("escpos_printer", cls._create_escpos_printer)
         registry.register_protocol("tspl_printer", cls._create_tspl_printer)
+        registry.register_protocol("ipp_server", cls._create_ipp_server)
         for mode in (
             "delimiter",
             "length_prefix",
@@ -138,6 +139,12 @@ class ComponentRegistry:
 
         return TsplPrinterAdapter(options)
 
+    @staticmethod
+    def _create_ipp_server(options: dict[str, Any]) -> ProtocolAdapter:
+        from virtrig.printing.ipp_adapter import IppServerAdapter
+
+        return IppServerAdapter(options)
+
     def register_protocol(self, name: str, factory: ProtocolFactory) -> None:
         self._protocols[name] = factory
 
@@ -191,6 +198,15 @@ class ComponentRegistry:
     ) -> VirtualDevice:
         """Assemble a VirtualDevice from a validated ``DeviceConfig``."""
         protocol = self.create_protocol(config.protocol, config.protocol_options)
+        if config.protocol == "ipp_server":
+            from virtrig.printing.ipp_adapter import validate_ipp_server_transport
+
+            validate_ipp_server_transport(
+                config.id,
+                config.transport.type,
+                config.transport.host,
+                config.transport.port,
+            )
         bind_fn = getattr(protocol, "bind_device_id", None)
         if callable(bind_fn):
             bind_fn(config.id)
