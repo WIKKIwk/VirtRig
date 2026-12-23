@@ -70,12 +70,16 @@ function Write-IppAttr([System.IO.MemoryStream]$ms, [byte]$tag, [string]$name, $
     if ($valBytes.Length -gt 0) { $ms.Write($valBytes, 0, $valBytes.Length) }
 }
 
+function New-IppAttr([byte]$Tag, [string]$Name, $Value) {
+    return @{ Tag = $Tag; Name = $Name; Value = $Value }
+}
+
 function Build-IppRequest {
     param(
         [int]$OperationId,
         [int]$RequestId,
-        [array]$OpAttrs,
-        [array]$JobAttrs = @(),
+        [hashtable[]]$OpAttrs,
+        [hashtable[]]$JobAttrs = @(),
         [byte[]]$DocumentBytes = @()
     )
     $ms = New-Object System.IO.MemoryStream
@@ -86,19 +90,19 @@ function Build-IppRequest {
 
     $ms.WriteByte(0x01) # operation-attributes-tag
     foreach ($attr in $OpAttrs) {
-        Write-IppAttr $ms ([byte]$attr[0]) ([string]$attr[1]) $attr[2]
+        Write-IppAttr $ms ([byte]$attr.Tag) ([string]$attr.Name) $attr.Value
     }
     if ($JobAttrs.Count -gt 0) {
         $ms.WriteByte(0x02) # job-attributes-tag
         foreach ($attr in $JobAttrs) {
-            Write-IppAttr $ms ([byte]$attr[0]) ([string]$attr[1]) $attr[2]
+            Write-IppAttr $ms ([byte]$attr.Tag) ([string]$attr.Name) $attr.Value
         }
     }
     $ms.WriteByte(0x03) # end-of-attributes-tag
     if ($DocumentBytes.Length -gt 0) {
         $ms.Write($DocumentBytes, 0, $DocumentBytes.Length)
     }
-    return $ms.ToArray()
+    return ,$ms.ToArray()
 }
 
 function Decode-IppResponse([byte[]]$buf) {
@@ -196,7 +200,7 @@ function Build-MinimalPdf([double]$WidthMm, [double]$HeightMm, [int]$PageCount, 
         [void]$sb.Append(("{0:D10} 00000 n `n" -f $off))
     }
     [void]$sb.Append("trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R >>`nstartxref`n$xrefPos`n%%EOF`n")
-    return [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
+    return ,[System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
 }
 
 function Invoke-Ipp([System.Net.Http.HttpClient]$Client, [string]$HttpUrl, [byte[]]$Payload) {
@@ -214,10 +218,10 @@ function Wait-IppJob([System.Net.Http.HttpClient]$Client, [string]$HttpUrl, [str
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         $req = Build-IppRequest -OperationId 0x0009 -RequestId (1000 + $JobId) -OpAttrs @(
-            @(0x47, "attributes-charset", "utf-8"),
-            @(0x48, "attributes-natural-language", "en"),
-            @(0x45, "printer-uri", $IppUri),
-            @(0x21, "job-id", $JobId)
+            (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+            (New-IppAttr 0x48 "attributes-natural-language" "en"),
+            (New-IppAttr 0x45 "printer-uri" $IppUri),
+            (New-IppAttr 0x21 "job-id" $JobId)
         )
         $res = Invoke-Ipp $Client $HttpUrl $req
         if ($res.StatusCode -ne 0x0000) {
@@ -297,9 +301,9 @@ try {
 
     # 1. Printer Attribute Discovery
     $attrReq = Build-IppRequest -OperationId 0x000B -RequestId 1 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri)
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri)
     )
     $attrRes = Invoke-Ipp $client $httpUrl $attrReq
     if ($attrRes.StatusCode -ne 0x0000) { throw "Get-Printer-Attributes failed: $($attrRes.StatusCode)" }
@@ -317,13 +321,13 @@ try {
 
     # 2. Multi-document & multi-page job (Create-Job + 2x Send-Document = 3 pages)
     $cjReq = Build-IppRequest -OperationId 0x0005 -RequestId 2 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x42, "requesting-user-name", "win-ps-client"),
-        @(0x42, "job-name", "Win-MultiDoc")
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x42 "requesting-user-name" "win-ps-client"),
+        (New-IppAttr 0x42 "job-name" "Win-MultiDoc")
     ) -JobAttrs @(
-        @(0x44, "media", "iso_a4_210x297mm")
+        (New-IppAttr 0x44 "media" "iso_a4_210x297mm")
     )
     $cjRes = Invoke-Ipp $client $httpUrl $cjReq
     if ($cjRes.StatusCode -ne 0x0000) { throw "Create-Job failed" }
@@ -333,24 +337,24 @@ try {
     $pdf1p = Build-MinimalPdf 210.0 297.0 1 "WinDoc2"
 
     $sd1 = Build-IppRequest -OperationId 0x0006 -RequestId 3 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x21, "job-id", $mdJobId),
-        @(0x42, "document-name", "doc1.pdf"),
-        @(0x49, "document-format", "application/pdf"),
-        @(0x22, "last-document", $false)
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x21 "job-id" $mdJobId),
+        (New-IppAttr 0x42 "document-name" "doc1.pdf"),
+        (New-IppAttr 0x49 "document-format" "application/pdf"),
+        (New-IppAttr 0x22 "last-document" $false)
     ) -DocumentBytes $pdf2p
     if ((Invoke-Ipp $client $httpUrl $sd1).StatusCode -ne 0x0000) { throw "Send-Document #1 failed" }
 
     $sd2 = Build-IppRequest -OperationId 0x0006 -RequestId 4 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x21, "job-id", $mdJobId),
-        @(0x42, "document-name", "doc2.pdf"),
-        @(0x49, "document-format", "application/pdf"),
-        @(0x22, "last-document", $true)
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x21 "job-id" $mdJobId),
+        (New-IppAttr 0x42 "document-name" "doc2.pdf"),
+        (New-IppAttr 0x49 "document-format" "application/pdf"),
+        (New-IppAttr 0x22 "last-document" $true)
     ) -DocumentBytes $pdf1p
     if ((Invoke-Ipp $client $httpUrl $sd2).StatusCode -ne 0x0000) { throw "Send-Document #2 failed" }
 
@@ -374,14 +378,14 @@ try {
         $reqSeq++
         $pdf = Build-MinimalPdf $mc.Wmm $mc.Hmm 1 ("WinMedia-" + $mc.Name)
         $pjReq = Build-IppRequest -OperationId 0x0002 -RequestId $reqSeq -OpAttrs @(
-            @(0x47, "attributes-charset", "utf-8"),
-            @(0x48, "attributes-natural-language", "en"),
-            @(0x45, "printer-uri", $ippUri),
-            @(0x42, "requesting-user-name", "win-ps-client"),
-            @(0x42, "job-name", "Media-$($mc.Name)"),
-            @(0x49, "document-format", "application/pdf")
+            (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+            (New-IppAttr 0x48 "attributes-natural-language" "en"),
+            (New-IppAttr 0x45 "printer-uri" $ippUri),
+            (New-IppAttr 0x42 "requesting-user-name" "win-ps-client"),
+            (New-IppAttr 0x42 "job-name" "Media-$($mc.Name)"),
+            (New-IppAttr 0x49 "document-format" "application/pdf")
         ) -JobAttrs @(
-            @(0x44, "media", $mc.Kw)
+            (New-IppAttr 0x44 "media" $mc.Kw)
         ) -DocumentBytes $pdf
         $pjRes = Invoke-Ipp $client $httpUrl $pjReq
         if ($pjRes.StatusCode -ne 0x0000) { throw "Print-Job failed for media $($mc.Name)" }
@@ -416,21 +420,21 @@ try {
 
     # 4. Cancellation & recovery
     $cjCancelReq = Build-IppRequest -OperationId 0x0005 -RequestId 30 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x42, "requesting-user-name", "win-ps-client"),
-        @(0x42, "job-name", "Win-Cancel-Test")
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x42 "requesting-user-name" "win-ps-client"),
+        (New-IppAttr 0x42 "job-name" "Win-Cancel-Test")
     )
     $cjCancelRes = Invoke-Ipp $client $httpUrl $cjCancelReq
     $cancelJobId = [int]$cjCancelRes.Groups[0]["job-id"][0]
 
     $cancelReq = Build-IppRequest -OperationId 0x0008 -RequestId 31 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x21, "job-id", $cancelJobId),
-        @(0x42, "requesting-user-name", "win-ps-client")
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x21 "job-id" $cancelJobId),
+        (New-IppAttr 0x42 "requesting-user-name" "win-ps-client")
     )
     if ((Invoke-Ipp $client $httpUrl $cancelReq).StatusCode -ne 0x0000) { throw "Cancel-Job failed" }
     $cancelFinal = Wait-IppJob $client $httpUrl $ippUri $cancelJobId
@@ -439,11 +443,11 @@ try {
     # Post-cancel recovery Print-Job
     $recPdf = Build-MinimalPdf 210.0 297.0 1 "PostCancelRecovery"
     $recReq = Build-IppRequest -OperationId 0x0002 -RequestId 32 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $ippUri),
-        @(0x42, "job-name", "Win-Recovery"),
-        @(0x49, "document-format", "application/pdf")
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $ippUri),
+        (New-IppAttr 0x42 "job-name" "Win-Recovery"),
+        (New-IppAttr 0x49 "document-format" "application/pdf")
     ) -DocumentBytes $recPdf
     $recRes = Invoke-Ipp $client $httpUrl $recReq
     $recJobId = [int]$recRes.Groups[0]["job-id"][0]
@@ -457,17 +461,17 @@ try {
     for ($c = 1; $c -le 4; $c++) {
         $cPdf = Build-MinimalPdf 148.0 210.0 1 "Concurrent-$c"
         $cPayload = Build-IppRequest -OperationId 0x0002 -RequestId (50 + $c) -OpAttrs @(
-            @(0x47, "attributes-charset", "utf-8"),
-            @(0x48, "attributes-natural-language", "en"),
-            @(0x45, "printer-uri", $ippUri),
-            @(0x42, "job-name", "Concurrent-$c"),
-            @(0x49, "document-format", "application/pdf")
+            (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+            (New-IppAttr 0x48 "attributes-natural-language" "en"),
+            (New-IppAttr 0x45 "printer-uri" $ippUri),
+            (New-IppAttr 0x42 "job-name" "Concurrent-$c"),
+            (New-IppAttr 0x49 "document-format" "application/pdf")
         ) -DocumentBytes $cPdf
         $cContent = New-Object System.Net.Http.ByteArrayContent -ArgumentList (,$cPayload)
         $cContent.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue("application/ipp")
         [void]$tasks.Add($client.PostAsync($httpUrl, $cContent))
     }
-    [System.Threading.Tasks.Task]::WaitAll($tasks.ToArray())
+    [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks.ToArray())
     $concJobIds = New-Object System.Collections.ArrayList
     foreach ($t in $tasks) {
         $resp = $t.Result
@@ -500,10 +504,10 @@ try {
     }
     Write-Host "[OK] Exported PNG artifacts verified: $($summary.exported_pngs_verified) files"
 
-    # 6. Graceful shutdown + default isolated-subprocess render verification (--duration 2.5)
+    # 6. Graceful shutdown + default isolated-subprocess render verification (--duration 6.0)
     $psiGraceful = New-Object System.Diagnostics.ProcessStartInfo
     $psiGraceful.FileName = $PythonExe
-    $psiGraceful.Arguments = "-m virtrig.cli printing ipp --backend builtin --name VirtRig-Win-Graceful --host 127.0.0.1 --port 0 --media a4 --dpi 150 --duration 2.5"
+    $psiGraceful.Arguments = "-m virtrig.cli printing ipp --backend builtin --name VirtRig-Win-Graceful --host 127.0.0.1 --port 0 --media a4 --dpi 150 --duration 6.0"
     $psiGraceful.UseShellExecute = $false
     $psiGraceful.RedirectStandardOutput = $true
     $psiGraceful.RedirectStandardError = $true
@@ -522,11 +526,11 @@ try {
     $gHttp = $gUri -replace "^ipp://", "http://"
     $gPdf = Build-MinimalPdf 210.0 297.0 1 "WinIsolatedRender"
     $gReq = Build-IppRequest -OperationId 0x0002 -RequestId 90 -OpAttrs @(
-        @(0x47, "attributes-charset", "utf-8"),
-        @(0x48, "attributes-natural-language", "en"),
-        @(0x45, "printer-uri", $gUri),
-        @(0x42, "job-name", "Win-Isolated-Graceful"),
-        @(0x49, "document-format", "application/pdf")
+        (New-IppAttr 0x47 "attributes-charset" "utf-8"),
+        (New-IppAttr 0x48 "attributes-natural-language" "en"),
+        (New-IppAttr 0x45 "printer-uri" $gUri),
+        (New-IppAttr 0x42 "job-name" "Win-Isolated-Graceful"),
+        (New-IppAttr 0x49 "document-format" "application/pdf")
     ) -DocumentBytes $gPdf
     $gRes = Invoke-Ipp $client $gHttp $gReq
     if ($gRes.StatusCode -ne 0x0000) { throw "Isolated-render Print-Job failed" }
