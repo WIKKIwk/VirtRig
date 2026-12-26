@@ -40,6 +40,7 @@
 - **Role:** Standard CLI utilities (`candump`, `cansend`, `cangen`, `canplayer`) for inspecting, replaying, and independently verifying `vcan0` traffic.
 
 ### 2.3 `hardbyte/python-can` — **`PARTIALLY VERIFIED`**
+- **Example:** [Decode a synthetic battery with cantools and python-can](../../examples/can_ecu/README.md) and check a dropped reply followed by recovery.
 - **Source:** <https://github.com/hardbyte/python-can> (`v4.6.1`, `2025-08-12`, `1,632` stars, `LGPL-3.0`).
 - **Platforms:** Linux, macOS, Windows.
 - **Capabilities:** Standard Python CAN library supporting `socketcan` (`vcan0`), in-process `virtual`, and cross-process `udp_multicast` buses. Note `LGPL-3.0` license—use as an independent test client or optional extra, never as a mandatory core dependency.
