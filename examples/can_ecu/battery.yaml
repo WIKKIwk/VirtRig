@@ -1,0 +1,29 @@
+# Synthetic classical CAN frames. The rules match the entire little-endian
+# Linux struct can_frame, including the eight-byte header and data padding.
+seed: 42
+devices:
+  - id: battery
+    protocol: generic_tcp
+    transport:
+      type: socketcan
+      options:
+        interface: vcan0
+        filters:
+          - can_id: 0x200
+            can_mask: 0x7FF
+    framing:
+      mode: raw
+    protocol_options:
+      rules:
+        # ReadBattery, with zeroed padding as emitted by encode_can_frame.
+        - match_hex: "00020000010000000100000000000000"
+          response_hex: "01020000050000000002d3ff4e000000"
+        # python-can can also put the DLC in header byte 7 (len8_dlc).
+        - match_hex: "00020000010000010100000000000000"
+          response_hex: "01020000050000000002d3ff4e000000"
+faults:
+  - id: miss-second-poll
+    device_id: battery
+    kind: drop_response
+    on_request_number: 2
+    max_triggers: 1
