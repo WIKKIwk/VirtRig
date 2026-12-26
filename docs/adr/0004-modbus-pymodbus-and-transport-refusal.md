@@ -12,7 +12,8 @@ Two key design decisions arose during Milestone 2:
 ## Decisions
 
 ### 1. Reuse PyModbus PDU Codecs Inside `ModbusTcpAdapter`
-- VirtRig depends on `pymodbus>=3.7,<4` (BSD-3-Clause, zero transitive runtime dependencies, verified compatible with Apache-2.0).
+- VirtRig depends on `pymodbus>=3.7,<3.17` (BSD-3-Clause, zero transitive runtime dependencies, verified compatible with Apache-2.0).
+- Compatibility note: [PyModbus 3.17](https://github.com/pymodbus-dev/pymodbus/releases/tag/v3.17.0) removed `DecodePDU`. Update the TCP and RTU codecs before lifting this bound.
 - `ModbusMbapFramer` frames incoming TCP byte streams into discrete MBAP ADUs (`6-byte header + length bytes`), while `ModbusTcpAdapter` uses `pymodbus.framer.FramerSocket` + `DecodePDU(is_server=True)` and standard PDU response/exception classes for spec-compliant decoding and encoding.
 - Register and coil tables remain stored in VirtRig's `DeviceStateStore` so declarative YAML scenarios, triggers, assertions, and fault rules work identically across Generic TCP, Modbus TCP, and MT-SICS.
 

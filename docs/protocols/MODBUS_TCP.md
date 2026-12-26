@@ -4,7 +4,7 @@
 
 - **MODBUS Application Protocol Specification V1.1b3** (Modbus Organization, April 26, 2012)
 - **MODBUS Messaging on TCP/IP Implementation Guide V1.0b** (Modbus Organization, October 24, 2006)
-- PDU decoding and encoding powered by **PyModbus** (`pymodbus>=3.7,<4`, BSD-3-Clause).
+- PDU decoding and encoding powered by **PyModbus** (`pymodbus>=3.7,<3.17`, BSD-3-Clause).
 - Wire framing handled by VirtRig's `ModbusMbapFramer` (`mode: "modbus_mbap"`, automatically selected when `framing` is omitted).
 
 ---
