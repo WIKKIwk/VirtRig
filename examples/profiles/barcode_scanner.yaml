@@ -1,0 +1,53 @@
+# Vendor-neutral ASCII barcode scanner simulation, not a vendor wire protocol.
+# Run: virtrig run examples/profiles/barcode_scanner.yaml
+# TCP works on all platforms. On Linux/macOS, a local PTY can be used by
+# replacing the transport block with "type: pty" (see GENERIC_TCP.md).
+# Commands use CRLF. TRIGGER returns the synthetic barcode and increments
+# scan_count. The second request's response is dropped once to test recovery.
+seed: 42
+devices:
+  - id: barcode-scanner
+    protocol: generic_tcp
+    transport:
+      type: tcp
+      host: 127.0.0.1
+      port: 9101
+    framing:
+      mode: delimiter
+      delimiter: "\r\n"
+    initial_state:
+      barcode: "0001234567890"
+      scan_count: 0
+      status: READY
+    protocol_options:
+      rules:
+        - match: "TRIGGER"
+          response: "BARCODE={barcode} SCANS={scan_count}"
+          increment_state:
+            scan_count: 1
+        - match: "STATUS?"
+          response: "STATUS={status} SCANS={scan_count}"
+        - match: "SET CODE A"
+          response: "ACK"
+          set_state:
+            barcode: "0001234567890"
+        - match: "SET CODE B"
+          response: "ACK"
+          set_state:
+            barcode: "0009876543210"
+        - match: "NO_READ"
+          response: "NOREAD"
+        - match: "RESET"
+          response: "ACK"
+          set_state:
+            barcode: "0001234567890"
+            scan_count: 0
+            status: READY
+      default_response: "ERR UNKNOWN_CMD"
+faults:
+  - id: second-trigger-response-lost
+    device_id: barcode-scanner
+    kind: drop_response
+    on_request_number: 2
+    match_payload: "^TRIGGER$"
+    max_triggers: 1
