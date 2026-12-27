@@ -48,7 +48,8 @@ classifiers = [
 dependencies = [
     "pydantic>=2.7,<3",
     "PyYAML>=6.0,<7",
-    "pymodbus>=3.7,<4",
+    # 3.16.2 separates input and holding requests. 3.17 removed DecodePDU.
+    "pymodbus>=3.16.2,<3.17",
 ]
 
 [project.optional-dependencies]
