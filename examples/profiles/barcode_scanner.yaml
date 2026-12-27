@@ -3,7 +3,7 @@
 # TCP works on all platforms. On Linux/macOS, a local PTY can be used by
 # replacing the transport block with "type: pty" (see GENERIC_TCP.md).
 # Commands use CRLF. TRIGGER returns the synthetic barcode and increments
-# scan_count. The second request's response is dropped once to test recovery.
+# scan_count. Only a valid TRIGGER in request slot two loses its response.
 seed: 42
 devices:
   - id: barcode-scanner
@@ -45,9 +45,9 @@ devices:
             status: READY
       default_response: "ERR UNKNOWN_CMD"
 faults:
-  - id: second-trigger-response-lost
+  - id: second-request-trigger-response-lost
     device_id: barcode-scanner
     kind: drop_response
     on_request_number: 2
-    match_payload: "^TRIGGER$"
+    match_payload: '^TRIGGER\Z'
     max_triggers: 1

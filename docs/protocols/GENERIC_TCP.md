@@ -4,6 +4,8 @@
 
 `GenericTcpAdapter` simulates arbitrary text or binary TCP hardware protocols using declarative YAML/JSON rules, configurable framing, and isolated device state.
 
+For a complete CRLF-framed example, see the [barcode scanner command and PTY guide](../hardware/BARCODE_SCANNER.md).
+
 ## Supported Capabilities
 
 - **Framing Modes (`FramingConfig`):**
