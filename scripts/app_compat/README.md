@@ -18,6 +18,7 @@ Reproducible, automated integration suites verifying the **published PyPI `virtr
 | `fuxa` | FUXA `v1.3.6-3098` (`56f9703520`), `modbus-serial@8.0.19` | **Full application server** (`node main.js` Web SCADA/HMI + native REST API) | `modbus_tcp` (`tcp`: `Float32` `ABCD`, `UInt16`, Coil) + `modbus_rtu` (`pty`) |
 | `telegraf` | InfluxData Telegraf `v1.41.0` (`inputs.modbus`, MIT) | **Full unmodified Go telemetry agent** (`telegraf --config`, SHA-256-verified official binary) | `modbus_tcp` (`tcp`: `UINT16`, `INT16`, `FLOAT32` `ABCD`/`CDAB`/`BADC`/`DCBA`, Coil, Discrete Input, `max_insert` vs `none`, timeout + TXID recovery, outage reconnect, concurrent agents) + `modbus_rtu` (`pty`) |
 | `prometheus_modbus` | Prometheus Modbus Exporter (`RichiH/modbus_exporter` `v0.5.0`, Apache-2.0) | **Full unmodified Go HTTP exporter** (`modbus_exporter`, SHA-256-verified official binary) | `modbus_tcp` (`tcp`: `FC1` Coil, `FC2` Discrete Input, `FC3` Holding `uint16`/`int16`/`float32` `big`/`mixed`/`yolo`/`little`, `factor`, `specialValues`, `FC4` Input, `sub_target` multi-unit routing, timeout & outage recovery, concurrent HTTP scrapes) |
+| `binarykits_zpl` | `BinaryKits.Zpl.Viewer` `1.3.1` (pinned, MIT; see transitive dependency notice in README) via a local .NET 8 CLI helper | **Subprocess-isolated comparison harness** (`scripts/app_compat/binarykits_zpl/binarykits_backend.py`, opt-in; offline, no Labelary) | ZPL II cross-renderer diff at 8/12 dpmm: dimensions + `zxing-cpp` barcode parity + MAE/bbox report. See [`binarykits_zpl/README.md`](binarykits_zpl/README.md); run it directly, it is not a `run.py` suite |
 
 ## Prerequisites
 
@@ -48,4 +49,13 @@ Force clean re-provisioning of cached environments:
 
 ```bash
 python3 scripts/app_compat/run.py all --reprovision
+```
+
+Run the optional BinaryKits.Zpl cross-renderer comparison (requires the
+.NET 8 SDK; provisioning performs a one-time NuGet restore, rendering is
+offline):
+
+```bash
+python3 scripts/app_compat/binarykits_zpl/cross_renderer_compare.py --build-helper
+python3 scripts/app_compat/binarykits_zpl/cross_renderer_compare.py --report-json /tmp/cross_report.json
 ```
