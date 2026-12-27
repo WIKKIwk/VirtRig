@@ -1,0 +1,15 @@
+VERSION "Synthetic VirtRig example"
+
+NS_ :
+
+BS_:
+
+BU_: Tester Battery
+
+BO_ 512 ReadBattery: 1 Tester
+ SG_ ReadStatus : 0|8@1+ (1,0) [0|1] "" Battery
+
+BO_ 513 BatteryStatus: 5 Battery
+ SG_ Voltage : 0|16@1+ (0.1,0) [0|6553.5] "V" Tester
+ SG_ Current : 16|16@1- (0.1,0) [-3276.8|3276.7] "A" Tester
+ SG_ StateOfCharge : 32|8@1+ (1,0) [0|100] "%" Tester
