@@ -5,6 +5,11 @@ from pathlib import Path
 import can
 import cantools
 
+if __package__:
+    from .vcan_guard import active_virtual_vcan0
+else:
+    from vcan_guard import active_virtual_vcan0
+
 
 def verify(bus: can.BusABC) -> None:
     db = cantools.database.load_file(Path(__file__).with_name("battery.dbc"))
@@ -34,6 +39,8 @@ def verify(bus: can.BusABC) -> None:
 
 
 if __name__ == "__main__":
+    if not active_virtual_vcan0():
+        raise SystemExit("Cannot verify vcan0 as an active virtual CAN interface in sysfs")
     with can.Bus(
         interface="socketcan",
         channel="vcan0",

@@ -16,7 +16,10 @@ uv run virtrig validate examples/can_ecu/battery.yaml
 The live example needs little-endian Linux with an isolated, active `vcan0`.
 Follow the [virtual CAN setup](../../docs/hardware/CAN.md) first if needed.
 Check the interface with `ip -details link show vcan0`. Use a virtual interface
-only. No other application should poll the battery during this test.
+only. The example client and live test check that the interface resolves to
+the virtual device in sysfs, has CAN type and is up. A name alone is insufficient.
+Keep the interface isolated and unchanged during the run. No other application
+should poll the battery during this test.
 
 In one terminal, start a fresh profile for each run.
 
